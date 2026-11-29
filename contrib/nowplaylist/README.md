@@ -4,8 +4,8 @@ Builds a Navidrome playlist from a Last.fm listening history and the time of day
 on the desktop (a systemd user timer), not in the Navidrome image, and talks to Navidrome over the Subsonic API.
 Listening data stays on the desktop; nothing goes to an LLM provider.
 
-The backlog (`tracker item list` in the fork) has what comes next: a weekly discovery list, AudioMuse-AI
-similarity and an optional local Ollama re-ranker. The research and design behind it are in
+Once a week it also picks albums you haven't heard for Navidrome's Add Music page. The backlog (`tracker item
+list` in the fork) has what comes next: AudioMuse-AI similarity and an optional local Ollama re-ranker. The research and design behind it are in
 `~/code/docs/music-recommendations.md`.
 
 ## Commands
@@ -18,6 +18,24 @@ similarity and an optional local Ollama re-ranker. The research and design behin
   renamed for the slot ("Now: Friday evening"). It creates the playlist the first time and remembers its ID; if
   the playlist is deleted, the next run makes a new one. `-n` prints the picks without changing anything, and
   `-at 2026-11-28T08:00` ranks for another moment.
+
+- `nowplaylist discover` picks 15 albums that aren't in the library and that you have played under three times,
+  and uploads them to Navidrome, which shows them as "Picks for you" on the Add Music page with a Find button for
+  each. `-n` prints the picks without uploading. A week with nothing new keeps the last list.
+
+## How albums are discovered
+
+- **Last.fm:** the 15 artists played most in the last 90 days (plays weighted with a 30-day half-life, then
+  square-rooted so one favourite doesn't drown out the rest) are the seeds. Their `artist.getSimilar` answers rank
+  other artists; the seeds themselves count at 0.6, for albums of theirs you haven't heard. Each artist gives its
+  most played new album from `artist.getTopAlbums`, at most 3 picks owing most to one seed. Answers are cached for
+  30 days.
+- **ListenBrainz** (`LISTENBRAINZ_USER`): its collaborative-filtering recording recommendations, grouped by
+  release group, the release with the most recommended recordings first. They take at most 40% of the list,
+  alternating with Last.fm. ListenBrainz answers nothing until its model has run on the user's listens; that
+  week's list is then Last.fm's alone.
+- An album counts as owned or heard by artist and title, ignoring editions ("(Deluxe Edition)", " EP"). An
+  "album" named after a song you own or have played three times is taken for that song's single and skipped.
 
 ## How songs are picked
 
@@ -49,6 +67,8 @@ environment variables of the same name win.
 | `NAVIDROME_URL` | Default `https://navidrome.example.com` |
 | `NAVIDROME_USER` | Default `nowplaylist`, a non-admin account that owns the playlist |
 | `NAVIDROME_PASSWORD` | Or the first line of `~/.config/nowplaylist/navidrome-password` |
+| `LISTENBRAINZ_USER` | ListenBrainz username for `discover`; empty leaves ListenBrainz out |
+| `DJ_UPLOAD_KEY` | Navidrome's `ND_DJ_UPLOADKEY`, which `discover` uploads with (shared with djanalysis, in `dj.env`) |
 | `NOWPLAYLIST_DB` | History file; default `~/.local/share/nowplaylist/history.db` |
 | `NOWPLAYLIST_CONFIG_DIR` | Settings folder, instead of `~/.config/nowplaylist` |
 
@@ -64,5 +84,6 @@ make install   # builds ~/.local/bin/nowplaylist, installs and starts the system
 journalctl --user -u nowplaylist   # what the last runs did
 ```
 
-The timer runs `sync` then `now` every two hours, and at login for a slot missed while the PC was off. The
+The timer runs `sync` then `now` every two hours, and at login for a slot missed while the PC was off.
+`nowplaylist-discover.timer` runs `sync` then `discover` on Mondays at 08:00, or at the next login. The
 tests use fake Last.fm and Subsonic servers; none of them call the real APIs.

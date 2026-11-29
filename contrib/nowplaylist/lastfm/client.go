@@ -354,3 +354,49 @@ func (c *Client) SimilarArtists(ctx context.Context, artist string, limit int) (
 	}
 	return out, nil
 }
+
+// Album is one of an artist's albums from artist.getTopAlbums, most played first.
+type Album struct {
+	Name      string
+	Artist    string
+	URL       string // its Last.fm page
+	ImageURL  string // the largest cover Last.fm has; empty when it has none
+	PlayCount int
+}
+
+// TopAlbums is artist.getTopAlbums.
+func (c *Client) TopAlbums(ctx context.Context, artist string, limit int) ([]Album, error) {
+	var resp struct {
+		TopAlbums struct {
+			Album []struct {
+				Name      string    `json:"name"`
+				PlayCount flexFloat `json:"playcount"`
+				URL       string    `json:"url"`
+				Artist    struct {
+					Name string `json:"name"`
+				} `json:"artist"`
+				Image []struct {
+					Text string `json:"#text"`
+					Size string `json:"size"`
+				} `json:"image"`
+			} `json:"album"`
+		} `json:"topalbums"`
+	}
+	err := c.call(ctx, url.Values{"method": {"artist.gettopalbums"}, "artist": {artist},
+		"limit": {strconv.Itoa(limit)}, "autocorrect": {"1"}}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Album, 0, len(resp.TopAlbums.Album))
+	for _, a := range resp.TopAlbums.Album {
+		al := Album{Name: a.Name, Artist: a.Artist.Name, URL: a.URL, PlayCount: int(a.PlayCount)}
+		// The images come smallest first; the last one with a link is the largest.
+		for _, img := range a.Image {
+			if img.Text != "" {
+				al.ImageURL = img.Text
+			}
+		}
+		out = append(out, al)
+	}
+	return out, nil
+}

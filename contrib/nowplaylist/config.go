@@ -19,7 +19,18 @@ type config struct {
 	NavidromeURL      string // NAVIDROME_URL, default https://navidrome.example.com
 	NavidromeUser     string // NAVIDROME_USER, default nowplaylist
 	NavidromePassword string // NAVIDROME_PASSWORD, or the first line of navidrome-password in the config folder
-	dir               string
+
+	ListenBrainzUser string // LISTENBRAINZ_USER; empty leaves ListenBrainz out of the discovery list
+	UploadKey        string // DJ_UPLOAD_KEY, Navidrome's DJ.UploadKey, which the desktop tools upload with
+	dir              string
+}
+
+// requireUploadKey checks the setting `discover` needs to send its list.
+func (c config) requireUploadKey() error {
+	if c.UploadKey == "" {
+		return fmt.Errorf("no upload key: set DJ_UPLOAD_KEY (Navidrome's ND_DJ_UPLOADKEY) in %s/dj.env (mode 600)", c.dir)
+	}
+	return nil
 }
 
 // requireNavidrome checks the settings the playlist commands need.
@@ -75,7 +86,10 @@ func loadConfig() (config, error) {
 		NavidromeURL:      get("NAVIDROME_URL"),
 		NavidromeUser:     get("NAVIDROME_USER"),
 		NavidromePassword: get("NAVIDROME_PASSWORD"),
-		dir:               dir,
+
+		ListenBrainzUser: get("LISTENBRAINZ_USER"),
+		UploadKey:        get("DJ_UPLOAD_KEY"),
+		dir:              dir,
 	}
 	if c.NavidromeURL == "" {
 		c.NavidromeURL = "https://navidrome.example.com"

@@ -6,11 +6,14 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"time"
 
 	"github.com/NamalD/navidrome/contrib/nowplaylist/lastfm"
+	"github.com/NamalD/navidrome/contrib/nowplaylist/listenbrainz"
+	"github.com/NamalD/navidrome/contrib/nowplaylist/score"
 	"github.com/NamalD/navidrome/contrib/nowplaylist/store"
 	"github.com/NamalD/navidrome/contrib/nowplaylist/subsonic"
 )
@@ -22,6 +25,8 @@ commands:
   now     rank the library for this moment and replace the songs of the "Now" playlist in Navidrome
           -n        dry run: print the picks, change nothing
           -at TIME  rank for another moment, e.g. 2026-11-28T08:00 (local time)
+  discover  pick this week's new albums from Last.fm and ListenBrainz and upload them to Navidrome's Add Music page
+          -n        dry run: print the picks, upload nothing
 `
 
 func main() {
@@ -38,6 +43,8 @@ func main() {
 		err = runSync(ctx)
 	case "now":
 		err = runNow(ctx, os.Args[2:])
+	case "discover":
+		err = runDiscover(ctx, os.Args[2:])
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -111,4 +118,42 @@ func runNow(ctx context.Context, args []string) error {
 	return buildNow(ctx, lastfm.NewClient(cfg.LastfmAPIKey),
 		subsonic.NewClient(cfg.NavidromeURL, cfg.NavidromeUser, cfg.NavidromePassword), db,
 		nowOptions{at: at, dryRun: *dry, out: os.Stdout, log: os.Stderr})
+}
+
+func runDiscover(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
+	dry := fs.Bool("n", false, "dry run")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if err := cfg.requireNavidrome(); err != nil {
+		return err
+	}
+	if !*dry {
+		if err := cfg.requireUploadKey(); err != nil {
+			return err
+		}
+	}
+	db, err := store.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	songs, err := subsonic.NewClient(cfg.NavidromeURL, cfg.NavidromeUser, cfg.NavidromePassword).Songs(ctx)
+	if err != nil {
+		return fmt.Errorf("listing the library: %w", err)
+	}
+	owned := library{albums: map[string]bool{}, tracks: map[string]bool{}}
+	for _, s := range songs {
+		owned.albums[score.AlbumKey(s.Artist, s.Album)] = true
+		owned.tracks[score.TrackKey(s.Artist, s.Title)] = true
+	}
+	upload := uploadSuggestions(&http.Client{Timeout: 30 * time.Second}, cfg.NavidromeURL, cfg.UploadKey)
+	return buildDiscover(ctx, lastfm.NewClient(cfg.LastfmAPIKey), listenbrainz.NewClient(), owned, db, upload,
+		discoverOptions{at: time.Now(), dryRun: *dry, lbUser: cfg.ListenBrainzUser, out: os.Stdout, log: os.Stderr})
 }

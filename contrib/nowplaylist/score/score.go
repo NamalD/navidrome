@@ -203,6 +203,47 @@ func TrackKey(artist, title string) string {
 	return ArtistKey(artist) + "\x00" + normalize(cleanTitle(title))
 }
 
+// AlbumKey matches an album across Last.fm, ListenBrainz and the library by artist and title, dropping edition
+// decorations: "(Deluxe Edition)", "[2011 Remaster]", "- Expanded".
+func AlbumKey(artist, album string) string {
+	return ArtistKey(artist) + "\x00" + normalize(cleanAlbum(album))
+}
+
+var albumNoise = []string{"deluxe", "edition", "expanded", "anniversary", "remaster", "bonus", "version", "special"}
+
+func cleanAlbum(t string) string {
+	noisyAlbum := func(s string) bool {
+		l := strings.TrimSpace(strings.ToLower(s))
+		if l == "ep" || l == "single" {
+			return true
+		}
+		for _, n := range albumNoise {
+			if strings.Contains(l, n) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pair := range [][2]string{{"(", ")"}, {"[", "]"}} {
+		for {
+			i := strings.Index(t, pair[0])
+			j := strings.Index(t, pair[1])
+			if i < 0 || j < i || !noisyAlbum(t[i+1:j]) {
+				break
+			}
+			t = strings.TrimSpace(t[:i] + t[j+1:])
+		}
+	}
+	if i := strings.LastIndex(t, " - "); i > 0 && noisyAlbum(t[i+3:]) {
+		t = t[:i]
+	}
+	// "Bangarang EP" is the same release as "Bangarang"
+	if l := strings.ToLower(t); strings.HasSuffix(l, " ep") && len(t) > 3 {
+		t = strings.TrimSpace(t[:len(t)-3])
+	}
+	return t
+}
+
 func mainArtist(a string) string {
 	l := strings.ToLower(a)
 	for _, sep := range []string{" feat. ", " feat ", " ft. ", " featuring ", " & ", " x ", ", ", "; "} {

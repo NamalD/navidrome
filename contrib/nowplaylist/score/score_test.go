@@ -109,3 +109,25 @@ func TestPickLimitsArtistsAndAlbums(t *testing.T) {
 		t.Errorf("picked %s, want 1246", ids)
 	}
 }
+
+func TestAlbumKeyIgnoresEditions(t *testing.T) {
+	base := AlbumKey("The National", "High Violet")
+	for _, v := range [][2]string{
+		{"National", "High Violet (Expanded Edition)"},
+		{"The National feat. X", "High Violet [10th Anniversary]"},
+		{"the national", "High Violet - Deluxe"},
+		{"The National", "High Violet EP"},
+		{"The National", "High Violet - Single"},
+	} {
+		if got := AlbumKey(v[0], v[1]); got != base {
+			t.Errorf("AlbumKey(%q, %q) = %q, want %q", v[0], v[1], got, base)
+		}
+	}
+	if AlbumKey("Geese", "3D Country") == AlbumKey("Geese", "Getting Killed") {
+		t.Error("different albums share a key")
+	}
+	// A bracket that is part of the name stays.
+	if AlbumKey("Bon Iver", "Bon Iver (Live)") == AlbumKey("Bon Iver", "Bon Iver") {
+		t.Error("a live album matched the studio one")
+	}
+}

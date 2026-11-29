@@ -1,0 +1,11 @@
+# Copies new Last.fm plays, then picks the week's new albums and uploads them to Navidrome's Add Music page.
+# Installed by `make install` in contrib/nowplaylist; see README.md.
+[Unit]
+Description=Pick this week's new albums for Navidrome's Add Music page
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/nowplaylist sync
+ExecStart=%h/.local/bin/nowplaylist discover

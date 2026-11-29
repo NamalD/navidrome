@@ -32,10 +32,10 @@ CREATE TABLE IF NOT EXISTS sync_state (
 	value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS similar_cache (
-	kind       TEXT NOT NULL,    -- "track" or "artist"
+	kind       TEXT NOT NULL,    -- "track", "artist" or "topalbums"
 	key        TEXT NOT NULL,    -- what was looked up
 	fetched_at INTEGER NOT NULL, -- Unix seconds
-	body       TEXT NOT NULL,    -- JSON list of lastfm.Similar
+	body       TEXT NOT NULL,    -- JSON: a list of lastfm.Similar or lastfm.Album
 	PRIMARY KEY (kind, key)
 );
 `
@@ -158,35 +158,13 @@ func (s *Store) Plays(ctx context.Context) ([]lastfm.Scrobble, error) {
 // CachedSimilar returns a Last.fm similarity answer stored less than maxAge ago. kind separates track and artist
 // lookups; key is what was looked up.
 func (s *Store) CachedSimilar(ctx context.Context, kind, key string, maxAge time.Duration, now time.Time) ([]lastfm.Similar, bool, error) {
-	var body string
-	var fetched int64
-	err := s.db.QueryRowContext(ctx, `SELECT body, fetched_at FROM similar_cache WHERE kind = ? AND key = ?`, kind, key).
-		Scan(&body, &fetched)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if now.Sub(time.Unix(fetched, 0)) > maxAge {
-		return nil, false, nil
-	}
 	var out []lastfm.Similar
-	if err := json.Unmarshal([]byte(body), &out); err != nil {
-		return nil, false, nil // unreadable entry: fetch again
-	}
-	return out, true, nil
+	ok, err := s.CachedJSON(ctx, kind, key, maxAge, now, &out)
+	return out, ok, err
 }
 
 func (s *Store) PutSimilar(ctx context.Context, kind, key string, sims []lastfm.Similar, now time.Time) error {
-	body, err := json.Marshal(sims)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO similar_cache (kind, key, fetched_at, body) VALUES (?, ?, ?, ?)
-		ON CONFLICT (kind, key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body`,
-		kind, key, now.Unix(), string(body))
-	return err
+	return s.PutJSON(ctx, kind, key, sims, now)
 }
 
 // State reads a value saved with SetState; "" when there is none.
@@ -202,5 +180,38 @@ func (s *Store) State(ctx context.Context, key string) (string, error) {
 func (s *Store) SetState(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sync_state (key, value) VALUES (?, ?)
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+// CachedJSON reads into out an answer stored with PutJSON less than maxAge ago, reporting whether there was one.
+// It shares the similarity cache's table; kind keeps the lookups apart (e.g. "topalbums").
+func (s *Store) CachedJSON(ctx context.Context, kind, key string, maxAge time.Duration, now time.Time, out any) (bool, error) {
+	var body string
+	var fetched int64
+	err := s.db.QueryRowContext(ctx, `SELECT body, fetched_at FROM similar_cache WHERE kind = ? AND key = ?`, kind, key).
+		Scan(&body, &fetched)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if now.Sub(time.Unix(fetched, 0)) > maxAge {
+		return false, nil
+	}
+	if err := json.Unmarshal([]byte(body), out); err != nil {
+		return false, nil // unreadable entry: fetch again
+	}
+	return true, nil
+}
+
+func (s *Store) PutJSON(ctx context.Context, kind, key string, v any, now time.Time) error {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO similar_cache (kind, key, fetched_at, body) VALUES (?, ?, ?, ?)
+		ON CONFLICT (kind, key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body`,
+		kind, key, now.Unix(), string(body))
 	return err
 }

@@ -101,3 +101,29 @@ func TestDoesNotRetryPermanentErrors(t *testing.T) {
 		t.Errorf("%d calls, want 1", calls.Load())
 	}
 }
+
+func TestTopAlbumsTakesTheLargestCover(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("method") != "artist.gettopalbums" || q.Get("artist") != "Geese" || q.Get("limit") != "5" {
+			t.Errorf("unexpected query %v", q)
+		}
+		w.Write([]byte(`{"topalbums":{"album":[
+			{"name":"Getting Killed","playcount":28155246,"url":"https://www.last.fm/music/Geese/Getting+Killed",
+			 "artist":{"name":"Geese"},"image":[{"#text":"https://img/34s.png","size":"small"},{"#text":"https://img/300.png","size":"extralarge"}]},
+			{"name":"(null)","playcount":"12","url":"https://www.last.fm/music/Geese/(null)","artist":{"name":"Geese"},
+			 "image":[{"#text":"","size":"small"}]}
+		]}}`))
+	})
+	albums, err := c.TopAlbums(context.Background(), "Geese", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Album{
+		{Name: "Getting Killed", Artist: "Geese", URL: "https://www.last.fm/music/Geese/Getting+Killed",
+			ImageURL: "https://img/300.png", PlayCount: 28155246},
+		{Name: "(null)", Artist: "Geese", URL: "https://www.last.fm/music/Geese/(null)", PlayCount: 12},
+	}
+	if len(albums) != len(want) || albums[0] != want[0] || albums[1] != want[1] {
+		t.Errorf("albums = %+v", albums)
+	}
+}
