@@ -64,7 +64,7 @@ environment variables of the same name win.
 | --- | --- |
 | `LASTFM_USER` | Last.fm username whose history is read |
 | `LASTFM_APIKEY` | Last.fm API key (here, the same one Navidrome uses) |
-| `NAVIDROME_URL` | Default `https://navidrome.example.com` |
+| `NAVIDROME_URL` | Navidrome base URL, e.g. `https://navidrome.example.com` |
 | `NAVIDROME_USER` | Default `nowplaylist`, a non-admin account that owns the playlist |
 | `NAVIDROME_PASSWORD` | Or the first line of `~/.config/nowplaylist/navidrome-password` |
 | `LISTENBRAINZ_USER` | ListenBrainz username for `discover`; empty leaves ListenBrainz out |

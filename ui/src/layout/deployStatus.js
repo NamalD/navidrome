@@ -15,7 +15,11 @@ const STEP_STAGE_MAP = [
     weight: 58,
   },
   { match: /docker\/build-push/i, label: 'Building update', weight: 78 },
-  { match: /deploy to the vps/i, label: 'Deploying to server', weight: 92 },
+  {
+    match: /deploy to the (vps|server)/i,
+    label: 'Deploying to server',
+    weight: 92,
+  },
 ]
 
 /**

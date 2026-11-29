@@ -31,7 +31,6 @@ def load_settings() -> dict:
     for k in ("NAVIDROME_URL", "NAVIDROME_USER", "NAVIDROME_PASSWORD"):
         if k in os.environ:
             vals[k] = os.environ[k]
-    vals.setdefault("NAVIDROME_URL", "https://navidrome.example.com")
     vals.setdefault("NAVIDROME_USER", "nowplaylist")
     return vals
 
@@ -49,6 +48,8 @@ class Client:
     @classmethod
     def from_settings(cls) -> "Client":
         s = load_settings()
+        if not s.get("NAVIDROME_URL"):
+            raise SubsonicError(f"no NAVIDROME_URL in {CONFIG_DIR}/*.env or the environment")
         if not s.get("NAVIDROME_PASSWORD"):
             raise SubsonicError(f"no Navidrome password in {CONFIG_DIR}/navidrome-password or NAVIDROME_PASSWORD")
         return cls(s["NAVIDROME_URL"], s["NAVIDROME_USER"], s["NAVIDROME_PASSWORD"])
@@ -101,6 +102,8 @@ class Uploader:
     @classmethod
     def from_settings(cls) -> "Uploader":
         s = load_settings()
+        if not s.get("NAVIDROME_URL"):
+            raise SubsonicError(f"no NAVIDROME_URL in {CONFIG_DIR}/*.env or the environment")
         key = os.environ.get("DJ_UPLOAD_KEY") or s.get("DJ_UPLOAD_KEY")
         if not key:
             raise SubsonicError(f"no DJ_UPLOAD_KEY in {CONFIG_DIR}/*.env or the environment")

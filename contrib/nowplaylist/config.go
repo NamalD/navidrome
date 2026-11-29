@@ -16,7 +16,7 @@ type config struct {
 	LastfmAPIKey string // LASTFM_APIKEY
 	DBPath       string // NOWPLAYLIST_DB, default ~/.local/share/nowplaylist/history.db
 
-	NavidromeURL      string // NAVIDROME_URL, default https://navidrome.example.com
+	NavidromeURL      string // NAVIDROME_URL, e.g. https://navidrome.example.com
 	NavidromeUser     string // NAVIDROME_USER, default nowplaylist
 	NavidromePassword string // NAVIDROME_PASSWORD, or the first line of navidrome-password in the config folder
 
@@ -35,6 +35,9 @@ func (c config) requireUploadKey() error {
 
 // requireNavidrome checks the settings the playlist commands need.
 func (c config) requireNavidrome() error {
+	if c.NavidromeURL == "" {
+		return fmt.Errorf("no Navidrome URL: set NAVIDROME_URL in %s/*.env or the environment", c.dir)
+	}
 	if c.NavidromePassword == "" {
 		return fmt.Errorf("no Navidrome password: put it in %s/navidrome-password (mode 600) or NAVIDROME_PASSWORD", c.dir)
 	}
@@ -90,9 +93,6 @@ func loadConfig() (config, error) {
 		ListenBrainzUser: get("LISTENBRAINZ_USER"),
 		UploadKey:        get("DJ_UPLOAD_KEY"),
 		dir:              dir,
-	}
-	if c.NavidromeURL == "" {
-		c.NavidromeURL = "https://navidrome.example.com"
 	}
 	if c.NavidromeUser == "" {
 		c.NavidromeUser = "nowplaylist"

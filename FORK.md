@@ -1,6 +1,6 @@
 # This fork
 
-A personal fork of [navidrome/navidrome](https://github.com/navidrome/navidrome) that runs at `navidrome.example.com`.
+A personal fork of [navidrome/navidrome](https://github.com/navidrome/navidrome).
 It adds features to Navidrome itself; they are written the way upstream code is (same structure, tests, lint), so
 each could be offered upstream as a pull request.
 
@@ -28,7 +28,7 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
   pull request #5733 squashed into one commit while that is still open there; drop our commit when a release
   we take includes it. Code: `ui/src/audioplayer/usePlayerLyrics.jsx` and the `Lyrics*` files beside it.
 - **Disk usage.** The activity panel (admins only) shows how full the disk holding each library is: the share
-  used and the space left, from `GET /api/storage`. 
+  used and the space left, from `GET /api/storage`.
   Code: `utils/disk`, `server/nativeapi/storage.go` and `ui/src/layout/ActivityPanel.jsx`.
 - **Add music.** The "Add Music" page in the sidebar (admins only) searches a streaming catalog for albums, or
   takes a pasted link, and downloads the one picked into the library, showing each download's progress. Navidrome
@@ -80,24 +80,23 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
 
 ## Build and deploy
 
-`.github/workflows/fork-deploy.yml` checks the web UI (lint, formatting, tests), runs the Go tests, builds the
-Docker image as `ghcr.io/<owner>/navidrome:<upstream version>-<short sha>` and deploys that tag to the VPS, which
-rolls back if Navidrome doesn't answer. To roll back by hand, run the workflow with an older tag. Upstream's own workflows are
-disabled in this repository.
+`.github/workflows/fork-deploy.yml` checks privacy/secrets and the web UI (lint, formatting, tests), runs the Go tests,
+builds the Docker image as `ghcr.io/<owner>/navidrome:<upstream version>-<short sha>` and deploys that tag to the
+configured server (via the `vps` GitHub Environment secrets/variables `VPS_HOST`, `VPS_USER`, `VPS_DEPLOY_KEY`, and
+`VPS_KNOWN_HOSTS`), rolling back if Navidrome doesn't answer. To roll back by hand, run the workflow with an older tag.
+Upstream's own workflows are disabled in this repository.
+
+## Privacy and secrets
+
+This repository is public. Keep personal domains, email addresses, SSH usernames, server IPs, hosting details, and
+credentials out of committed files (use environment variables, `.env` files outside git, or GitHub Environment
+secrets/variables instead). `./scripts/check-privacy.sh` enforces this in CI and can be run locally before committing.
 
 ## The download service
 
-`contrib/antra-downloader` is not part of the Navidrome image and CI does not build it. On the VPS its
-`Dockerfile` and `server.py` are copied to `~/apps/navidrome/antra-downloader/`, and `docker-compose.yml` there
-builds and runs it as `antra-downloader` beside Navidrome, with the music folder mounted writable at `/music`
-and Antra's settings (the Spotify cookie, the folder template) in `antra-downloader.env`. It has no
-authentication and publishes no port; only Navidrome reaches it, at `http://antra-downloader:8787`. After
-changing it, or to take a new Antra release (`ANTRA_VERSION` in the Dockerfile):
-
-```sh
-scp contrib/antra-downloader/{Dockerfile,server.py} <vps>:apps/navidrome/antra-downloader/
-ssh <vps> 'cd ~/apps/navidrome && docker compose up -d --build antra-downloader'
-```
+`contrib/antra-downloader` is not part of the Navidrome image and CI does not build it. Deploy it as a companion
+container beside Navidrome with the music folder mounted writable at `/music` and its configuration in a private env
+file outside git. It publishes no public port and is only reachable on the internal container network.
 
 Its tests use a fake in place of Antra: `python3 -m unittest discover contrib/antra-downloader`.
 
