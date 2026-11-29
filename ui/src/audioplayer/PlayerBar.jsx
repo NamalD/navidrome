@@ -419,7 +419,7 @@ const PlayerBar = ({
       data-testid="floating-player-dock"
     >
       <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
-      {djStatus?.active && !isRadio && (
+      {(djStatus?.enabled || djStatus?.active) && !isRadio && (
         <DjTransitionHud
           djStatus={djStatus}
           currentItem={currentItem}

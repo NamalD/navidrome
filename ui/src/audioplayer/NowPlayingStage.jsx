@@ -772,7 +772,7 @@ const NowPlayingStage = ({
               )}
             </div>
 
-            {djStatus?.active && !isRadio && (
+            {(djStatus?.enabled || djStatus?.active) && !isRadio && (
               <div>
                 <DjTransitionHud
                   djStatus={djStatus}

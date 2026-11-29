@@ -219,4 +219,57 @@ describe('useAudioController', () => {
       [queue[0], queue[2]],
     )
   })
+
+  it('reloads a persisted track after refreshQueue restores musicSrc and plays when toggled', async () => {
+    let latest
+    const persisted = makeTrack(1, { musicSrc: undefined })
+
+    const { rerender } = render(
+      <Harness
+        options={{
+          playerState: {
+            queue: [persisted],
+            savedPlayIndex: 0,
+            volume: 1,
+            mode: 'order',
+          },
+        }}
+        onState={(c) => {
+          latest = c
+        }}
+      />,
+    )
+
+    expect(latest.audioInstance.getAttribute('src')).toBeNull()
+
+    const refreshed = { ...persisted, musicSrc: '/stream/refreshed-1' }
+    rerender(
+      <Harness
+        options={{
+          playerState: {
+            queue: [refreshed],
+            playIndex: 0,
+            savedPlayIndex: 0,
+            clear: true,
+            autoPlay: false,
+            volume: 1,
+            mode: 'order',
+          },
+        }}
+        onState={(c) => {
+          latest = c
+        }}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(latest.audioInstance.src).toContain('/stream/refreshed-1'),
+    )
+    expect(latest.isPlaying).toBe(false)
+
+    act(() => {
+      latest.togglePlay()
+    })
+    await waitFor(() => expect(latest.isPlaying).toBe(true))
+  })
 })

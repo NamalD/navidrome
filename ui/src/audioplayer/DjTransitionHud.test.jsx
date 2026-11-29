@@ -104,4 +104,47 @@ describe('<DjTransitionHud />', () => {
     renderHud({ djStatus: { active: false } })
     expect(screen.queryByTestId('dj-transition-hud')).toBeNull()
   })
+
+  it('warns clearly when a song is not analysed yet', () => {
+    renderHud({
+      djStatus: {
+        enabled: true,
+        active: true,
+        status: 'unanalysed',
+        nextItem: { name: 'Next Track', song: { title: 'Next Track' } },
+      },
+      isPlaying: true,
+    })
+
+    const hud = screen.getByTestId('dj-transition-hud')
+    expect(hud).toHaveAttribute('data-status', 'unanalysed')
+    expect(
+      screen.getByText('Not analysed yet — playing straight into Next Track'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows immediate feedback while planning or when unsupported', () => {
+    const { rerender } = renderHud({
+      djStatus: {
+        enabled: true,
+        active: true,
+        status: 'planning',
+        nextItem: { name: 'Next Track', song: { title: 'Next Track' } },
+      },
+    })
+    expect(
+      screen.getByText('Planning mix into Next Track…'),
+    ).toBeInTheDocument()
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <DjTransitionHud
+          djStatus={{ enabled: true, active: false, status: 'unsupported' }}
+        />
+      </ThemeProvider>,
+    )
+    expect(
+      screen.getByText('Not supported in this browser'),
+    ).toBeInTheDocument()
+  })
 })

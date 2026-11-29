@@ -44,6 +44,12 @@ const useStyles = makeStyles(
         borderColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
         boxShadow: `0 8px 28px ${alpha(theme.palette.primary.main, isDark ? 0.34 : 0.22)}`,
       },
+      pillWarning: {
+        borderColor: alpha(theme.palette.warning.main, isDark ? 0.45 : 0.4),
+      },
+      statusWarning: {
+        color: theme.palette.warning.main,
+      },
       '@keyframes hudIn': {
         from: { opacity: 0, transform: 'translateY(6px) scale(0.97)' },
         to: { opacity: 1, transform: 'translateY(0) scale(1)' },
@@ -162,9 +168,10 @@ const DjTransitionHud = ({
 }) => {
   const classes = useStyles()
 
-  if (!djStatus?.active) return null
+  const visible = Boolean(djStatus?.enabled || djStatus?.active)
+  if (!visible) return null
 
-  const { nextItem, transition, currentBpm } = djStatus
+  const { nextItem, transition, currentBpm, status } = djStatus
   const { isMixing, progress, startsIn } = getDjMixProgress(
     transition,
     currentTime,
@@ -173,12 +180,36 @@ const DjTransitionHud = ({
   const nextTitle = nextItem?.song?.title || nextItem?.name || ''
   const showCountdown =
     !isMixing && startsIn !== null && startsIn > 0 && startsIn <= 20
+  const isWarning = status === 'unanalysed' || status === 'unsupported'
+
+  let message = 'Auto-mix ready'
+  if (status === 'unsupported') {
+    message = 'Not supported in this browser'
+  } else if (status === 'starting') {
+    message = 'Starting mixer…'
+  } else if (status === 'picking') {
+    message = 'Picking next song…'
+  } else if (status === 'planning') {
+    message = nextTitle ? `Planning mix into ${nextTitle}…` : 'Planning mix…'
+  } else if (status === 'unanalysed') {
+    message = nextTitle
+      ? `Not analysed yet — playing straight into ${nextTitle}`
+      : 'Song not analysed yet — playing straight through'
+  } else if (nextTitle) {
+    message = isMixing ? `into ${nextTitle}` : `Next: ${nextTitle}`
+  }
 
   return (
     <div
-      className={clsx(classes.pill, isMixing && classes.pillMixing, className)}
+      className={clsx(
+        classes.pill,
+        isMixing && classes.pillMixing,
+        isWarning && classes.pillWarning,
+        className,
+      )}
       data-testid="dj-transition-hud"
       data-mixing={isMixing ? 'true' : 'false'}
+      data-status={status || (djStatus.active ? 'ready' : 'off')}
       role="status"
       aria-live="polite"
     >
@@ -210,21 +241,26 @@ const DjTransitionHud = ({
       ) : (
         <RiDiscLine
           size={16}
-          className={clsx(classes.discIcon, !isPlaying && classes.discPaused)}
+          className={clsx(
+            classes.discIcon,
+            isWarning && classes.statusWarning,
+            (!isPlaying || isWarning) && classes.discPaused,
+          )}
         />
       )}
 
       <div className={classes.textGroup}>
-        <span className={classes.statusLabel}>
+        <span
+          className={clsx(
+            classes.statusLabel,
+            isWarning && classes.statusWarning,
+          )}
+        >
           {isMixing ? 'Mixing' : 'DJ'}
         </span>
-        {nextTitle ? (
-          <span className={classes.nextTitle} title={nextTitle}>
-            {isMixing ? `into ${nextTitle}` : `Next: ${nextTitle}`}
-          </span>
-        ) : (
-          <span className={classes.nextTitle}>Auto-mix ready</span>
-        )}
+        <span className={classes.nextTitle} title={message}>
+          {message}
+        </span>
       </div>
 
       {isMixing && (

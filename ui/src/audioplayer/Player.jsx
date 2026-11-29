@@ -32,7 +32,7 @@ import { useEndlessPlay } from './useEndlessPlay'
 import { useGaplessPlayback } from './gapless'
 import { isDjSupported, useDjPlayback } from './dj'
 import usePlayerLyrics from './usePlayerLyrics'
-import { useLyricsLayout } from './LyricsLayoutContext'
+import { useLyricsLayoutActions } from './LyricsLayoutContext'
 import { PLAYER_DESKTOP_MEDIA_QUERY } from './playerBreakpoints'
 import useAudioController from './useAudioController'
 import PlayerBar from './PlayerBar'
@@ -147,7 +147,8 @@ const Player = () => {
 
   const [context, setContext] = useState(null)
   const [gainNode, setGainNode] = useState(null)
-  const { setDesktopLyricsProps, setDesktopQueueProps } = useLyricsLayout()
+  const { setDesktopLyricsProps, setDesktopQueueProps } =
+    useLyricsLayoutActions()
 
   const onSyncQueue = useCallback(
     (audioInfo, audioLists) => dispatch(syncQueue(audioInfo, audioLists)),
@@ -466,6 +467,14 @@ const Player = () => {
     ],
   )
 
+  const publishedLyricsProps = useMemo(
+    () => ({
+      ...desktopLyricsProps,
+      visible: desktopDrawerTab === 'lyrics',
+    }),
+    [desktopDrawerTab, desktopLyricsProps],
+  )
+
   useEffect(() => {
     if (!isDesktop || !visible || stageOpen) {
       setDesktopLyricsProps(null)
@@ -473,20 +482,16 @@ const Player = () => {
       return undefined
     }
 
-    setDesktopLyricsProps({
-      ...desktopLyricsProps,
-      visible: desktopDrawerTab === 'lyrics',
-    })
+    setDesktopLyricsProps(publishedLyricsProps)
     setDesktopQueueProps(desktopQueueProps)
     return () => {
       setDesktopLyricsProps(null)
       setDesktopQueueProps(null)
     }
   }, [
-    desktopDrawerTab,
-    desktopLyricsProps,
     desktopQueueProps,
     isDesktop,
+    publishedLyricsProps,
     setDesktopLyricsProps,
     setDesktopQueueProps,
     stageOpen,

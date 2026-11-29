@@ -686,7 +686,7 @@ const MobilePlayer = ({
           </div>
 
           <div className={classes.sheetControls}>
-            {djStatus?.active && !isRadio && (
+            {(djStatus?.enabled || djStatus?.active) && !isRadio && (
               <div style={{ display: 'flex', justifyContent: 'center' }}>
                 <DjTransitionHud
                   djStatus={djStatus}

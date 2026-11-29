@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { DjEngine } from './engine'
 import { attachGaplessFacade } from '../gapless/mediaFacade'
@@ -224,15 +224,21 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const currentId = current?.isRadio ? null : current?.trackId
   const nextId = next?.trackId
   const [currentBpm, setCurrentBpm] = useState(null)
+  const [currentAnalysed, setCurrentAnalysed] = useState(null)
+  const [planningKey, setPlanningKey] = useState(null)
+  const [pickingUuid, setPickingUuid] = useState(null)
 
   useEffect(() => {
     if (!active || !currentId) {
       setCurrentBpm(null)
+      setCurrentAnalysed(null)
       return undefined
     }
     let live = true
+    setCurrentAnalysed(null)
     fetchAnalysis(currentId).then((analysis) => {
       if (!live) return
+      setCurrentAnalysed(Boolean(analysis))
       const bpm = Number(analysis?.bpm)
       setCurrentBpm(Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm) : null)
     })
@@ -260,9 +266,13 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       engine.setNext(trackFor(next, plans.current.get(key)))
       if (known) return
       plans.current.set(key, null)
+      setPlanningKey(key)
       fetchPlan({ ...request, next: nextId }).then((plan) => {
         plans.current.set(key, plan)
-        if (mounted.current) setPlansVersion((v) => v + 1)
+        if (mounted.current) {
+          setPlanningKey((cur) => (cur === key ? null : cur))
+          setPlansVersion((v) => v + 1)
+        }
       })
       return
     }
@@ -270,8 +280,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     engine.setNext(null)
     const { mode } = ps
     if (mode === 'singleLoop' || mode === 'shufflePlay') return
-    if (picking.current.has(ps.current.uuid)) return
-    picking.current.add(ps.current.uuid)
+    const currentUuid = ps.current?.uuid
+    if (!currentUuid || picking.current.has(currentUuid)) return
+    picking.current.add(currentUuid)
+    setPickingUuid(currentUuid)
     fetchPlan(request)
       .then(async (plan) => {
         let song
@@ -290,20 +302,58 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
         // eslint-disable-next-line no-console
         console.log('DJ mix error:', e)
       })
+      .finally(() => {
+        if (mounted.current) {
+          setPickingUuid((cur) => (cur === currentUuid ? null : cur))
+        }
+      })
     // `next` is read through nextId; plansVersion re-runs it when a plan arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, nextId, plansVersion, active, dispatch])
 
-  // plansVersion ensures we re-read plans.current after an async fetchPlan resolves.
-  const currentPlan =
-    active && currentId && nextId && plansVersion >= 0
-      ? plans.current.get(planKey(currentId, nextId)) || null
-      : null
+  const activePlanKey = currentId && nextId ? planKey(currentId, nextId) : null
+  const planKnown = Boolean(
+    active &&
+    activePlanKey &&
+    plansVersion >= 0 &&
+    plans.current.has(activePlanKey),
+  )
+  const currentPlan = planKnown
+    ? plans.current.get(activePlanKey) || null
+    : null
+  const transition = currentPlan?.transition || null
 
-  return {
-    active,
-    nextItem: next,
-    transition: currentPlan?.transition || null,
-    currentBpm,
+  let status = 'off'
+  if (enabled) {
+    if (!isDjSupported() || decodes === false) {
+      status = 'unsupported'
+    } else if (!active) {
+      status = 'starting'
+    } else if (transition) {
+      status = 'ready'
+    } else if (pickingUuid && pickingUuid === current?.uuid) {
+      status = 'picking'
+    } else if (planningKey && planningKey === activePlanKey) {
+      status = 'planning'
+    } else if (
+      currentAnalysed === false ||
+      (planKnown && !currentPlan && nextId)
+    ) {
+      status = 'unanalysed'
+    } else {
+      status = 'ready'
+    }
   }
+
+  return useMemo(
+    () => ({
+      enabled: Boolean(enabled),
+      active,
+      status,
+      nextItem: next,
+      transition,
+      currentBpm,
+    }),
+    [enabled, active, status, next, transition, currentBpm],
+  )
 }

@@ -9,14 +9,18 @@ import React, {
 
 const noop = () => {}
 
-const fallbackContext = {
+const fallbackState = {
   desktopLyricsProps: null,
-  setDesktopLyricsProps: noop,
   desktopQueueProps: null,
+}
+
+const fallbackActions = {
+  setDesktopLyricsProps: noop,
   setDesktopQueueProps: noop,
 }
 
-const LyricsLayoutContext = createContext(fallbackContext)
+const LyricsLayoutStateContext = createContext(fallbackState)
+const LyricsLayoutActionsContext = createContext(fallbackActions)
 
 export const LyricsLayoutProvider = ({ children }) => {
   const [desktopLyricsProps, setDesktopLyricsPropsState] = useState(null)
@@ -30,26 +34,36 @@ export const LyricsLayoutProvider = ({ children }) => {
     setDesktopQueuePropsState(nextProps || null)
   }, [])
 
-  const value = useMemo(
+  const stateValue = useMemo(
     () => ({
       desktopLyricsProps,
-      setDesktopLyricsProps,
       desktopQueueProps,
+    }),
+    [desktopLyricsProps, desktopQueueProps],
+  )
+
+  const actionsValue = useMemo(
+    () => ({
+      setDesktopLyricsProps,
       setDesktopQueueProps,
     }),
-    [
-      desktopLyricsProps,
-      setDesktopLyricsProps,
-      desktopQueueProps,
-      setDesktopQueueProps,
-    ],
+    [setDesktopLyricsProps, setDesktopQueueProps],
   )
 
   return (
-    <LyricsLayoutContext.Provider value={value}>
-      {children}
-    </LyricsLayoutContext.Provider>
+    <LyricsLayoutActionsContext.Provider value={actionsValue}>
+      <LyricsLayoutStateContext.Provider value={stateValue}>
+        {children}
+      </LyricsLayoutStateContext.Provider>
+    </LyricsLayoutActionsContext.Provider>
   )
 }
 
-export const useLyricsLayout = () => useContext(LyricsLayoutContext)
+export const useLyricsLayoutActions = () =>
+  useContext(LyricsLayoutActionsContext)
+
+export const useLyricsLayout = () => {
+  const state = useContext(LyricsLayoutStateContext)
+  const actions = useContext(LyricsLayoutActionsContext)
+  return useMemo(() => ({ ...state, ...actions }), [state, actions])
+}

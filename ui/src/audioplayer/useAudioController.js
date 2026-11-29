@@ -85,6 +85,7 @@ export const useAudioController = ({
 
   const latestRef = useRef({})
   const loadedUuidRef = useRef(null)
+  const loadedSrcRef = useRef(null)
   const loadTokenRef = useRef(0)
   const lastIndexRef = useRef(0)
   const activeItemRef = useRef(null)
@@ -144,6 +145,7 @@ export const useAudioController = ({
       if (!item) {
         loadTokenRef.current += 1
         loadedUuidRef.current = null
+        loadedSrcRef.current = null
         audio.pause()
         audio.removeAttribute('src')
         audio.load()
@@ -155,7 +157,11 @@ export const useAudioController = ({
         return
       }
 
-      if (!forceReload && loadedUuidRef.current === item.uuid) {
+      if (
+        !forceReload &&
+        loadedUuidRef.current === item.uuid &&
+        loadedSrcRef.current
+      ) {
         if (shouldPlay && audio.paused) {
           audio.play().catch(() => {})
         }
@@ -168,7 +174,6 @@ export const useAudioController = ({
         latestRef.current.onAudioPlayTrackChange?.()
       }
 
-      loadedUuidRef.current = item.uuid
       setActiveUuid(item.uuid)
       setCurrentTime(0)
       setDuration(resolveItemDuration(item, null))
@@ -199,6 +204,8 @@ export const useAudioController = ({
         return
       }
 
+      loadedUuidRef.current = item.uuid
+      loadedSrcRef.current = resolvedSrc
       audio.src = resolvedSrc
       audio.load()
 
@@ -290,6 +297,10 @@ export const useAudioController = ({
     const audio = audioInstance
     const item = activeItemRef.current
     if (!audio || !item) return
+    if (!loadedSrcRef.current && item.musicSrc) {
+      loadItem(item, { shouldPlay: true, forceReload: true })
+      return
+    }
     if (audio.paused || audio.ended) {
       if (audio.ended && !item.isRadio) {
         audio.currentTime = 0
@@ -298,7 +309,7 @@ export const useAudioController = ({
     } else {
       audio.pause()
     }
-  }, [audioInstance])
+  }, [audioInstance, loadItem])
 
   const seek = useCallback(
     (seconds) => {
@@ -410,8 +421,14 @@ export const useAudioController = ({
         (clearFlag ||
           explicitIndex === 0 ||
           target.uuid !== loadedUuidRef.current)
-      if (target.uuid !== loadedUuidRef.current) {
-        loadItem(target, { shouldPlay })
+      const needsLoad =
+        target.uuid !== loadedUuidRef.current ||
+        !loadedSrcRef.current ||
+        (typeof target.musicSrc === 'string' &&
+          target.musicSrc &&
+          target.musicSrc !== loadedSrcRef.current)
+      if (needsLoad && target.musicSrc) {
+        loadItem(target, { shouldPlay, forceReload: true })
       }
       return
     }
@@ -419,6 +436,7 @@ export const useAudioController = ({
     // No new explicit switch: keep the currently loaded track if it is still in queue.
     if (
       loadedUuidRef.current &&
+      loadedSrcRef.current &&
       queue.some((i) => i.uuid === loadedUuidRef.current)
     ) {
       return
@@ -426,7 +444,7 @@ export const useAudioController = ({
 
     // Initial load or current track was removed from queue.
     const fallback = currentItem || queue[0]
-    if (fallback) {
+    if (fallback && fallback.musicSrc) {
       const shouldPlay =
         autoPlayFlag !== false &&
         (loadedUuidRef.current === null || isPlayingRef.current)
