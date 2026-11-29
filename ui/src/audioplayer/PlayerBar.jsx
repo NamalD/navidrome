@@ -1,0 +1,657 @@
+import React, { useCallback } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
+import { useGetOne, useTranslate } from 'react-admin'
+import { GlobalHotKeys } from 'react-hotkeys'
+import CircularProgress from '@material-ui/core/CircularProgress'
+import IconButton from '@material-ui/core/IconButton'
+import Tooltip from '@material-ui/core/Tooltip'
+import { alpha, makeStyles } from '@material-ui/core/styles'
+import clsx from 'clsx'
+import {
+  RiCloseLine,
+  RiDiscLine,
+  RiFileMusicLine,
+  RiInfinityLine,
+  RiMusic2Line,
+  RiPauseFill,
+  RiPlayFill,
+  RiPlayList2Line,
+  RiRadio2Line,
+  RiRepeat2Line,
+  RiRepeatOneLine,
+  RiShuffleLine,
+  RiSkipBackFill,
+  RiSkipForwardFill,
+} from 'react-icons/ri'
+import { LoveButton, useToggleLove } from '../common'
+import { setDjMode, setEndlessPlay, setPlayMode, setShuffle } from '../actions'
+import { keyMap } from '../hotkeys'
+import AudioTitle from './AudioTitle'
+import ScrubberBar from './ScrubberBar'
+import VolumeControl from './VolumeControl'
+import { isDjSupported } from './dj'
+
+const REPEAT_MODES = ['order', 'orderLoop', 'singleLoop']
+
+const useStyles = makeStyles(
+  (theme) => {
+    const isDark = theme.palette.type === 'dark'
+    return {
+      dock: {
+        position: 'fixed',
+        left: 16,
+        right: 16,
+        bottom: 12,
+        zIndex: theme.zIndex.appBar + 10,
+        display: 'flex',
+        justifyContent: 'center',
+        pointerEvents: 'none',
+      },
+      bar: {
+        pointerEvents: 'auto',
+        width: '100%',
+        maxWidth: 1400,
+        height: 78,
+        padding: '0 18px',
+        borderRadius: 18,
+        display: 'grid',
+        gridTemplateColumns:
+          'minmax(220px, 1fr) minmax(300px, 1.45fr) minmax(240px, 1fr)',
+        alignItems: 'center',
+        gap: 16,
+        backgroundColor: alpha(
+          theme.palette.background.paper,
+          isDark ? 0.84 : 0.88,
+        ),
+        backdropFilter: 'blur(24px) saturate(165%)',
+        WebkitBackdropFilter: 'blur(24px) saturate(165%)',
+        border: `1px solid ${alpha(
+          isDark ? '#ffffff' : '#000000',
+          isDark ? 0.1 : 0.08,
+        )}`,
+        boxShadow: isDark
+          ? '0 14px 40px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.28)'
+          : '0 12px 34px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06)',
+        color: theme.palette.text.primary,
+        animation: '$barEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both',
+        '@media (prefers-reduced-motion: reduce)': {
+          animation: 'none',
+        },
+      },
+      '@keyframes barEnter': {
+        from: {
+          opacity: 0,
+          transform: 'translateY(16px) scale(0.985)',
+        },
+        to: {
+          opacity: 1,
+          transform: 'translateY(0) scale(1)',
+        },
+      },
+      left: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        minWidth: 0,
+      },
+      coverButton: {
+        position: 'relative',
+        width: 52,
+        height: 52,
+        borderRadius: 10,
+        overflow: 'hidden',
+        padding: 0,
+        border: 0,
+        flexShrink: 0,
+        cursor: 'pointer',
+        backgroundColor: alpha(theme.palette.text.primary, 0.08),
+        boxShadow: isDark
+          ? '0 6px 16px rgba(0, 0, 0, 0.45)'
+          : '0 4px 12px rgba(0, 0, 0, 0.16)',
+        transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+        '&:hover': {
+          transform: 'scale(1.04)',
+        },
+        '&:focus-visible': {
+          outline: `2px solid ${theme.palette.primary.main}`,
+          outlineOffset: 2,
+        },
+      },
+      coverStatic: {
+        cursor: 'default',
+        '&:hover': {
+          transform: 'none',
+        },
+      },
+      coverImg: {
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        display: 'block',
+      },
+      coverFallback: {
+        width: '100%',
+        height: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: theme.palette.text.secondary,
+      },
+      trackMeta: {
+        flex: 1,
+        minWidth: 0,
+        overflow: 'hidden',
+      },
+      loveWrap: {
+        flexShrink: 0,
+      },
+      center: {
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        minWidth: 0,
+      },
+      transport: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+      },
+      playButton: {
+        width: 38,
+        height: 38,
+        padding: 0,
+        borderRadius: '50%',
+        backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        color: theme.palette.primary.contrastText,
+        boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, isDark ? 0.42 : 0.32)}`,
+        transition:
+          'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease',
+        '&:hover': {
+          backgroundColor: theme.palette.primary.dark,
+          transform: 'scale(1.06)',
+        },
+        '&:active': {
+          transform: 'scale(0.95)',
+        },
+      },
+      skipButton: {
+        width: 34,
+        height: 34,
+        padding: 0,
+        color: theme.palette.text.primary,
+        '&:hover': {
+          backgroundColor: alpha(theme.palette.text.primary, 0.08),
+        },
+        '&:disabled': {
+          opacity: 0.35,
+        },
+      },
+      iconButton: {
+        position: 'relative',
+        width: 34,
+        height: 34,
+        padding: 0,
+        color: theme.palette.text.secondary,
+        transition: 'color 140ms ease, background-color 140ms ease',
+        '&:hover': {
+          color: theme.palette.text.primary,
+          backgroundColor: alpha(theme.palette.text.primary, 0.08),
+        },
+        '&:disabled': {
+          opacity: 0.35,
+        },
+      },
+      iconButtonActive: {
+        color: `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        '&:hover': {
+          color: `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        },
+        '&::after': {
+          content: '""',
+          position: 'absolute',
+          bottom: 2,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          width: 4,
+          height: 4,
+          borderRadius: '50%',
+          backgroundColor: 'currentColor',
+        },
+      },
+      livePill: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        fontSize: '0.72rem',
+        fontWeight: 700,
+        letterSpacing: '0.08em',
+        textTransform: 'uppercase',
+        color: theme.palette.primary.main,
+        padding: '2px 10px',
+        borderRadius: 999,
+        backgroundColor: alpha(theme.palette.primary.main, 0.12),
+      },
+      right: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 4,
+        minWidth: 0,
+      },
+      divider: {
+        width: 1,
+        height: 22,
+        backgroundColor: alpha(theme.palette.divider, isDark ? 0.18 : 0.14),
+        margin: '0 4px',
+        flexShrink: 0,
+      },
+      queueBadge: {
+        position: 'absolute',
+        top: 2,
+        right: 1,
+        minWidth: 15,
+        height: 15,
+        padding: '0 3px',
+        borderRadius: 999,
+        fontSize: '0.6rem',
+        fontWeight: 700,
+        lineHeight: '15px',
+        textAlign: 'center',
+        fontVariantNumeric: 'tabular-nums',
+        backgroundColor: alpha(theme.palette.text.primary, isDark ? 0.2 : 0.14),
+        color: theme.palette.text.primary,
+        pointerEvents: 'none',
+      },
+      queueBadgeActive: {
+        backgroundColor: theme.palette.primary.main,
+        color: theme.palette.primary.contrastText,
+      },
+    }
+  },
+  { name: 'NDPlayerBar' },
+)
+
+const PlayerBar = ({
+  currentItem,
+  queueLength = 0,
+  isPlaying = false,
+  isLoading = false,
+  currentTime = 0,
+  duration = 0,
+  buffered = 0,
+  volume = 1,
+  muted = false,
+  canGoPrev = false,
+  canGoNext = false,
+  gainInfo = {},
+  onTogglePlay,
+  onPrev,
+  onNext,
+  onSeek,
+  onVolumeChange,
+  onToggleMute,
+  onCoverClick,
+  onClosePlayer,
+  toolbarLyricsProps = {},
+  queueDrawerActive = false,
+  onToggleQueueDrawer,
+  queueToggleRef,
+}) => {
+  const classes = useStyles()
+  const dispatch = useDispatch()
+  const translate = useTranslate()
+
+  const endlessPlay = useSelector(
+    (state) => state.settings.endlessPlay || false,
+  )
+  const djMode = useSelector((state) => state.settings.djMode || false)
+  const shuffle = useSelector((state) => state.player.shuffle || false)
+  const playMode = useSelector((state) => state.player.mode)
+  const repeatMode = REPEAT_MODES.includes(playMode) ? playMode : 'order'
+
+  const trackId = currentItem?.trackId
+  const isRadio = Boolean(currentItem?.isRadio)
+  const { data: songRecord, loading: songLoading } = useGetOne(
+    'song',
+    trackId,
+    {
+      enabled: !!trackId && !isRadio,
+    },
+  )
+  const [toggleLove, togglingLove] = useToggleLove('song', songRecord)
+
+  const loveHotkeys = {
+    TOGGLE_LOVE: useCallback(() => toggleLove(), [toggleLove]),
+  }
+
+  const handleToggleShuffle = useCallback(
+    () => dispatch(setShuffle(!shuffle)),
+    [dispatch, shuffle],
+  )
+
+  const handleCycleRepeat = useCallback(() => {
+    const next = REPEAT_MODES.indexOf(repeatMode) + 1
+    dispatch(setPlayMode(REPEAT_MODES[next % REPEAT_MODES.length]))
+  }, [dispatch, repeatMode])
+
+  const handleToggleEndlessPlay = useCallback(
+    () => dispatch(setEndlessPlay(!endlessPlay)),
+    [dispatch, endlessPlay],
+  )
+
+  const handleToggleDjMode = useCallback(
+    () => dispatch(setDjMode(!djMode)),
+    [dispatch, djMode],
+  )
+
+  const RepeatIcon =
+    repeatMode === 'singleLoop' ? RiRepeatOneLine : RiRepeat2Line
+  const repeatActive = repeatMode !== 'order'
+
+  const {
+    onToggleLyrics,
+    lyricsActive = false,
+    lyricsDisabled = false,
+    lyricsLoading = false,
+    lyricsLabel = translate('player.toggleLyricText'),
+    lyricsLoadingLabel = translate('player.lyricsLoadingText'),
+    lyricsToggleRef,
+  } = toolbarLyricsProps
+  const lyricsUnavailable = lyricsDisabled || (lyricsLoading && !lyricsActive)
+  const currentLyricsLabel = lyricsLoading ? lyricsLoadingLabel : lyricsLabel
+
+  const hasAlbumLink = Boolean(!isRadio && currentItem?.song?.albumId)
+
+  return (
+    <div className={classes.dock} data-testid="floating-player-dock">
+      <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
+      <section
+        className={classes.bar}
+        aria-label="Audio player"
+        data-testid="floating-player-bar"
+      >
+        {/* Left: Cover + Track metadata + Love */}
+        <div className={classes.left}>
+          <button
+            type="button"
+            className={clsx(
+              classes.coverButton,
+              !hasAlbumLink && classes.coverStatic,
+            )}
+            onClick={() => hasAlbumLink && onCoverClick?.(currentItem)}
+            aria-label={
+              currentItem?.song?.album || currentItem?.name || 'Cover art'
+            }
+            data-testid="player-cover-button"
+          >
+            {currentItem?.cover ? (
+              <img
+                src={currentItem.cover}
+                alt=""
+                className={classes.coverImg}
+              />
+            ) : (
+              <span className={classes.coverFallback}>
+                <RiMusic2Line size={22} />
+              </span>
+            )}
+          </button>
+
+          <div className={classes.trackMeta}>
+            {currentItem && (
+              <AudioTitle
+                audioInfo={currentItem}
+                gainInfo={gainInfo}
+                isMobile={false}
+              />
+            )}
+          </div>
+
+          {!isRadio && (
+            <div className={classes.loveWrap}>
+              <LoveButton
+                record={songRecord}
+                resource="song"
+                disabled={songLoading || togglingLove || !trackId || isRadio}
+                className={classes.iconButton}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Center: Transport controls + Scrubber */}
+        <div className={classes.center}>
+          <div className={classes.transport}>
+            <Tooltip title={translate('player.playModeText.shufflePlay')}>
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleToggleShuffle}
+                  disabled={isRadio}
+                  aria-label={translate('player.playModeText.shufflePlay')}
+                  aria-pressed={shuffle}
+                  data-testid="shuffle-button"
+                  className={clsx(
+                    classes.iconButton,
+                    shuffle && classes.iconButtonActive,
+                  )}
+                >
+                  <RiShuffleLine size={17} />
+                </IconButton>
+              </span>
+            </Tooltip>
+
+            <Tooltip title={translate('player.previousTrackText')}>
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={onPrev}
+                  disabled={!canGoPrev}
+                  aria-label={translate('player.previousTrackText')}
+                  data-testid="prev-button"
+                  className={classes.skipButton}
+                >
+                  <RiSkipBackFill size={20} />
+                </IconButton>
+              </span>
+            </Tooltip>
+
+            <Tooltip
+              title={translate(
+                isPlaying
+                  ? 'player.clickToPauseText'
+                  : 'player.clickToPlayText',
+              )}
+            >
+              <IconButton
+                size="small"
+                onClick={onTogglePlay}
+                aria-label={translate(
+                  isPlaying
+                    ? 'player.clickToPauseText'
+                    : 'player.clickToPlayText',
+                )}
+                data-testid="play-pause-button"
+                className={classes.playButton}
+              >
+                {isLoading ? (
+                  <CircularProgress size={18} color="inherit" thickness={5} />
+                ) : isPlaying ? (
+                  <RiPauseFill size={21} />
+                ) : (
+                  <RiPlayFill size={21} style={{ marginLeft: 2 }} />
+                )}
+              </IconButton>
+            </Tooltip>
+
+            <Tooltip title={translate('player.nextTrackText')}>
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={onNext}
+                  disabled={!canGoNext}
+                  aria-label={translate('player.nextTrackText')}
+                  data-testid="next-button"
+                  className={classes.skipButton}
+                >
+                  <RiSkipForwardFill size={20} />
+                </IconButton>
+              </span>
+            </Tooltip>
+
+            <Tooltip title={translate(`player.playModeText.${repeatMode}`)}>
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleCycleRepeat}
+                  disabled={isRadio}
+                  aria-label={translate(`player.playModeText.${repeatMode}`)}
+                  data-testid="repeat-button"
+                  data-mode={repeatMode}
+                  className={clsx(
+                    classes.iconButton,
+                    repeatActive && classes.iconButtonActive,
+                  )}
+                >
+                  <RepeatIcon size={17} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          </div>
+
+          {isRadio ? (
+            <div className={classes.livePill} data-testid="radio-live-pill">
+              <RiRadio2Line size={13} />
+              <span>LIVE</span>
+            </div>
+          ) : (
+            <ScrubberBar
+              currentTime={currentTime}
+              duration={duration}
+              buffered={buffered}
+              onSeek={onSeek}
+            />
+          )}
+        </div>
+
+        {/* Right: Modes + Lyrics + Queue + Volume + Close */}
+        <div className={classes.right}>
+          <Tooltip title={translate('player.endlessPlayText')}>
+            <span>
+              <IconButton
+                size="small"
+                onClick={handleToggleEndlessPlay}
+                disabled={isRadio}
+                aria-label={translate('player.endlessPlayText')}
+                aria-pressed={endlessPlay}
+                data-testid="endless-play-button"
+                className={clsx(
+                  classes.iconButton,
+                  endlessPlay && classes.iconButtonActive,
+                )}
+              >
+                <RiInfinityLine size={18} />
+              </IconButton>
+            </span>
+          </Tooltip>
+
+          {isDjSupported() && (
+            <Tooltip title={translate('player.djModeText')}>
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleToggleDjMode}
+                  disabled={isRadio}
+                  aria-label={translate('player.djModeText')}
+                  aria-pressed={djMode}
+                  data-testid="dj-mode-button"
+                  className={clsx(
+                    classes.iconButton,
+                    djMode && classes.iconButtonActive,
+                  )}
+                >
+                  <RiDiscLine size={18} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+
+          <Tooltip title={currentLyricsLabel}>
+            <span>
+              <IconButton
+                ref={lyricsToggleRef}
+                size="small"
+                onClick={onToggleLyrics}
+                disabled={!onToggleLyrics || lyricsUnavailable}
+                aria-label={currentLyricsLabel}
+                aria-busy={lyricsLoading}
+                aria-pressed={lyricsActive}
+                data-testid="toggle-lyrics-button"
+                className={clsx(
+                  classes.iconButton,
+                  lyricsActive && classes.iconButtonActive,
+                )}
+              >
+                <RiFileMusicLine size={18} />
+              </IconButton>
+            </span>
+          </Tooltip>
+
+          <Tooltip title={translate('player.playListsText')}>
+            <IconButton
+              ref={queueToggleRef}
+              size="small"
+              onClick={onToggleQueueDrawer}
+              aria-label={translate('player.playListsText')}
+              aria-pressed={queueDrawerActive}
+              data-testid="toggle-queue-button"
+              className={clsx(
+                classes.iconButton,
+                queueDrawerActive && classes.iconButtonActive,
+              )}
+            >
+              <RiPlayList2Line size={18} />
+              {queueLength > 0 && (
+                <span
+                  className={clsx(
+                    classes.queueBadge,
+                    queueDrawerActive && classes.queueBadgeActive,
+                  )}
+                >
+                  {queueLength > 99 ? '99+' : queueLength}
+                </span>
+              )}
+            </IconButton>
+          </Tooltip>
+
+          <span className={classes.divider} aria-hidden="true" />
+
+          <VolumeControl
+            volume={volume}
+            muted={muted}
+            onVolumeChange={onVolumeChange}
+            onToggleMute={onToggleMute}
+            label={translate('player.volumeText')}
+          />
+
+          <Tooltip title={translate('player.destroyText')}>
+            <IconButton
+              size="small"
+              onClick={onClosePlayer}
+              aria-label={translate('player.destroyText')}
+              data-testid="close-player-button"
+              className={classes.iconButton}
+            >
+              <RiCloseLine size={18} />
+            </IconButton>
+          </Tooltip>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+export default PlayerBar

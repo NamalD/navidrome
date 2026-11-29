@@ -56,9 +56,11 @@ const AudioTitle = React.memo(({ audioInfo, gainInfo, isMobile }) => {
 
   return (
     <Link to={linkTo} className={className} ref={dragSongRef}>
-      <span>
-        <span className={clsx(classes.songTitle, 'songTitle')}>{title}</span>
-        {isDesktop && (
+      <span className={classes.titleRow}>
+        <span className={clsx(classes.songTitle, 'songTitle')} title={title}>
+          {title}
+        </span>
+        {isDesktop && !audioInfo.isRadio && (
           <QualityInfo
             record={qi}
             className={classes.qualityInfo}
@@ -74,14 +76,19 @@ const AudioTitle = React.memo(({ audioInfo, gainInfo, isMobile }) => {
           </span>
           <span className={clsx(classes.songInfo, classes.songAlbum)}>
             <span className={'songAlbum'}>{song.album}</span>
-            {song.year ? ` - ${song.year}` : ''}
+            {song.year ? ` · ${song.year}` : ''}
           </span>
         </>
       ) : (
         <span className={classes.songInfo}>
-          <span className={'songArtist'}>{song.artist}</span> -{' '}
-          <span className={'songAlbum'}>{song.album}</span>
-          {song.year ? ` - ${song.year}` : ''}
+          <span className={'songArtist'}>{song.artist}</span>
+          {song.album ? (
+            <>
+              {' · '}
+              <span className={'songAlbum'}>{song.album}</span>
+            </>
+          ) : null}
+          {song.year ? ` · ${song.year}` : ''}
         </span>
       )}
     </Link>

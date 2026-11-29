@@ -94,6 +94,11 @@ const usePlayerLyrics = ({
     }
   }, [lyricsError, lyricsVisiblePreference, retryLyrics])
 
+  const openLyrics = useCallback(() => {
+    setLyricsVisiblePreference(true)
+    if (lyricsError) retryLyrics()
+  }, [lyricsError, retryLyrics])
+
   const closeLyrics = useCallback(() => {
     setLyricsVisiblePreference(false)
   }, [])
@@ -247,6 +252,7 @@ const usePlayerLyrics = ({
     desktopLyricsProps,
     mobileLyricsSurface,
     useInlineMobileLyrics,
+    openLyrics,
     closeLyrics,
   }
 }

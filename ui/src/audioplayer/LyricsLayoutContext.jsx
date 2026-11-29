@@ -12,23 +12,37 @@ const noop = () => {}
 const fallbackContext = {
   desktopLyricsProps: null,
   setDesktopLyricsProps: noop,
+  desktopQueueProps: null,
+  setDesktopQueueProps: noop,
 }
 
 const LyricsLayoutContext = createContext(fallbackContext)
 
 export const LyricsLayoutProvider = ({ children }) => {
   const [desktopLyricsProps, setDesktopLyricsPropsState] = useState(null)
+  const [desktopQueueProps, setDesktopQueuePropsState] = useState(null)
 
   const setDesktopLyricsProps = useCallback((nextProps) => {
     setDesktopLyricsPropsState(nextProps || null)
+  }, [])
+
+  const setDesktopQueueProps = useCallback((nextProps) => {
+    setDesktopQueuePropsState(nextProps || null)
   }, [])
 
   const value = useMemo(
     () => ({
       desktopLyricsProps,
       setDesktopLyricsProps,
+      desktopQueueProps,
+      setDesktopQueueProps,
     }),
-    [desktopLyricsProps, setDesktopLyricsProps],
+    [
+      desktopLyricsProps,
+      setDesktopLyricsProps,
+      desktopQueueProps,
+      setDesktopQueueProps,
+    ],
   )
 
   return (

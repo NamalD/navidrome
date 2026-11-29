@@ -26,8 +26,10 @@ const useStyles = makeStyles(
 )
 
 const LyricsLayoutFrame = ({ children }) => {
-  const { desktopLyricsProps } = useLyricsLayout()
+  const { desktopLyricsProps, desktopQueueProps } = useLyricsLayout()
   const hasVisibleLyrics = Boolean(desktopLyricsProps?.visible)
+  const hasVisibleQueue = Boolean(desktopQueueProps?.visible)
+  const hasVisibleSidebar = hasVisibleLyrics || hasVisibleQueue
   const [preferredSidebarWidth, setPreferredSidebarWidth] =
     useState(loadSidebarWidth)
   const [contentWidth, setContentWidth] = useState(null)
@@ -82,10 +84,10 @@ const LyricsLayoutFrame = ({ children }) => {
   }, [])
 
   useEffect(() => {
-    if (hasVisibleLyrics) {
+    if (hasVisibleSidebar) {
       setPreferredSidebarWidth(loadSidebarWidth())
     }
-  }, [hasVisibleLyrics])
+  }, [hasVisibleSidebar])
 
   useEffect(() => {
     const previousSidebarOpen = previousSidebarOpenRef.current
@@ -99,14 +101,14 @@ const LyricsLayoutFrame = ({ children }) => {
       return
     }
 
-    if (hasVisibleLyrics) {
+    if (hasVisibleSidebar) {
       manualSidebarOverrideRef.current = true
       autoCollapsedRef.current = false
     }
-  }, [hasVisibleLyrics, sidebarOpen])
+  }, [hasVisibleSidebar, sidebarOpen])
 
   useEffect(() => {
-    if (!hasVisibleLyrics) {
+    if (!hasVisibleSidebar) {
       if (
         autoCollapsedRef.current &&
         !manualSidebarOverrideRef.current &&
@@ -134,7 +136,7 @@ const LyricsLayoutFrame = ({ children }) => {
       dispatch(setSidebarVisibility(false))
       return
     }
-  }, [contentWidth, dispatch, hasVisibleLyrics, sidebarOpen])
+  }, [contentWidth, dispatch, hasVisibleSidebar, sidebarOpen])
 
   const handleSidebarWidthChange = useCallback(
     (nextWidth, { persist = false } = {}) => {
@@ -150,15 +152,17 @@ const LyricsLayoutFrame = ({ children }) => {
       ref={frameRef}
       className={classes.frame}
       data-testid="lyrics-layout-frame"
-      data-lyrics-sidebar-visible={hasVisibleLyrics ? 'true' : 'false'}
+      data-lyrics-sidebar-visible={hasVisibleSidebar ? 'true' : 'false'}
       style={{
-        marginRight: hasVisibleLyrics ? sidebarWidth : 0,
+        marginRight: hasVisibleSidebar ? sidebarWidth : 0,
       }}
     >
       {children}
-      {desktopLyricsProps && (
+      {(desktopLyricsProps || desktopQueueProps) && (
         <LyricsSidebar
-          {...desktopLyricsProps}
+          {...(desktopLyricsProps || {})}
+          visible={hasVisibleSidebar}
+          queueProps={desktopQueueProps}
           width={sidebarWidth}
           maxWidth={sidebarMaxWidth}
           onWidthChange={handleSidebarWidthChange}

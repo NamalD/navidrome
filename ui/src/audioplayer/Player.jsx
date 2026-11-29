@@ -11,25 +11,19 @@ import {
 } from 'react-admin'
 import ReactGA from 'react-ga'
 import { GlobalHotKeys } from 'react-hotkeys'
-import ReactJkMusicPlayer from 'navidrome-music-player'
-import 'navidrome-music-player/assets/index.css'
 import useCurrentTheme from '../themes/useCurrentTheme'
 import config from '../config'
-import useStyle from './styles'
-import AudioTitle from './AudioTitle'
 import {
   clearQueue,
   currentPlaying,
+  openSaveQueueDialog,
   refreshQueue,
-  setPlayMode,
   setTranscodingProfile,
   setVolume,
   syncQueue,
 } from '../actions'
-import PlayerToolbar from './PlayerToolbar'
 import { sendNotification } from '../utils'
 import subsonic from '../subsonic'
-import locale from './locale'
 import { keyMap } from '../hotkeys'
 import keyHandlers from './keyHandlers'
 import { calculateGain } from '../utils/calculateReplayGain'
@@ -39,25 +33,24 @@ import { useGaplessPlayback } from './gapless'
 import { isDjSupported, useDjPlayback } from './dj'
 import usePlayerLyrics from './usePlayerLyrics'
 import { useLyricsLayout } from './LyricsLayoutContext'
-import {
-  PLAYER_DESKTOP_MEDIA_QUERY,
-  PLAYER_MOBILE_MATCH_MEDIA_QUERY,
-} from './playerBreakpoints'
+import { PLAYER_DESKTOP_MEDIA_QUERY } from './playerBreakpoints'
+import useAudioController from './useAudioController'
+import PlayerBar from './PlayerBar'
+import MobilePlayer from './MobilePlayer'
 
 const Player = () => {
   const theme = useCurrentTheme()
   const translate = useTranslate()
-  const playerTheme = theme.player?.theme || 'dark'
   const dataProvider = useDataProvider()
   const playerState = useSelector((state) => state.player)
   const dispatch = useDispatch()
   const [currentTrackId, setCurrentTrackId] = useState(null)
   const [heartbeatTrackId, setHeartbeatTrackId] = useState(null)
+  const [desktopDrawerTab, setDesktopDrawerTab] = useState(null)
   const lastPositionMsRef = useRef(0)
   const currentTrackIdRef = useRef(null)
   const stoppedRef = useRef(false)
-  const [audioInstance, setAudioInstance] = useState(null)
-  const [audioListsPanelVisible, setAudioListsPanelVisible] = useState(false)
+  const queueToggleRef = useRef(null)
   const isDesktop = useMediaQuery(PLAYER_DESKTOP_MEDIA_QUERY)
   const isMobilePlayer =
     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
@@ -140,12 +133,6 @@ const Player = () => {
   useEndlessPlay(playerState, { disabled: djMode })
 
   const visible = authenticated && playerState.queue.length > 0
-  const isRadio = playerState.current?.isRadio || false
-  const classes = useStyle({
-    isRadio,
-    visible,
-    enableCoverAnimation: config.enableCoverAnimation,
-  })
   const showNotifications = useSelector(
     (state) => state.settings.notifications || false,
   )
@@ -153,175 +140,13 @@ const Player = () => {
   const gaplessEnabled = useSelector(
     (state) => state.settings.gaplessPlayback !== false,
   )
-  // While on, songs play through the gapless engine, which applies ReplayGain itself.
-  const gapless = useGaplessPlayback({
-    audioInstance,
-    playerState,
-    gainInfo,
-    enabled: gaplessEnabled && !(djMode && isDjSupported()),
-  })
-  // Called after useGaplessPlayback: switching between the two, its effects must run after the other's.
-  const dj = useDjPlayback({ audioInstance, playerState, enabled: djMode })
+
   const [context, setContext] = useState(null)
   const [gainNode, setGainNode] = useState(null)
-  const { setDesktopLyricsProps } = useLyricsLayout()
-  const {
-    toolbarLyricsProps,
-    desktopLyricsProps,
-    mobileLyricsSurface,
-    useInlineMobileLyrics,
-    closeLyrics,
-  } = usePlayerLyrics({
-    trackId: playerState.current?.trackId || currentTrackId,
-    trackUpdatedAt:
-      playerState.current?.song?.updatedAt || playerState.current?.updatedAt,
-    isRadio: playerState.current?.isRadio || false,
-    audioInstance,
-    isDesktop,
-    obscuredByQueue: audioListsPanelVisible,
-    translate,
-  })
+  const { setDesktopLyricsProps, setDesktopQueueProps } = useLyricsLayout()
 
-  useEffect(() => {
-    if (!isDesktop) {
-      setDesktopLyricsProps(null)
-      return undefined
-    }
-
-    setDesktopLyricsProps(desktopLyricsProps)
-    return () => setDesktopLyricsProps(null)
-  }, [desktopLyricsProps, isDesktop, setDesktopLyricsProps])
-
-  useEffect(() => {
-    if (
-      context === null &&
-      audioInstance &&
-      gapless === false &&
-      !dj &&
-      config.enableReplayGain &&
-      'AudioContext' in window &&
-      (gainInfo.gainMode === 'album' || gainInfo.gainMode === 'track')
-    ) {
-      const ctx = new AudioContext()
-      // we need this to support radios in firefox
-      audioInstance.crossOrigin = 'anonymous'
-      const source = ctx.createMediaElementSource(audioInstance)
-      const gain = ctx.createGain()
-
-      source.connect(gain)
-      gain.connect(ctx.destination)
-
-      setContext(ctx)
-      setGainNode(gain)
-    }
-  }, [audioInstance, context, gainInfo.gainMode, gapless, dj])
-
-  useEffect(() => {
-    if (gainNode) {
-      const current = playerState.current || {}
-      const song = current.song || {}
-
-      const numericGain = calculateGain(gainInfo, song)
-      gainNode.gain.setValueAtTime(numericGain, context.currentTime)
-    }
-  }, [audioInstance, context, gainNode, playerState, gainInfo])
-
-  useEffect(() => {
-    const handleBeforeUnload = (e) => {
-      if (playerState.current?.uuid && audioInstance && !audioInstance.paused) {
-        e.preventDefault()
-        e.returnValue = ''
-      }
-    }
-
-    const handlePageHide = () => {
-      if (currentTrackIdRef.current && !playerState.current?.isRadio) {
-        stoppedRef.current = true
-        try {
-          subsonic.reportPlaybackKeepalive(
-            currentTrackIdRef.current,
-            lastPositionMsRef.current,
-            'stopped',
-          )
-        } catch {
-          // fetch/sendBeacon may throw; ignore
-        }
-      }
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload)
-    window.addEventListener('pagehide', handlePageHide)
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload)
-      window.removeEventListener('pagehide', handlePageHide)
-    }
-  }, [playerState, audioInstance])
-
-  const defaultOptions = useMemo(
-    () => ({
-      theme: playerTheme,
-      bounds: 'body',
-      playMode: playerState.mode,
-      mode: 'full',
-      loadAudioErrorPlayNext: false,
-      autoPlayInitLoadPlayList: true,
-      clearPriorAudioLists: false,
-      showDestroy: true,
-      showDownload: false,
-      showLyric: false,
-      // Replaced by the shuffle and repeat buttons in PlayerToolbar
-      showPlayMode: false,
-      showReload: false,
-      toggleMode: !isDesktop,
-      glassBg: false,
-      showThemeSwitch: false,
-      showMediaSession: true,
-      mobileMediaQuery: PLAYER_MOBILE_MATCH_MEDIA_QUERY,
-      restartCurrentOnPrev: true,
-      quietUpdate: true,
-      defaultPosition: {
-        top: 300,
-        left: 120,
-      },
-      volumeFade: { fadeIn: 200, fadeOut: 200 },
-      renderAudioTitle: (audioInfo, isMobile) => (
-        <AudioTitle
-          audioInfo={audioInfo}
-          gainInfo={gainInfo}
-          isMobile={isMobile}
-        />
-      ),
-      locale: locale(translate),
-      sortableOptions: { delay: 200, delayOnTouchOnly: true },
-    }),
-    [gainInfo, isDesktop, playerTheme, translate, playerState.mode],
-  )
-
-  const options = useMemo(() => {
-    const current = playerState.current || {}
-    return {
-      ...defaultOptions,
-      audioLists: playerState.queue.map((item) => item),
-      playIndex: playerState.playIndex,
-      autoPlay:
-        playerState.queue.length > 0 &&
-        playerState.autoPlay !== false &&
-        (playerState.clear || playerState.playIndex === 0),
-      clearPriorAudioLists: playerState.clear,
-      extendsContent: (
-        <PlayerToolbar
-          id={current.trackId}
-          isRadio={current.isRadio}
-          {...toolbarLyricsProps}
-        />
-      ),
-      defaultVolume: isMobilePlayer ? 1 : playerState.volume,
-      showMediaSession: !current.isRadio,
-    }
-  }, [playerState, defaultOptions, isMobilePlayer, toolbarLyricsProps])
-
-  const onAudioListsChange = useCallback(
-    (_, audioLists, audioInfo) => dispatch(syncQueue(audioInfo, audioLists)),
+  const onSyncQueue = useCallback(
+    (audioInfo, audioLists) => dispatch(syncQueue(audioInfo, audioLists)),
     [dispatch],
   )
 
@@ -334,9 +159,8 @@ const Player = () => {
     }
   }, [])
 
-  const onAudioVolumeChange = useCallback(
-    // sqrt to compensate for the logarithmic volume
-    (volume) => dispatch(setVolume(Math.sqrt(volume))),
+  const onVolumeChange = useCallback(
+    (volume) => dispatch(setVolume(volume)),
     [dispatch],
   )
 
@@ -419,26 +243,18 @@ const Player = () => {
       setHeartbeatTrackId(null)
       setCurrentTrackId(null)
       dispatch(currentPlaying(info))
-      dataProvider
-        .getOne('keepalive', { id: info.trackId })
-        // eslint-disable-next-line no-console
-        .catch((e) => console.log('Keepalive error:', e))
+      if (info.trackId) {
+        dataProvider
+          .getOne('keepalive', { id: info.trackId })
+          // eslint-disable-next-line no-console
+          .catch((e) => console.log('Keepalive error:', e))
+      }
     },
     [dispatch, dataProvider, currentTrackId],
   )
 
-  const onCoverClick = useCallback(
-    (mode, audioLists, audioInfo) => {
-      if (useInlineMobileLyrics) return
-      if (mode === 'full' && audioInfo?.song?.albumId) {
-        window.location.href = `#/album/${audioInfo.song.albumId}/show`
-      }
-    },
-    [useInlineMobileLyrics],
-  )
-
   const onAudioError = useCallback(
-    (error, currentPlayId, audioLists, audioInfo) => {
+    (error, currentPlayId) => {
       // Invalidate all cached decisions — token may be stale
       decisionService.invalidateAll()
 
@@ -459,22 +275,257 @@ const Player = () => {
     [playerState.queue],
   )
 
-  const onBeforeDestroy = useCallback(() => {
-    return new Promise((resolve, reject) => {
-      if (currentTrackId && !playerStateRef.current?.current?.isRadio) {
-        subsonic.reportPlayback(
-          currentTrackId,
-          lastPositionMsRef.current,
-          'stopped',
-        )
-      }
-      setHeartbeatTrackId(null)
-      setCurrentTrackId(null)
-      closeLyrics()
-      dispatch(clearQueue())
-      reject()
+  const controller = useAudioController({
+    playerState,
+    isMobilePlayer,
+    onAudioPlay,
+    onAudioPause,
+    onAudioEnded,
+    onAudioProgress,
+    onAudioPlayTrackChange,
+    onAudioError,
+    onVolumeChange,
+    onSyncQueue,
+  })
+
+  const { audioInstance, currentItem } = controller
+  const activeTrackId =
+    currentItem?.trackId || playerState.current?.trackId || currentTrackId
+  const activeUpdatedAt =
+    currentItem?.song?.updatedAt ||
+    playerState.current?.song?.updatedAt ||
+    playerState.current?.updatedAt
+  const isRadio = Boolean(
+    currentItem?.isRadio || playerState.current?.isRadio || false,
+  )
+
+  // While on, songs play through the gapless engine, which applies ReplayGain itself.
+  const gapless = useGaplessPlayback({
+    audioInstance,
+    playerState,
+    gainInfo,
+    enabled: gaplessEnabled && !(djMode && isDjSupported()),
+  })
+  // Called after useGaplessPlayback: switching between the two, its effects must run after the other's.
+  const dj = useDjPlayback({ audioInstance, playerState, enabled: djMode })
+
+  const { toolbarLyricsProps, desktopLyricsProps, openLyrics, closeLyrics } =
+    usePlayerLyrics({
+      trackId: activeTrackId,
+      trackUpdatedAt: activeUpdatedAt,
+      isRadio,
+      audioInstance,
+      isDesktop,
+      obscuredByQueue: false,
+      translate,
     })
-  }, [closeLyrics, dispatch, currentTrackId])
+
+  const handleCloseDrawer = useCallback(() => {
+    setDesktopDrawerTab(null)
+    closeLyrics()
+  }, [closeLyrics])
+
+  const handleSelectDrawerTab = useCallback(
+    (tab) => {
+      if (tab === 'lyrics') {
+        if (isRadio || !activeTrackId) return
+        setDesktopDrawerTab('lyrics')
+        openLyrics()
+      } else if (tab === 'queue') {
+        setDesktopDrawerTab('queue')
+        closeLyrics()
+      } else {
+        handleCloseDrawer()
+      }
+    },
+    [activeTrackId, closeLyrics, handleCloseDrawer, isRadio, openLyrics],
+  )
+
+  const handleToggleDesktopLyrics = useCallback(() => {
+    if (desktopDrawerTab === 'lyrics') {
+      handleCloseDrawer()
+    } else {
+      handleSelectDrawerTab('lyrics')
+    }
+  }, [desktopDrawerTab, handleCloseDrawer, handleSelectDrawerTab])
+
+  const handleToggleQueueDrawer = useCallback(() => {
+    if (desktopDrawerTab === 'queue') {
+      handleCloseDrawer()
+    } else {
+      handleSelectDrawerTab('queue')
+    }
+  }, [desktopDrawerTab, handleCloseDrawer, handleSelectDrawerTab])
+
+  // If radio starts while the lyrics tab is open, move smoothly to queue.
+  useEffect(() => {
+    if (isRadio && desktopDrawerTab === 'lyrics') {
+      setDesktopDrawerTab('queue')
+      closeLyrics()
+    }
+  }, [closeLyrics, desktopDrawerTab, isRadio])
+
+  const handleClosePlayer = useCallback(() => {
+    if (currentTrackId && !playerStateRef.current?.current?.isRadio) {
+      subsonic.reportPlayback(
+        currentTrackId,
+        lastPositionMsRef.current,
+        'stopped',
+      )
+    }
+    setHeartbeatTrackId(null)
+    setCurrentTrackId(null)
+    handleCloseDrawer()
+    dispatch(clearQueue())
+  }, [currentTrackId, dispatch, handleCloseDrawer])
+
+  const handleSaveQueue = useCallback(() => {
+    dispatch(openSaveQueueDialog())
+  }, [dispatch])
+
+  const handleCoverClick = useCallback((item) => {
+    if (item?.song?.albumId) {
+      window.location.href = `#/album/${item.song.albumId}/show`
+    }
+  }, [])
+
+  const desktopQueueProps = useMemo(
+    () => ({
+      visible: visible && isDesktop && desktopDrawerTab === 'queue',
+      activeTab: desktopDrawerTab || 'lyrics',
+      onSelectTab: handleSelectDrawerTab,
+      onCloseDrawer: handleCloseDrawer,
+      lyricsDisabled: isRadio || !activeTrackId,
+      returnFocusRef: queueToggleRef,
+      queue: controller.queue,
+      activeIndex: controller.activeIndex,
+      isPlaying: controller.isPlaying,
+      isRadio,
+      onPlayTrackAt: controller.playTrackAt,
+      onTogglePlay: controller.togglePlay,
+      onRemoveTrack: controller.removeFromQueue,
+      onReorderQueue: controller.reorderQueue,
+      onSaveQueue: handleSaveQueue,
+      onClearQueue: handleClosePlayer,
+      labels: {
+        title: translate('player.playListsText'),
+        close: translate('player.closeText'),
+        empty: translate('player.notContentText'),
+        clearQueue: translate('player.removeAudioListsText'),
+        deleteTrack: (name) => translate('player.clickToDeleteText', { name }),
+      },
+    }),
+    [
+      activeTrackId,
+      controller.activeIndex,
+      controller.isPlaying,
+      controller.playTrackAt,
+      controller.queue,
+      controller.removeFromQueue,
+      controller.reorderQueue,
+      controller.togglePlay,
+      desktopDrawerTab,
+      handleCloseDrawer,
+      handleClosePlayer,
+      handleSaveQueue,
+      handleSelectDrawerTab,
+      isDesktop,
+      isRadio,
+      translate,
+      visible,
+    ],
+  )
+
+  useEffect(() => {
+    if (!isDesktop || !visible) {
+      setDesktopLyricsProps(null)
+      setDesktopQueueProps(null)
+      return undefined
+    }
+
+    setDesktopLyricsProps({
+      ...desktopLyricsProps,
+      visible: desktopDrawerTab === 'lyrics',
+    })
+    setDesktopQueueProps(desktopQueueProps)
+    return () => {
+      setDesktopLyricsProps(null)
+      setDesktopQueueProps(null)
+    }
+  }, [
+    desktopDrawerTab,
+    desktopLyricsProps,
+    desktopQueueProps,
+    isDesktop,
+    setDesktopLyricsProps,
+    setDesktopQueueProps,
+    visible,
+  ])
+
+  useEffect(() => {
+    if (
+      context === null &&
+      audioInstance &&
+      gapless === false &&
+      !dj &&
+      config.enableReplayGain &&
+      'AudioContext' in window &&
+      (gainInfo.gainMode === 'album' || gainInfo.gainMode === 'track')
+    ) {
+      const ctx = new AudioContext()
+      // we need this to support radios in firefox
+      audioInstance.crossOrigin = 'anonymous'
+      const source = ctx.createMediaElementSource(audioInstance)
+      const gain = ctx.createGain()
+
+      source.connect(gain)
+      gain.connect(ctx.destination)
+
+      setContext(ctx)
+      setGainNode(gain)
+    }
+  }, [audioInstance, context, gainInfo.gainMode, gapless, dj])
+
+  useEffect(() => {
+    if (gainNode) {
+      const current = playerState.current || {}
+      const song = current.song || {}
+
+      const numericGain = calculateGain(gainInfo, song)
+      gainNode.gain.setValueAtTime(numericGain, context.currentTime)
+    }
+  }, [audioInstance, context, gainNode, playerState, gainInfo])
+
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (playerState.current?.uuid && audioInstance && !audioInstance.paused) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+
+    const handlePageHide = () => {
+      if (currentTrackIdRef.current && !playerState.current?.isRadio) {
+        stoppedRef.current = true
+        try {
+          subsonic.reportPlaybackKeepalive(
+            currentTrackIdRef.current,
+            lastPositionMsRef.current,
+            'stopped',
+          )
+        } catch {
+          // fetch/sendBeacon may throw; ignore
+        }
+      }
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('pagehide', handlePageHide)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('pagehide', handlePageHide)
+    }
+  }, [playerState, audioInstance])
 
   if (!visible) {
     document.title = 'Navidrome'
@@ -485,17 +536,10 @@ const Player = () => {
     [audioInstance, playerState],
   )
 
+  // Report every seek (including programmatic ones such as restartCurrentOnPrev).
+  // Debounce coalesces drag bursts into one report at the final position.
   useEffect(() => {
-    if (isMobilePlayer && audioInstance) {
-      audioInstance.volume = 1
-    }
-  }, [isMobilePlayer, audioInstance])
-
-  // Report every seek (including programmatic ones the library does not surface
-  // via onAudioSeeked, e.g. restartCurrentOnPrev). Debounce coalesces drag
-  // bursts into one report at the final position.
-  useEffect(() => {
-    if (!audioInstance) return
+    if (!audioInstance) return undefined
     let timer = null
     const flush = () => {
       timer = null
@@ -520,26 +564,80 @@ const Player = () => {
     }
   }, [audioInstance])
 
+  const desktopToolbarLyricsProps = useMemo(
+    () => ({
+      ...toolbarLyricsProps,
+      lyricsActive: desktopDrawerTab === 'lyrics',
+      onToggleLyrics: handleToggleDesktopLyrics,
+    }),
+    [desktopDrawerTab, handleToggleDesktopLyrics, toolbarLyricsProps],
+  )
+
+  const muiTheme = useMemo(() => createMuiTheme(theme), [theme])
+
   return (
-    <ThemeProvider theme={createMuiTheme(theme)}>
-      <ReactJkMusicPlayer
-        {...options}
-        className={classes.player}
-        onAudioListsChange={onAudioListsChange}
-        onAudioListsPanelChange={setAudioListsPanelVisible}
-        onAudioVolumeChange={onAudioVolumeChange}
-        onAudioProgress={onAudioProgress}
-        onAudioPlay={onAudioPlay}
-        onAudioPlayTrackChange={onAudioPlayTrackChange}
-        onAudioPause={onAudioPause}
-        onPlayModeChange={(mode) => dispatch(setPlayMode(mode))}
-        onAudioEnded={onAudioEnded}
-        onCoverClick={onCoverClick}
-        onAudioError={onAudioError}
-        onBeforeDestroy={onBeforeDestroy}
-        getAudioInstance={setAudioInstance}
+    <ThemeProvider theme={muiTheme}>
+      <audio
+        ref={controller.audioRef}
+        preload="metadata"
+        style={{ display: 'none' }}
+        data-testid="nd-audio-element"
       />
-      {mobileLyricsSurface}
+      {visible &&
+        (isDesktop ? (
+          <PlayerBar
+            currentItem={currentItem}
+            queueLength={controller.queue.length}
+            isPlaying={controller.isPlaying}
+            isLoading={controller.isLoading}
+            currentTime={controller.currentTime}
+            duration={controller.duration}
+            buffered={controller.buffered}
+            volume={controller.volume}
+            muted={controller.muted}
+            canGoPrev={controller.canGoPrev}
+            canGoNext={controller.canGoNext}
+            gainInfo={gainInfo}
+            onTogglePlay={controller.togglePlay}
+            onPrev={controller.playPrev}
+            onNext={controller.playNext}
+            onSeek={controller.seek}
+            onVolumeChange={controller.setSliderVolume}
+            onToggleMute={controller.toggleMute}
+            onCoverClick={handleCoverClick}
+            onClosePlayer={handleClosePlayer}
+            toolbarLyricsProps={desktopToolbarLyricsProps}
+            queueDrawerActive={desktopDrawerTab === 'queue'}
+            onToggleQueueDrawer={handleToggleQueueDrawer}
+            queueToggleRef={queueToggleRef}
+          />
+        ) : (
+          <MobilePlayer
+            currentItem={currentItem}
+            queue={controller.queue}
+            activeIndex={controller.activeIndex}
+            isPlaying={controller.isPlaying}
+            isLoading={controller.isLoading}
+            currentTime={controller.currentTime}
+            duration={controller.duration}
+            buffered={controller.buffered}
+            canGoPrev={controller.canGoPrev}
+            canGoNext={controller.canGoNext}
+            gainInfo={gainInfo}
+            onTogglePlay={controller.togglePlay}
+            onPrev={controller.playPrev}
+            onNext={controller.playNext}
+            onSeek={controller.seek}
+            onPlayTrackAt={controller.playTrackAt}
+            onRemoveTrack={controller.removeFromQueue}
+            onReorderQueue={controller.reorderQueue}
+            onCoverClick={handleCoverClick}
+            onClosePlayer={handleClosePlayer}
+            lyricsProps={desktopLyricsProps}
+            onOpenLyrics={openLyrics}
+            onCloseLyrics={closeLyrics}
+          />
+        ))}
       <GlobalHotKeys handlers={handlers} keyMap={keyMap} allowChanges />
     </ThemeProvider>
   )

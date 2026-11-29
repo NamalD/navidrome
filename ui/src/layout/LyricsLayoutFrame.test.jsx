@@ -367,4 +367,90 @@ describe('<LyricsLayoutFrame />', () => {
     )
     expect(screen.queryByTestId('lyrics-sidebar')).toBeNull()
   })
+
+  it('supports a unified Queue and Lyrics right drawer', async () => {
+    const onSelectTab = vi.fn()
+    const onCloseDrawer = vi.fn()
+    const PublishUnifiedDrawer = ({ activeTab }) => {
+      const { setDesktopLyricsProps, setDesktopQueueProps } = useLyricsLayout()
+
+      useEffect(() => {
+        setDesktopLyricsProps({
+          ...lyricsProps,
+          visible: activeTab === 'lyrics',
+        })
+        setDesktopQueueProps({
+          visible: activeTab === 'queue',
+          activeTab,
+          onSelectTab,
+          onCloseDrawer,
+          queue: [
+            {
+              uuid: 'q-1',
+              trackId: 't-1',
+              name: 'Queued Track',
+              singer: 'Artist',
+              duration: 180,
+              song: { title: 'Queued Track', artist: 'Artist', duration: 180 },
+            },
+          ],
+          activeIndex: 0,
+          isPlaying: true,
+        })
+        return () => {
+          setDesktopLyricsProps(null)
+          setDesktopQueueProps(null)
+        }
+      }, [activeTab, setDesktopLyricsProps, setDesktopQueueProps])
+
+      return null
+    }
+
+    const layoutStore = createLayoutStore(false)
+    window.ResizeObserver = TestResizeObserver
+    const view = render(
+      <Provider store={layoutStore}>
+        <ThemeProvider theme={theme}>
+          <LyricsLayoutProvider>
+            <PublishUnifiedDrawer activeTab="queue" />
+            <LyricsLayoutFrame>
+              <div data-testid="route-content">Albums grid</div>
+            </LyricsLayoutFrame>
+          </LyricsLayoutProvider>
+        </ThemeProvider>
+      </Provider>,
+    )
+
+    const sidebar = await screen.findByTestId('lyrics-sidebar')
+    expect(sidebar).toHaveAttribute('data-active-tab', 'queue')
+    expect(screen.getByTestId('queue-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('lyrics-layout-frame')).toHaveStyle({
+      marginRight: '360px',
+    })
+
+    fireEvent.click(screen.getByTestId('drawer-tab-lyrics'))
+    expect(onSelectTab).toHaveBeenCalledWith('lyrics')
+
+    view.rerender(
+      <Provider store={layoutStore}>
+        <ThemeProvider theme={theme}>
+          <LyricsLayoutProvider>
+            <PublishUnifiedDrawer activeTab="lyrics" />
+            <LyricsLayoutFrame>
+              <div data-testid="route-content">Albums grid</div>
+            </LyricsLayoutFrame>
+          </LyricsLayoutProvider>
+        </ThemeProvider>
+      </Provider>,
+    )
+
+    expect(screen.getByTestId('lyrics-sidebar')).toHaveAttribute(
+      'data-active-tab',
+      'lyrics',
+    )
+    expect(screen.getByTestId('karaoke-lyrics-panel')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('drawer-close-button'))
+    expect(onCloseDrawer).toHaveBeenCalledTimes(1)
+  })
 })

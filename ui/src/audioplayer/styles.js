@@ -1,147 +1,64 @@
-import { makeStyles } from '@material-ui/core/styles'
-import { MOBILE_KARAOKE_LYRICS_TRANSITION_MS } from './lyricsKaraokeConstants'
-import { PLAYER_MOBILE_MEDIA_QUERY } from './playerBreakpoints'
-
-const MOBILE_LYRICS_TRANSITION = `opacity ${MOBILE_KARAOKE_LYRICS_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), transform ${MOBILE_KARAOKE_LYRICS_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+import { alpha, makeStyles } from '@material-ui/core/styles'
 
 const useStyle = makeStyles(
   (theme) => ({
     audioTitle: {
+      display: 'flex',
+      flexDirection: 'column',
+      minWidth: 0,
       textDecoration: 'none',
-      color: theme.palette.primary.dark,
-    },
-    songTitle: {
-      fontWeight: 'bold',
-      '&:hover + $qualityInfo': {
+      color: theme.palette.text.primary,
+      '&:hover $songTitle': {
+        textDecoration: 'underline',
+      },
+      '&:hover $qualityInfo': {
         opacity: 1,
       },
     },
+    titleRow: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 6,
+      minWidth: 0,
+    },
+    songTitle: {
+      fontSize: '0.88rem',
+      fontWeight: 600,
+      lineHeight: 1.3,
+      letterSpacing: '-0.01em',
+      color: theme.palette.text.primary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
     songInfo: {
       display: 'block',
-      marginTop: '2px',
+      marginTop: 2,
+      fontSize: '0.76rem',
+      lineHeight: 1.3,
+      color: theme.palette.text.secondary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
     },
     songAlbum: {
-      fontStyle: 'italic',
-      fontSize: 'smaller',
+      fontStyle: 'normal',
+      opacity: 0.85,
     },
     qualityInfo: {
-      marginTop: '-4px',
-      opacity: 0,
-      transition: 'all 500ms ease-out',
-    },
-    player: {
-      display: (props) => (props.visible ? 'block' : 'none'),
-      [PLAYER_MOBILE_MEDIA_QUERY]: {
-        '& .sound-operation': {
-          display: 'none',
-        },
-      },
-      '@media (prefers-reduced-motion: reduce)': {
-        '& .music-player-panel .panel-content div.img-rotate': {
-          animation: 'none',
-        },
-      },
-      // The player gives every mobile toolbar icon the same colour, which
-      // hides whether a toggle (shuffle, repeat, ...) is on
-      '& .react-jinke-music-player-mobile-operation .items .item .MuiIconButton-colorPrimary svg':
-        {
-          color: 'inherit',
-        },
-      '& .progress-bar-content': {
-        display: 'flex',
-        flexDirection: 'column',
-      },
-      '& .play-mode-title': {
-        pointerEvents: 'none',
-      },
-      '& .audio-lists-panel': {
-        zIndex: theme.zIndex.appBar,
-      },
-      '& .music-player-panel .panel-content div.img-rotate': {
-        // Customize desktop player when cover animation is disabled
-        animationDuration: (props) => !props.enableCoverAnimation && '0s',
-        borderRadius: (props) => !props.enableCoverAnimation && '0',
-        // Fix cover display when image is not square
-        backgroundSize: 'contain',
-        backgroundPosition: 'center',
-      },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover':
-        {
-          // Customize mobile player when cover animation is disabled
-          borderRadius: (props) => !props.enableCoverAnimation && '0',
-          width: (props) => !props.enableCoverAnimation && '85%',
-          maxWidth: (props) => !props.enableCoverAnimation && '600px',
-          height: (props) => !props.enableCoverAnimation && 'auto',
-          // Fix cover display when image is not square
-          aspectRatio: '1/1',
-          display: 'flex',
-          position: 'relative',
-        },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover.nd-mobile-lyrics-active':
-        {
-          width: '100%',
-          maxWidth: '100%',
-          height: '100%',
-          aspectRatio: 'auto',
-          borderRadius: 0,
-          alignItems: 'stretch',
-          justifyContent: 'stretch',
-        },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover .nd-mobile-lyrics-layer':
-        {
-          position: 'absolute',
-          inset: 0,
-          opacity: 0,
-          transform: 'scale(0.985)',
-          transition: MOBILE_LYRICS_TRANSITION,
-          '@media (prefers-reduced-motion: reduce)': {
-            transition: 'opacity 120ms linear',
-            transform: 'none',
-          },
-        },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover .nd-mobile-lyrics-layer[data-entered="true"]':
-        {
-          opacity: 1,
-          transform: 'scale(1)',
-          '@media (prefers-reduced-motion: reduce)': {
-            transform: 'none',
-          },
-        },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover img.cover':
-        {
-          animationDuration: (props) => !props.enableCoverAnimation && '0s',
-          objectFit: 'contain', // Fix cover display when image is not square
-          transition: MOBILE_LYRICS_TRANSITION,
-          '@media (prefers-reduced-motion: reduce)': {
-            transition: 'opacity 120ms linear',
-            transform: 'none',
-          },
-        },
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-cover.nd-mobile-lyrics-active img.cover':
-        {
-          opacity: 0,
-          transform: 'scale(0.96)',
-          pointerEvents: 'none',
-          '@media (prefers-reduced-motion: reduce)': {
-            transform: 'none',
-          },
-        },
-      // Hide old singer display
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-singer':
-        {
-          display: 'none',
-        },
-      // Hide extra whitespace from switch div
-      '& .react-jinke-music-player-mobile .react-jinke-music-player-mobile-switch':
-        {
-          display: 'none',
-        },
-      '& .music-player-panel .panel-content .progress-bar-content section.audio-main':
-        {
-          display: (props) => (props.isRadio ? 'none' : 'inline-flex'),
-        },
-      '& .react-jinke-music-player-mobile-progress': {
-        display: (props) => (props.isRadio ? 'none' : 'flex'),
+      flexShrink: 0,
+      height: 18,
+      fontSize: '0.62rem',
+      fontWeight: 600,
+      letterSpacing: '0.02em',
+      opacity: 0.72,
+      transform: 'none',
+      borderColor: alpha(theme.palette.text.secondary, 0.3),
+      color: theme.palette.text.secondary,
+      transition: 'opacity 160ms ease-out',
+      '& .MuiChip-label': {
+        paddingLeft: 6,
+        paddingRight: 6,
       },
     },
   }),

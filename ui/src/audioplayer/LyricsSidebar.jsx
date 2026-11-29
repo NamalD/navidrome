@@ -1,7 +1,11 @@
+import IconButton from '@material-ui/core/IconButton'
 import { alpha, makeStyles } from '@material-ui/core/styles'
+import clsx from 'clsx'
 import React, { useCallback, useEffect, useRef } from 'react'
+import { RiCloseLine } from 'react-icons/ri'
 import LyricsLayerControls from './LyricsLayerControls'
 import LyricsPanel from './LyricsPanel'
+import QueuePanel from './QueuePanel'
 import {
   LYRICS_SIDEBAR_DEFAULT_WIDTH,
   LYRICS_SIDEBAR_MAX_WIDTH,
@@ -14,73 +18,169 @@ import {
 import useEnterExitTransition from './useEnterExitTransition'
 import useRestoreFocusOnExit from './useRestoreFocusOnExit'
 
-const useStyles = makeStyles((theme) => ({
-  sidebar: {
-    position: 'fixed',
-    top: 48,
-    right: 0,
-    bottom: 80,
-    minHeight: 0,
-    minWidth: LYRICS_SIDEBAR_MIN_WIDTH,
-    maxWidth: LYRICS_SIDEBAR_MAX_WIDTH,
-    display: 'flex',
-    flexDirection: 'column',
-    color: theme.palette.text.primary,
-    backgroundColor: theme.palette.background.default,
-    backgroundImage: 'none',
-    borderLeft: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
-    boxShadow: 'none',
-    zIndex: theme.zIndex.appBar - 1,
-    transition: `transform ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-    willChange: 'transform, opacity',
-    '@media (prefers-reduced-motion: reduce)': {
-      transition: 'none',
-    },
-    '@media (hover: hover) and (pointer: fine)': {
-      '&:hover $resizer::after': {
-        background: alpha(theme.palette.primary.main, 0.32),
+const useStyles = makeStyles((theme) => {
+  const isDark = theme.palette.type === 'dark'
+  return {
+    sidebar: {
+      position: 'fixed',
+      top: 48,
+      right: 0,
+      bottom: 80,
+      minHeight: 0,
+      minWidth: LYRICS_SIDEBAR_MIN_WIDTH,
+      maxWidth: LYRICS_SIDEBAR_MAX_WIDTH,
+      display: 'flex',
+      flexDirection: 'column',
+      color: theme.palette.text.primary,
+      backgroundColor: theme.palette.background.default,
+      backgroundImage: 'none',
+      borderLeft: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
+      boxShadow: 'none',
+      zIndex: theme.zIndex.appBar - 1,
+      transition: `transform ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+      willChange: 'transform, opacity',
+      '@media (prefers-reduced-motion: reduce)': {
+        transition: 'none',
+      },
+      '@media (hover: hover) and (pointer: fine)': {
+        '&:hover $resizer::after': {
+          background: alpha(theme.palette.primary.main, 0.32),
+        },
       },
     },
-  },
-  resizer: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: -6,
-    width: 12,
-    padding: 0,
-    border: 0,
-    background: 'transparent',
-    cursor: 'ew-resize',
-    zIndex: 3,
-    '&::after': {
-      content: '""',
+    unifiedSidebar: {
+      bottom: 102,
+      borderBottomLeftRadius: 16,
+      backgroundColor: alpha(
+        theme.palette.background.paper,
+        isDark ? 0.88 : 0.92,
+      ),
+      backdropFilter: 'blur(22px) saturate(160%)',
+      WebkitBackdropFilter: 'blur(22px) saturate(160%)',
+      borderLeft: `1px solid ${alpha(
+        isDark ? '#ffffff' : '#000000',
+        isDark ? 0.09 : 0.08,
+      )}`,
+      borderBottom: `1px solid ${alpha(
+        isDark ? '#ffffff' : '#000000',
+        isDark ? 0.09 : 0.08,
+      )}`,
+      boxShadow: isDark
+        ? '-10px 10px 32px rgba(0, 0, 0, 0.36)'
+        : '-8px 8px 28px rgba(0, 0, 0, 0.08)',
+      overflow: 'hidden',
+    },
+    drawerHeader: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      padding: theme.spacing(1.25, 1.5, 1),
+      borderBottom: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
+      flexShrink: 0,
+    },
+    tabGroup: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      padding: 3,
+      borderRadius: 10,
+      backgroundColor: alpha(theme.palette.text.primary, isDark ? 0.08 : 0.06),
+      gap: 2,
+    },
+    tabButton: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      border: 0,
+      background: 'transparent',
+      color: theme.palette.text.secondary,
+      fontSize: '0.78rem',
+      fontWeight: 600,
+      lineHeight: 1.2,
+      padding: '6px 12px',
+      borderRadius: 8,
+      cursor: 'pointer',
+      transition: 'background-color 140ms ease, color 140ms ease',
+      '&:hover:not(:disabled)': {
+        color: theme.palette.text.primary,
+      },
+      '&:disabled': {
+        opacity: 0.4,
+        cursor: 'default',
+      },
+      '&:focus-visible': {
+        outline: `2px solid ${theme.palette.primary.main}`,
+        outlineOffset: -1,
+      },
+    },
+    tabButtonActive: {
+      backgroundColor: theme.palette.background.default,
+      color: theme.palette.text.primary,
+      boxShadow: isDark
+        ? '0 2px 6px rgba(0, 0, 0, 0.35)'
+        : '0 1px 4px rgba(0, 0, 0, 0.1)',
+    },
+    tabCount: {
+      fontSize: '0.68rem',
+      fontWeight: 700,
+      fontVariantNumeric: 'tabular-nums',
+      padding: '1px 6px',
+      borderRadius: 999,
+      backgroundColor: alpha(theme.palette.text.primary, isDark ? 0.14 : 0.1),
+      color: 'inherit',
+    },
+    closeButton: {
+      width: 30,
+      height: 30,
+      padding: 0,
+      color: theme.palette.text.secondary,
+      '&:hover': {
+        color: theme.palette.text.primary,
+        backgroundColor: alpha(theme.palette.text.primary, 0.08),
+      },
+    },
+    resizer: {
       position: 'absolute',
       top: 0,
       bottom: 0,
-      left: 5,
-      width: 2,
+      left: -6,
+      width: 12,
+      padding: 0,
+      border: 0,
       background: 'transparent',
-      transition: 'background 160ms ease',
-    },
-    '&:focus::after': {
-      background: alpha(theme.palette.primary.main, 0.48),
-    },
-    '@media (hover: hover) and (pointer: fine)': {
-      '&:hover::after': {
+      cursor: 'ew-resize',
+      zIndex: 3,
+      '&::after': {
+        content: '""',
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 5,
+        width: 2,
+        background: 'transparent',
+        transition: 'background 160ms ease',
+      },
+      '&:focus::after': {
         background: alpha(theme.palette.primary.main, 0.48),
       },
+      '@media (hover: hover) and (pointer: fine)': {
+        '&:hover::after': {
+          background: alpha(theme.palette.primary.main, 0.48),
+        },
+      },
+      '&:focus': {
+        outline: 'none',
+      },
     },
-    '&:focus': {
-      outline: 'none',
+    panel: {
+      flex: 1,
+      minHeight: 0,
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
     },
-  },
-  panel: {
-    flex: 1,
-    minHeight: 0,
-    position: 'relative',
-  },
-}))
+  }
+})
 
 const noop = () => {}
 
@@ -109,7 +209,16 @@ const LyricsSidebar = ({
   errorMessage = null,
   labels = {},
   returnFocusRef,
+  queueProps = null,
 }) => {
+  const hasUnifiedDrawer = Boolean(queueProps)
+  const activeTab = hasUnifiedDrawer
+    ? queueProps.activeTab || (queueProps.visible ? 'queue' : 'lyrics')
+    : 'lyrics'
+  const effectiveReturnFocusRef =
+    hasUnifiedDrawer && activeTab === 'queue' && queueProps.returnFocusRef
+      ? queueProps.returnFocusRef
+      : returnFocusRef
   const resolvedMaxWidth = clampSidebarMaxWidth(maxWidth)
   const resolvedWidth = clampSidebarWidth(width, resolvedMaxWidth)
   const sidebarRef = useRef(null)
@@ -126,7 +235,7 @@ const LyricsSidebar = ({
   useRestoreFocusOnExit({
     surfaceRef: sidebarRef,
     entered: interactive,
-    returnFocusRef,
+    returnFocusRef: effectiveReturnFocusRef,
   })
 
   useEffect(() => {
@@ -247,8 +356,12 @@ const LyricsSidebar = ({
 
   return (
     <aside
-      className={classes.sidebar}
+      className={clsx(
+        classes.sidebar,
+        hasUnifiedDrawer && classes.unifiedSidebar,
+      )}
       data-testid="lyrics-sidebar"
+      data-active-tab={activeTab}
       ref={sidebarRef}
       style={{
         width: resolvedWidth,
@@ -256,7 +369,11 @@ const LyricsSidebar = ({
         opacity: entered ? 1 : 0,
         pointerEvents: interactive ? 'auto' : 'none',
       }}
-      aria-label={labels.title || 'Lyrics'}
+      aria-label={
+        activeTab === 'queue'
+          ? queueProps?.labels?.title || 'Play Queue'
+          : labels.title || 'Lyrics'
+      }
       aria-hidden={!interactive}
       inert={interactive ? undefined : ''}
     >
@@ -274,36 +391,107 @@ const LyricsSidebar = ({
         onPointerDown={handleResizePointerDown}
         onKeyDown={handleResizeKeyDown}
       />
+      {hasUnifiedDrawer && (
+        <div
+          className={classes.drawerHeader}
+          data-testid="player-drawer-header"
+        >
+          <div className={classes.tabGroup} role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'queue'}
+              data-testid="drawer-tab-queue"
+              className={clsx(
+                classes.tabButton,
+                activeTab === 'queue' && classes.tabButtonActive,
+              )}
+              onClick={() => queueProps.onSelectTab?.('queue')}
+            >
+              <span>{queueProps.labels?.title || 'Queue'}</span>
+              {Array.isArray(queueProps.queue) &&
+                queueProps.queue.length > 0 && (
+                  <span className={classes.tabCount}>
+                    {queueProps.queue.length}
+                  </span>
+                )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'lyrics'}
+              disabled={queueProps.lyricsDisabled}
+              data-testid="drawer-tab-lyrics"
+              className={clsx(
+                classes.tabButton,
+                activeTab === 'lyrics' && classes.tabButtonActive,
+              )}
+              onClick={() => queueProps.onSelectTab?.('lyrics')}
+            >
+              <span>{labels.title || 'Lyrics'}</span>
+            </button>
+          </div>
+          {queueProps.onCloseDrawer && (
+            <IconButton
+              size="small"
+              className={classes.closeButton}
+              onClick={queueProps.onCloseDrawer}
+              aria-label={queueProps.labels?.close || 'Close'}
+              data-testid="drawer-close-button"
+            >
+              <RiCloseLine size={18} />
+            </IconButton>
+          )}
+        </div>
+      )}
       <div className={classes.panel}>
-        <LyricsLayerControls
-          showPronunciation={showPronunciation}
-          showTranslation={showTranslation}
-          letterWave={letterWave}
-          pronunciationEnabled={pronunciationEnabled}
-          translationEnabled={translationEnabled}
-          letterWaveEnabled={letterWaveEnabled}
-          onTogglePronunciation={onTogglePronunciation}
-          onToggleTranslation={onToggleTranslation}
-          onToggleLetterWave={onToggleLetterWave}
-          labels={labels}
-          testId="lyrics-sidebar-floating-controls"
-        />
-        <LyricsPanel
-          visible={visible}
-          obscured={obscuredByQueue}
-          trackId={trackId}
-          mainLyric={mainLyric}
-          translationLyric={translationLyric}
-          pronunciationLyric={pronunciationLyric}
-          showTranslation={showTranslation}
-          showPronunciation={showPronunciation}
-          letterWave={letterWave}
-          audioInstance={audioInstance}
-          loading={loading}
-          error={error}
-          errorMessage={errorMessage}
-          labels={labels}
-        />
+        {hasUnifiedDrawer && activeTab === 'queue' ? (
+          <QueuePanel
+            queue={queueProps.queue}
+            activeIndex={queueProps.activeIndex}
+            isPlaying={queueProps.isPlaying}
+            isRadio={queueProps.isRadio}
+            onPlayTrackAt={queueProps.onPlayTrackAt}
+            onTogglePlay={queueProps.onTogglePlay}
+            onRemoveTrack={queueProps.onRemoveTrack}
+            onReorderQueue={queueProps.onReorderQueue}
+            onSaveQueue={queueProps.onSaveQueue}
+            onClearQueue={queueProps.onClearQueue}
+            labels={queueProps.labels}
+          />
+        ) : (
+          <>
+            <LyricsLayerControls
+              showPronunciation={showPronunciation}
+              showTranslation={showTranslation}
+              letterWave={letterWave}
+              pronunciationEnabled={pronunciationEnabled}
+              translationEnabled={translationEnabled}
+              letterWaveEnabled={letterWaveEnabled}
+              onTogglePronunciation={onTogglePronunciation}
+              onToggleTranslation={onToggleTranslation}
+              onToggleLetterWave={onToggleLetterWave}
+              labels={labels}
+              testId="lyrics-sidebar-floating-controls"
+            />
+            <LyricsPanel
+              visible={visible && activeTab === 'lyrics'}
+              obscured={obscuredByQueue}
+              trackId={trackId}
+              mainLyric={mainLyric}
+              translationLyric={translationLyric}
+              pronunciationLyric={pronunciationLyric}
+              showTranslation={showTranslation}
+              showPronunciation={showPronunciation}
+              letterWave={letterWave}
+              audioInstance={audioInstance}
+              loading={loading}
+              error={error}
+              errorMessage={errorMessage}
+              labels={labels}
+            />
+          </>
+        )}
       </div>
     </aside>
   )

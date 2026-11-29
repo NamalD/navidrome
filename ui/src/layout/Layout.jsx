@@ -11,7 +11,7 @@ import { useSearchRefocus } from '../common'
 import LyricsLayoutFrame from './LyricsLayoutFrame'
 
 const useStyles = makeStyles({
-  root: { paddingBottom: (props) => (props.addPadding ? '80px' : 0) },
+  root: { paddingBottom: (props) => (props.addPadding ? '106px' : 0) },
 })
 
 const Layout = (props) => {
