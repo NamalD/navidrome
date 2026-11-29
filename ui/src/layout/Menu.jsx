@@ -10,7 +10,7 @@ import {
 } from 'react-admin'
 import ViewListIcon from '@material-ui/icons/ViewList'
 import AlbumIcon from '@material-ui/icons/Album'
-import LibraryAddIcon from '@material-ui/icons/LibraryAdd'
+import CloudDownloadIcon from '@material-ui/icons/CloudDownload'
 import SubMenu from './SubMenu'
 import { humanize, pluralize } from 'inflection'
 import albumLists from '../album/albumLists'
@@ -142,7 +142,7 @@ const Menu = ({ dense = false }) => {
           to="/downloader"
           activeClassName={classes.active}
           primaryText={translate('menu.downloader')}
-          leftIcon={<LibraryAddIcon />}
+          leftIcon={<CloudDownloadIcon />}
           sidebarIsOpen={open}
           dense={dense}
         />
