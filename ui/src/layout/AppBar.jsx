@@ -20,6 +20,7 @@ import {
   Divider,
   Typography,
 } from '@material-ui/core'
+import { alpha } from '@material-ui/core/styles'
 import ViewListIcon from '@material-ui/icons/ViewList'
 import { Dialogs } from '../dialogs/Dialogs'
 import { AboutDialog, QuickConnectDialog } from '../dialogs'
@@ -31,21 +32,32 @@ import Omnibar from './Omnibar'
 import config from '../config'
 
 const useStyles = makeStyles(
-  (theme) => ({
-    root: {
-      color: theme.palette.text.secondary,
-    },
-    active: {
-      color: theme.palette.text.primary,
-    },
-    icon: { minWidth: theme.spacing(5) },
-    title: {
-      flex: 1,
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-    },
-  }),
+  (theme) => {
+    const isDark = theme.palette.type === 'dark'
+    return {
+      appBar: {
+        backdropFilter: 'blur(18px) saturate(150%)',
+        WebkitBackdropFilter: 'blur(18px) saturate(150%)',
+        borderBottom: `1px solid ${alpha(
+          isDark ? '#ffffff' : '#000000',
+          isDark ? 0.08 : 0.06,
+        )}`,
+      },
+      root: {
+        color: theme.palette.text.secondary,
+      },
+      active: {
+        color: theme.palette.text.primary,
+      },
+      icon: { minWidth: theme.spacing(5) },
+      title: {
+        flex: 1,
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+      },
+    }
+  },
   {
     name: 'NDAppBar',
   },
@@ -172,7 +184,12 @@ const CustomUserMenu = ({ onClick, ...rest }) => {
 const AppBar = (props) => {
   const classes = useStyles()
   return (
-    <RAAppBar {...props} container={Fragment} userMenu={<CustomUserMenu />}>
+    <RAAppBar
+      {...props}
+      className={classes.appBar}
+      container={Fragment}
+      userMenu={<CustomUserMenu />}
+    >
       {/* react-admin renders the page title into this element */}
       <Typography
         variant="h6"

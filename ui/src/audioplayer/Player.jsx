@@ -37,6 +37,7 @@ import { PLAYER_DESKTOP_MEDIA_QUERY } from './playerBreakpoints'
 import useAudioController from './useAudioController'
 import PlayerBar from './PlayerBar'
 import MobilePlayer from './MobilePlayer'
+import useCoverPalette from '../common/useCoverPalette'
 
 const Player = () => {
   const theme = useCurrentTheme()
@@ -289,6 +290,8 @@ const Player = () => {
   })
 
   const { audioInstance, currentItem } = controller
+  const isDarkTheme = theme.palette?.type !== 'light'
+  const coverPalette = useCoverPalette(currentItem?.cover, isDarkTheme)
   const activeTrackId =
     currentItem?.trackId || playerState.current?.trackId || currentTrackId
   const activeUpdatedAt =
@@ -407,6 +410,7 @@ const Player = () => {
       onReorderQueue: controller.reorderQueue,
       onSaveQueue: handleSaveQueue,
       onClearQueue: handleClosePlayer,
+      coverPalette,
       labels: {
         title: translate('player.playListsText'),
         close: translate('player.closeText'),
@@ -424,6 +428,7 @@ const Player = () => {
       controller.removeFromQueue,
       controller.reorderQueue,
       controller.togglePlay,
+      coverPalette,
       desktopDrawerTab,
       handleCloseDrawer,
       handleClosePlayer,
@@ -610,6 +615,7 @@ const Player = () => {
             queueDrawerActive={desktopDrawerTab === 'queue'}
             onToggleQueueDrawer={handleToggleQueueDrawer}
             queueToggleRef={queueToggleRef}
+            coverPalette={coverPalette}
           />
         ) : (
           <MobilePlayer
@@ -636,6 +642,7 @@ const Player = () => {
             lyricsProps={desktopLyricsProps}
             onOpenLyrics={openLyrics}
             onCloseLyrics={closeLyrics}
+            coverPalette={coverPalette}
           />
         ))}
       <GlobalHotKeys handlers={handlers} keyMap={keyMap} allowChanges />

@@ -6,8 +6,10 @@ import {
   makeStyles,
   Typography,
   useMediaQuery,
+  useTheme,
   withWidth,
 } from '@material-ui/core'
+import { alpha } from '@material-ui/core/styles'
 import {
   ArrayField,
   ChipField,
@@ -21,6 +23,7 @@ import config from '../config'
 import 'react-image-lightbox/style.css'
 import subsonic from '../subsonic'
 import { Artwork } from '../common/Artwork'
+import useCoverPalette from '../common/useCoverPalette'
 import {
   ArtistLinkField,
   CollapsibleComment,
@@ -37,78 +40,135 @@ import AlbumExternalLinks from './AlbumExternalLinks'
 import { SafeHTML } from '../common/SafeHTML'
 
 const useStyles = makeStyles(
-  (theme) => ({
-    root: {
-      [theme.breakpoints.down('xs')]: {
-        padding: '0.7em',
-        minWidth: '20em',
+  (theme) => {
+    const isDark = theme.palette.type === 'dark'
+    return {
+      root: {
+        borderRadius: 16,
+        overflow: 'hidden',
+        border: `1px solid ${alpha(
+          isDark ? '#ffffff' : '#000000',
+          isDark ? 0.08 : 0.06,
+        )}`,
+        boxShadow: isDark
+          ? '0 10px 32px rgba(0, 0, 0, 0.34)'
+          : '0 8px 26px rgba(0, 0, 0, 0.08)',
+        transition: 'background 450ms ease, border-color 450ms ease',
+        [theme.breakpoints.down('xs')]: {
+          padding: '0.9em',
+          minWidth: '20em',
+        },
+        [theme.breakpoints.up('sm')]: {
+          padding: '1.35em 1.5em',
+          minWidth: '32em',
+        },
       },
-      [theme.breakpoints.up('sm')]: {
-        padding: '1em',
-        minWidth: '32em',
+      cardContents: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: theme.spacing(2.5),
       },
-    },
-    cardContents: {
-      display: 'flex',
-    },
-    details: {
-      display: 'flex',
-      flexDirection: 'column',
-    },
-    content: {
-      flex: '2 0 auto',
-    },
-    coverParent: {
-      [theme.breakpoints.down('xs')]: {
-        height: '8em',
-        width: '8em',
-        minWidth: '8em',
+      details: {
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        minWidth: 0,
       },
-      [theme.breakpoints.up('sm')]: {
-        height: '10em',
-        width: '10em',
-        minWidth: '10em',
+      content: {
+        flex: '2 0 auto',
+        padding: `${theme.spacing(0.5, 0)} !important`,
       },
-      [theme.breakpoints.up('lg')]: {
-        height: '15em',
-        width: '15em',
-        minWidth: '15em',
+      coverParent: {
+        [theme.breakpoints.down('xs')]: {
+          height: '8em',
+          width: '8em',
+          minWidth: '8em',
+        },
+        [theme.breakpoints.up('sm')]: {
+          height: '11em',
+          width: '11em',
+          minWidth: '11em',
+        },
+        [theme.breakpoints.up('lg')]: {
+          height: '15em',
+          width: '15em',
+          minWidth: '15em',
+        },
+        backgroundColor: 'transparent',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 12,
+        overflow: 'hidden',
+        boxShadow: isDark
+          ? '0 16px 40px rgba(0, 0, 0, 0.55)'
+          : '0 14px 34px rgba(0, 0, 0, 0.2)',
+        transition:
+          'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 400ms ease',
+        '&:hover': {
+          transform: 'scale(1.02)',
+        },
+        '@media (prefers-reduced-motion: reduce)': {
+          transition: 'none',
+          '&:hover': {
+            transform: 'none',
+          },
+        },
       },
-      backgroundColor: 'transparent',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    cover: {
-      objectFit: 'contain',
-      cursor: 'pointer',
-      display: 'block',
-      width: '100%',
-      height: '100%',
-      backgroundColor: 'transparent',
-      transition: 'opacity 0.3s ease-in-out',
-    },
-    loveButton: {
-      top: theme.spacing(-0.2),
-      left: theme.spacing(0.5),
-    },
-    notes: {
-      display: 'inline-block',
-      marginTop: '1em',
-      float: 'left',
-      wordBreak: 'break-word',
-      cursor: 'pointer',
-    },
-    recordName: {},
-    recordArtist: {},
-    recordMeta: {},
-    genreList: {
-      marginTop: theme.spacing(0.5),
-    },
-    externalLinks: {
-      marginTop: theme.spacing(1.5),
-    },
-  }),
+      cover: {
+        objectFit: 'contain',
+        cursor: 'pointer',
+        display: 'block',
+        width: '100%',
+        height: '100%',
+        backgroundColor: 'transparent',
+        transition: 'opacity 0.3s ease-in-out',
+      },
+      loveButton: {
+        top: theme.spacing(-0.2),
+        left: theme.spacing(0.5),
+      },
+      notes: {
+        display: 'inline-block',
+        marginTop: '1em',
+        float: 'left',
+        wordBreak: 'break-word',
+        cursor: 'pointer',
+      },
+      recordName: {
+        fontWeight: 700,
+        letterSpacing: '-0.02em',
+        lineHeight: 1.2,
+      },
+      recordArtist: {
+        fontWeight: 500,
+        marginTop: theme.spacing(0.35),
+      },
+      recordMeta: {
+        marginTop: theme.spacing(0.5),
+        color: theme.palette.text.secondary,
+        fontSize: '0.875rem',
+        fontVariantNumeric: 'tabular-nums',
+      },
+      genreList: {
+        marginTop: theme.spacing(1),
+        '& .MuiChip-root': {
+          backdropFilter: 'blur(8px)',
+          backgroundColor: alpha(
+            theme.palette.text.primary,
+            isDark ? 0.1 : 0.07,
+          ),
+          border: `1px solid ${alpha(
+            theme.palette.text.primary,
+            isDark ? 0.12 : 0.08,
+          )}`,
+        },
+      },
+      externalLinks: {
+        marginTop: theme.spacing(1.5),
+      },
+    }
+  },
   {
     name: 'NDAlbumDetails',
   },
@@ -219,10 +279,27 @@ const AlbumDetails = (props) => {
   const record = useRecordContext(props)
   const isXsmall = useMediaQuery((theme) => theme.breakpoints.down('xs'))
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('lg'))
+  const isDark = useTheme().palette.type === 'dark'
   const classes = useStyles()
   const [expanded, setExpanded] = useState(false)
   const [albumInfo, setAlbumInfo] = useState()
   const [isLightboxOpen, setLightboxOpen] = useState(false)
+
+  const coverSampleUrl = record ? subsonic.getCoverArtUrl(record, 300) : ''
+  const coverPalette = useCoverPalette(coverSampleUrl, isDark)
+
+  const heroStyle = coverPalette
+    ? {
+        backgroundImage: `radial-gradient(640px 360px at 14% 28%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.36 : 0.2}), rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.14 : 0.08}) 52%, transparent 82%)`,
+        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.24 : 0.18})`,
+      }
+    : undefined
+
+  const coverGlowStyle = coverPalette
+    ? {
+        boxShadow: `0 18px 46px rgba(${coverPalette.glowRgb}, ${isDark ? 0.48 : 0.3})`,
+      }
+    : undefined
 
   let notes = albumInfo?.notes || record.notes
 
@@ -248,9 +325,9 @@ const AlbumDetails = (props) => {
   const fullImageUrl = subsonic.getCoverArtUrl(record)
 
   return (
-    <Card className={classes.root}>
+    <Card className={classes.root} style={heroStyle}>
       <div className={classes.cardContents}>
-        <div className={classes.coverParent}>
+        <div className={classes.coverParent} style={coverGlowStyle}>
           <Artwork
             record={record}
             fit="contain"

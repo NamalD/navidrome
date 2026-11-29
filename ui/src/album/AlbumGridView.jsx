@@ -6,7 +6,7 @@ import {
   GridListTileBar,
   useMediaQuery,
 } from '@material-ui/core'
-import { makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles } from '@material-ui/core/styles'
 import withWidth from '@material-ui/core/withWidth'
 import { Link } from 'react-router-dom'
 import { linkToRecord, useListContext, Loading } from 'react-admin'
@@ -25,72 +25,127 @@ import { AlbumDatesField } from './AlbumDatesField.jsx'
 import { Artwork } from '../common/Artwork'
 
 const useStyles = makeStyles(
-  (theme) => ({
-    root: {
-      margin: '20px',
-      display: 'grid',
-    },
-    tileBar: {
-      transition: 'all 150ms ease-out',
-      opacity: 0,
-      pointerEvents: 'none',
-      textAlign: 'left',
-      background:
-        'linear-gradient(to top, rgba(0,0,0,0.7) 0%,rgba(0,0,0,0.4) 70%,rgba(0,0,0,0) 100%)',
-    },
-    tileBarMobile: {
-      textAlign: 'left',
-      background:
-        'linear-gradient(to top, rgba(0,0,0,0.7) 0%,rgba(0,0,0,0.4) 70%,rgba(0,0,0,0) 100%)',
-    },
-    albumArtistName: {
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      textAlign: 'left',
-      fontSize: '1em',
-    },
-    albumName: {
-      fontSize: '14px',
-      color: theme.palette.type === 'dark' ? '#eee' : 'black',
-      overflow: 'hidden',
-      whiteSpace: 'nowrap',
-      textOverflow: 'ellipsis',
-    },
-    missingAlbum: {
-      opacity: 0.3,
-    },
-    albumVersion: {
-      fontSize: '12px',
-      color: theme.palette.type === 'dark' ? '#c5c5c5' : '#696969',
-      overflow: 'hidden',
-      whiteSpace: 'nowrap',
-      textOverflow: 'ellipsis',
-    },
-    albumSubtitle: {
-      fontSize: '12px',
-      color: theme.palette.type === 'dark' ? '#c5c5c5' : '#696969',
-      overflow: 'hidden',
-      whiteSpace: 'nowrap',
-      textOverflow: 'ellipsis',
-    },
-    link: {
-      position: 'relative',
-      display: 'block',
-      textDecoration: 'none',
-      '&:hover $tileBar, &:focus-within $tileBar': {
-        opacity: 1,
-        pointerEvents: 'auto',
+  (theme) => {
+    const isDark = theme.palette.type === 'dark'
+    return {
+      root: {
+        margin: '20px',
+        display: 'grid',
       },
-    },
-    albumLink: {
-      position: 'relative',
-      display: 'block',
-      textDecoration: 'none',
-    },
-    albumContainer: {},
-    albumPlayButton: { color: 'white' },
-  }),
+      tileBar: {
+        transition: 'all 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+        opacity: 0,
+        pointerEvents: 'none',
+        textAlign: 'left',
+        background: 'transparent',
+        height: '100%',
+        alignItems: 'flex-end',
+        '& .MuiGridListTileBar-titleWrap': {
+          margin: 10,
+          overflow: 'visible',
+        },
+        '& .MuiGridListTileBar-actionIcon': {
+          position: 'absolute',
+          top: 8,
+          right: 8,
+          borderRadius: 999,
+          backgroundColor: 'rgba(14, 16, 20, 0.58)',
+          backdropFilter: 'blur(10px)',
+          WebkitBackdropFilter: 'blur(10px)',
+        },
+      },
+      tileBarMobile: {
+        textAlign: 'left',
+        background:
+          'linear-gradient(to top, rgba(0,0,0,0.72) 0%,rgba(0,0,0,0.36) 65%,rgba(0,0,0,0) 100%)',
+      },
+      albumArtistName: {
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        textAlign: 'left',
+        fontSize: '1em',
+      },
+      albumName: {
+        fontSize: '14px',
+        fontWeight: 600,
+        marginTop: 8,
+        letterSpacing: '-0.01em',
+        color: theme.palette.type === 'dark' ? '#f2f2f2' : '#111',
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
+        textOverflow: 'ellipsis',
+      },
+      missingAlbum: {
+        opacity: 0.3,
+      },
+      albumVersion: {
+        fontSize: '12px',
+        color: theme.palette.type === 'dark' ? '#c5c5c5' : '#696969',
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
+        textOverflow: 'ellipsis',
+      },
+      albumSubtitle: {
+        fontSize: '12px',
+        color: theme.palette.type === 'dark' ? '#b5b5b5' : '#666',
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
+        textOverflow: 'ellipsis',
+      },
+      link: {
+        position: 'relative',
+        display: 'block',
+        textDecoration: 'none',
+        borderRadius: 10,
+        overflow: 'hidden',
+        boxShadow: isDark
+          ? '0 6px 18px rgba(0, 0, 0, 0.36)'
+          : '0 4px 14px rgba(0, 0, 0, 0.1)',
+        transition:
+          'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease',
+        '&:hover': {
+          transform: 'translateY(-2px)',
+          boxShadow: isDark
+            ? '0 14px 30px rgba(0, 0, 0, 0.5)'
+            : '0 10px 24px rgba(0, 0, 0, 0.16)',
+        },
+        '&:hover img': {
+          transform: 'scale(1.035)',
+        },
+        '&:hover $tileBar, &:focus-within $tileBar': {
+          opacity: 1,
+          pointerEvents: 'auto',
+        },
+        '&:hover $albumPlayButton, &:focus-within $albumPlayButton': {
+          transform: 'translateY(0) scale(1)',
+        },
+        '@media (prefers-reduced-motion: reduce)': {
+          transition: 'none',
+          '&:hover': { transform: 'none' },
+          '&:hover img': { transform: 'none' },
+        },
+      },
+      albumLink: {
+        position: 'relative',
+        display: 'block',
+        textDecoration: 'none',
+      },
+      albumContainer: {},
+      albumPlayButton: {
+        color: theme.palette.primary.contrastText,
+        backgroundColor: theme.palette.primary.main,
+        boxShadow: `0 6px 18px ${alpha(theme.palette.primary.main, 0.45)}`,
+        transform: 'translateY(6px) scale(0.92)',
+        transition:
+          'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease',
+        '&:hover': {
+          backgroundColor: theme.palette.primary.dark,
+          transform: 'translateY(0) scale(1.06)',
+        },
+      },
+    }
+  },
   { name: 'NDAlbumGridView' },
 )
 
@@ -99,6 +154,7 @@ const useCoverStyles = makeStyles({
     width: '100%',
     aspectRatio: '1',
     overflow: 'hidden',
+    borderRadius: 10,
   },
   cover: {
     display: 'inline-block',
@@ -108,7 +164,12 @@ const useCoverStyles = makeStyles({
     // re-measured yet would collapse the tile and blank the cover for a frame.
     aspectRatio: '1',
     height: (props) => props.height,
-    transition: 'opacity 0.3s ease-in-out',
+    transition:
+      'opacity 0.3s ease-in-out, transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+    '& img': {
+      transition:
+        'opacity 150ms ease-out, transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+    },
   },
 })
 

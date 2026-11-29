@@ -1,5 +1,5 @@
 import IconButton from '@material-ui/core/IconButton'
-import { alpha, makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles, useTheme } from '@material-ui/core/styles'
 import clsx from 'clsx'
 import React, { useCallback, useEffect, useRef } from 'react'
 import { RiCloseLine } from 'react-icons/ri'
@@ -231,6 +231,15 @@ const LyricsSidebar = ({
   )
   const interactive = entered && !obscuredByQueue
   const classes = useStyles()
+  const isDark = useTheme().palette.type === 'dark'
+  const coverPalette = queueProps?.coverPalette || null
+  const drawerAmbientStyle =
+    hasUnifiedDrawer && coverPalette
+      ? {
+          '--nd-player-accent': coverPalette.accent,
+          backgroundImage: `radial-gradient(360px 320px at 88% 4%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.16 : 0.1}), rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.08 : 0.05}) 45%, transparent 72%)`,
+        }
+      : undefined
 
   useRestoreFocusOnExit({
     surfaceRef: sidebarRef,
@@ -368,6 +377,7 @@ const LyricsSidebar = ({
         transform: entered ? 'translateX(0)' : 'translateX(100%)',
         opacity: entered ? 1 : 0,
         pointerEvents: interactive ? 'auto' : 'none',
+        ...drawerAmbientStyle,
       }}
       aria-label={
         activeTab === 'queue'

@@ -4,7 +4,7 @@ import { useGetOne, useTranslate } from 'react-admin'
 import { GlobalHotKeys } from 'react-hotkeys'
 import CircularProgress from '@material-ui/core/CircularProgress'
 import IconButton from '@material-ui/core/IconButton'
-import { alpha, makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles, useTheme } from '@material-ui/core/styles'
 import clsx from 'clsx'
 import {
   RiArrowDownSLine,
@@ -139,9 +139,10 @@ const useStyles = makeStyles(
         height: 36,
         padding: 0,
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
-        color: theme.palette.primary.contrastText,
+        color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         '&:hover': {
-          backgroundColor: theme.palette.primary.dark,
+          backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
+          filter: 'brightness(1.08)',
         },
       },
       miniProgressTrack: {
@@ -293,10 +294,11 @@ const useStyles = makeStyles(
         padding: 0,
         borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
-        color: theme.palette.primary.contrastText,
+        color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         boxShadow: `0 8px 24px ${alpha(theme.palette.primary.main, 0.4)}`,
         '&:hover': {
-          backgroundColor: theme.palette.primary.dark,
+          backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
+          filter: 'brightness(1.08)',
         },
       },
       secondaryRow: {
@@ -364,10 +366,12 @@ const MobilePlayer = ({
   lyricsProps = {},
   onOpenLyrics,
   onCloseLyrics,
+  coverPalette = null,
 }) => {
   const classes = useStyles()
   const dispatch = useDispatch()
   const translate = useTranslate()
+  const isDark = useTheme().palette.type === 'dark'
 
   const [expanded, setExpanded] = useState(false)
   const [sheetTab, setSheetTab] = useState('artwork')
@@ -434,13 +438,30 @@ const MobilePlayer = ({
   const title = currentItem?.song?.title || currentItem?.name || ''
   const artist = currentItem?.song?.artist || currentItem?.singer || ''
 
+  const miniAmbientStyle = coverPalette
+    ? {
+        '--nd-player-accent': coverPalette.accent,
+        '--nd-player-accent-contrast': coverPalette.accentContrastText,
+        backgroundImage: `radial-gradient(280px 120px at 12% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%)`,
+        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.24 : 0.18})`,
+      }
+    : undefined
+
+  const sheetAmbientStyle = coverPalette
+    ? {
+        '--nd-player-accent': coverPalette.accent,
+        '--nd-player-accent-contrast': coverPalette.accentContrastText,
+        backgroundImage: `radial-gradient(125% 58% at 50% 8%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.34 : 0.2}), rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.14 : 0.08}) 48%, transparent 80%)`,
+      }
+    : undefined
+
   return (
     <>
       <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
 
       {!expanded && (
         <div className={classes.miniDock} data-testid="mobile-mini-player">
-          <div className={classes.miniBar}>
+          <div className={classes.miniBar} style={miniAmbientStyle}>
             <button
               type="button"
               className={classes.miniExpandTrigger}
@@ -519,6 +540,7 @@ const MobilePlayer = ({
       {expanded && (
         <section
           className={classes.sheet}
+          style={sheetAmbientStyle}
           aria-label="Now Playing"
           data-testid="mobile-player-sheet"
         >

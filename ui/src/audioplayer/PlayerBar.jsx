@@ -5,7 +5,7 @@ import { GlobalHotKeys } from 'react-hotkeys'
 import CircularProgress from '@material-ui/core/CircularProgress'
 import IconButton from '@material-ui/core/IconButton'
 import Tooltip from '@material-ui/core/Tooltip'
-import { alpha, makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles, useTheme } from '@material-ui/core/styles'
 import clsx from 'clsx'
 import {
   RiCloseLine,
@@ -73,9 +73,12 @@ const useStyles = makeStyles(
           ? '0 14px 40px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.28)'
           : '0 12px 34px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06)',
         color: theme.palette.text.primary,
+        transition:
+          'border-color 450ms ease, box-shadow 450ms ease, background-color 450ms ease',
         animation: '$barEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both',
         '@media (prefers-reduced-motion: reduce)': {
           animation: 'none',
+          transition: 'none',
         },
       },
       '@keyframes barEnter': {
@@ -165,12 +168,13 @@ const useStyles = makeStyles(
         padding: 0,
         borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
-        color: theme.palette.primary.contrastText,
+        color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, isDark ? 0.42 : 0.32)}`,
         transition:
-          'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease',
+          'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease, box-shadow 300ms ease',
         '&:hover': {
-          backgroundColor: theme.palette.primary.dark,
+          backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
+          filter: 'brightness(1.08)',
           transform: 'scale(1.06)',
         },
         '&:active': {
@@ -299,10 +303,12 @@ const PlayerBar = ({
   queueDrawerActive = false,
   onToggleQueueDrawer,
   queueToggleRef,
+  coverPalette = null,
 }) => {
   const classes = useStyles()
   const dispatch = useDispatch()
   const translate = useTranslate()
+  const isDark = useTheme().palette.type === 'dark'
 
   const endlessPlay = useSelector(
     (state) => state.settings.endlessPlay || false,
@@ -365,11 +371,34 @@ const PlayerBar = ({
 
   const hasAlbumLink = Boolean(!isRadio && currentItem?.song?.albumId)
 
+  const ambientBarStyle = coverPalette
+    ? {
+        '--nd-player-accent': coverPalette.accent,
+        '--nd-player-accent-rgb': coverPalette.accentRgb,
+        '--nd-player-accent-contrast': coverPalette.accentContrastText,
+        backgroundImage: `radial-gradient(420px 150px at 8% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%), radial-gradient(360px 150px at 92% 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.15 : 0.08}), transparent 72%)`,
+        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.24 : 0.2})`,
+      }
+    : undefined
+
+  const ambientCoverStyle = coverPalette
+    ? {
+        boxShadow: `0 8px 22px rgba(${coverPalette.glowRgb}, ${isDark ? 0.48 : 0.3})`,
+      }
+    : undefined
+
+  const ambientPlayBtnStyle = coverPalette
+    ? {
+        boxShadow: `0 4px 16px rgba(${coverPalette.accentRgb}, ${isDark ? 0.45 : 0.34})`,
+      }
+    : undefined
+
   return (
     <div className={classes.dock} data-testid="floating-player-dock">
       <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
       <section
         className={classes.bar}
+        style={ambientBarStyle}
         aria-label="Audio player"
         data-testid="floating-player-bar"
       >
@@ -381,6 +410,7 @@ const PlayerBar = ({
               classes.coverButton,
               !hasAlbumLink && classes.coverStatic,
             )}
+            style={ambientCoverStyle}
             onClick={() => hasAlbumLink && onCoverClick?.(currentItem)}
             aria-label={
               currentItem?.song?.album || currentItem?.name || 'Cover art'
@@ -476,6 +506,7 @@ const PlayerBar = ({
                 )}
                 data-testid="play-pause-button"
                 className={classes.playButton}
+                style={ambientPlayBtnStyle}
               >
                 {isLoading ? (
                   <CircularProgress size={18} color="inherit" thickness={5} />

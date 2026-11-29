@@ -190,4 +190,22 @@ describe('<PlayerBar />', () => {
     expect(screen.getByTestId('shuffle-button')).toBeDisabled()
     expect(screen.getByTestId('repeat-button')).toBeDisabled()
   })
+
+  it('applies ambient cover-art color tokens when coverPalette is provided', () => {
+    renderBar({
+      coverPalette: {
+        accent: 'rgb(80, 200, 190)',
+        accentRgb: '80, 200, 190',
+        accentContrastText: '#111318',
+        glowRgb: '40, 140, 130',
+        secondaryRgb: '210, 130, 50',
+      },
+    })
+
+    const bar = screen.getByTestId('floating-player-bar')
+    expect(bar.style.getPropertyValue('--nd-player-accent')).toBe(
+      'rgb(80, 200, 190)',
+    )
+    expect(bar.style.backgroundImage).toContain('rgba(40, 140, 130')
+  })
 })
