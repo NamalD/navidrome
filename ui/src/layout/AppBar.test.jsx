@@ -19,6 +19,9 @@ vi.mock('react-admin', () => ({
 vi.mock('./NowPlayingPanel', () => ({
   default: () => <div data-testid="now-playing-panel" />,
 }))
+vi.mock('./DeployStatusPanel', () => ({
+  default: () => <div data-testid="deploy-status-panel" />,
+}))
 vi.mock('./ActivityPanel', () => ({
   default: () => <div data-testid="activity-panel" />,
 }))

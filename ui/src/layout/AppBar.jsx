@@ -26,6 +26,7 @@ import { Dialogs } from '../dialogs/Dialogs'
 import { AboutDialog, QuickConnectDialog } from '../dialogs'
 import PersonalMenu from './PersonalMenu'
 import ActivityPanel from './ActivityPanel'
+import DeployStatusPanel from './DeployStatusPanel'
 import NowPlayingPanel from './NowPlayingPanel'
 import UserMenu from './UserMenu'
 import Omnibar from './Omnibar'
@@ -151,6 +152,7 @@ const CustomUserMenu = ({ onClick, ...rest }) => {
 
   return (
     <>
+      {permissions === 'admin' && <DeployStatusPanel />}
       {config.devActivityPanel &&
         permissions === 'admin' &&
         config.enableNowPlaying && <NowPlayingPanel />}
