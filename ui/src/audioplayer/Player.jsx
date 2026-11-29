@@ -37,6 +37,7 @@ import { PLAYER_DESKTOP_MEDIA_QUERY } from './playerBreakpoints'
 import useAudioController from './useAudioController'
 import PlayerBar from './PlayerBar'
 import MobilePlayer from './MobilePlayer'
+import NowPlayingStage from './NowPlayingStage'
 import useCoverPalette from '../common/useCoverPalette'
 
 const Player = () => {
@@ -48,10 +49,12 @@ const Player = () => {
   const [currentTrackId, setCurrentTrackId] = useState(null)
   const [heartbeatTrackId, setHeartbeatTrackId] = useState(null)
   const [desktopDrawerTab, setDesktopDrawerTab] = useState(null)
+  const [stageOpen, setStageOpen] = useState(false)
   const lastPositionMsRef = useRef(0)
   const currentTrackIdRef = useRef(null)
   const stoppedRef = useRef(false)
   const queueToggleRef = useRef(null)
+  const stageButtonRef = useRef(null)
   const isDesktop = useMediaQuery(PLAYER_DESKTOP_MEDIA_QUERY)
   const isMobilePlayer =
     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
@@ -383,9 +386,24 @@ const Player = () => {
     }
     setHeartbeatTrackId(null)
     setCurrentTrackId(null)
+    setStageOpen(false)
     handleCloseDrawer()
     dispatch(clearQueue())
   }, [currentTrackId, dispatch, handleCloseDrawer])
+
+  const handleCloseStage = useCallback(() => {
+    setStageOpen(false)
+    if (desktopDrawerTab !== 'lyrics') {
+      closeLyrics()
+    }
+    stageButtonRef.current?.focus?.()
+  }, [closeLyrics, desktopDrawerTab])
+
+  useEffect(() => {
+    if (!visible || !isDesktop) {
+      setStageOpen(false)
+    }
+  }, [isDesktop, visible])
 
   const handleSaveQueue = useCallback(() => {
     dispatch(openSaveQueueDialog())
@@ -449,7 +467,7 @@ const Player = () => {
   )
 
   useEffect(() => {
-    if (!isDesktop || !visible) {
+    if (!isDesktop || !visible || stageOpen) {
       setDesktopLyricsProps(null)
       setDesktopQueueProps(null)
       return undefined
@@ -471,6 +489,7 @@ const Player = () => {
     isDesktop,
     setDesktopLyricsProps,
     setDesktopQueueProps,
+    stageOpen,
     visible,
   ])
 
@@ -622,6 +641,8 @@ const Player = () => {
             queueDrawerActive={desktopDrawerTab === 'queue'}
             onToggleQueueDrawer={handleToggleQueueDrawer}
             queueToggleRef={queueToggleRef}
+            onOpenStage={() => setStageOpen(true)}
+            stageButtonRef={stageButtonRef}
             coverPalette={coverPalette}
             djStatus={djStatus}
           />
@@ -654,6 +675,41 @@ const Player = () => {
             djStatus={djStatus}
           />
         ))}
+      {visible && isDesktop && (
+        <NowPlayingStage
+          open={stageOpen}
+          onClose={handleCloseStage}
+          currentItem={currentItem}
+          queue={controller.queue}
+          activeIndex={controller.activeIndex}
+          isPlaying={controller.isPlaying}
+          isLoading={controller.isLoading}
+          currentTime={controller.currentTime}
+          duration={controller.duration}
+          buffered={controller.buffered}
+          volume={controller.volume}
+          muted={controller.muted}
+          canGoPrev={controller.canGoPrev}
+          canGoNext={controller.canGoNext}
+          gainInfo={gainInfo}
+          coverPalette={coverPalette}
+          djStatus={djStatus}
+          onTogglePlay={controller.togglePlay}
+          onPrev={controller.playPrev}
+          onNext={controller.playNext}
+          onSeek={controller.seek}
+          onVolumeChange={controller.setSliderVolume}
+          onToggleMute={controller.toggleMute}
+          onPlayTrackAt={controller.playTrackAt}
+          onRemoveTrack={controller.removeFromQueue}
+          onReorderQueue={controller.reorderQueue}
+          onSaveQueue={handleSaveQueue}
+          onClearQueue={handleClosePlayer}
+          onCoverClick={handleCoverClick}
+          lyricsProps={desktopLyricsProps}
+          onOpenLyrics={openLyrics}
+        />
+      )}
       <GlobalHotKeys handlers={handlers} keyMap={keyMap} allowChanges />
     </ThemeProvider>
   )

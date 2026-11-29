@@ -128,6 +128,7 @@ describe('<PlayerBar />', () => {
     const onNext = vi.fn()
     const onToggleQueueDrawer = vi.fn()
     const onToggleLyrics = vi.fn()
+    const onOpenStage = vi.fn()
     const onClosePlayer = vi.fn()
 
     renderBar({
@@ -135,6 +136,7 @@ describe('<PlayerBar />', () => {
       onPrev,
       onNext,
       onToggleQueueDrawer,
+      onOpenStage,
       onClosePlayer,
       toolbarLyricsProps: { onToggleLyrics },
     })
@@ -156,6 +158,9 @@ describe('<PlayerBar />', () => {
 
     fireEvent.click(screen.getByTestId('toggle-lyrics-button'))
     expect(onToggleLyrics).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('open-stage-button'))
+    expect(onOpenStage).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByTestId('close-player-button'))
     expect(onClosePlayer).toHaveBeenCalledTimes(1)

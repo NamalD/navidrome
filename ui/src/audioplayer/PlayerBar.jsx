@@ -10,6 +10,7 @@ import clsx from 'clsx'
 import {
   RiCloseLine,
   RiDiscLine,
+  RiExpandDiagonalLine,
   RiFileMusicLine,
   RiInfinityLine,
   RiMusic2Line,
@@ -316,6 +317,8 @@ const PlayerBar = ({
   queueDrawerActive = false,
   onToggleQueueDrawer,
   queueToggleRef,
+  onOpenStage,
+  stageButtonRef,
   coverPalette = null,
   djStatus = null,
 }) => {
@@ -701,6 +704,21 @@ const PlayerBar = ({
             onToggleMute={onToggleMute}
             label={translate('player.volumeText')}
           />
+
+          {onOpenStage && (
+            <Tooltip title="Now Playing Stage">
+              <IconButton
+                ref={stageButtonRef}
+                size="small"
+                onClick={onOpenStage}
+                aria-label="Open Now Playing Stage"
+                data-testid="open-stage-button"
+                className={classes.iconButton}
+              >
+                <RiExpandDiagonalLine size={17} />
+              </IconButton>
+            </Tooltip>
+          )}
 
           <Tooltip title={translate('player.destroyText')}>
             <IconButton

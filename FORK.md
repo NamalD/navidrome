@@ -13,6 +13,13 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
 
 ## What is added
 
+- **Custom web player UI.** Replaces `navidrome-music-player` in `Player.jsx` with a native `<audio>` controller
+  (`useAudioController.js`) compatible with gapless playback and the DJ mixer, a floating detached frosted-glass player
+  bar (`PlayerBar.jsx`, `ScrubberBar.jsx`, `VolumeControl.jsx`), a unified resizable `Queue | Lyrics` right drawer
+  (`LyricsSidebar.jsx`, `QueuePanel.jsx`), a mobile mini-bar and expandable sheet (`MobilePlayer.jsx`), dynamic
+  cover-art color extraction (`coverColor.js`, `useCoverPalette.js`) tinting the player bar, drawer, and album hero
+  banner (`AlbumDetails.jsx`), a visual DJ transition HUD (`DjTransitionHud.jsx`) with mix-out scrubber zones, and a
+  full-screen Now Playing Stage mode (`NowPlayingStage.jsx`) with an ambient cover-art mesh backdrop.
 - **Endless play.** The ∞ button in the player bar. While it is on, the queue is extended when its last track
   starts: 10 songs similar to that track that are not queued yet, topped up with random ones, so playback never
   stops. The setting is per browser. Code: `ui/src/audioplayer/useEndlessPlay.js`.
