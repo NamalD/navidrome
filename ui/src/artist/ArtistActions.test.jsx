@@ -19,7 +19,11 @@ vi.mock('../subsonic', () => ({
 }))
 
 const { mockConfig, mockPermissions } = vi.hoisted(() => ({
-  mockConfig: { enableSharing: true, enableDownloads: true },
+  mockConfig: {
+    enableSharing: true,
+    enableDownloads: true,
+    enableDownloader: true,
+  },
   mockPermissions: { value: 'admin' },
 }))
 vi.mock('../config', () => ({ default: mockConfig }))
@@ -70,6 +74,7 @@ describe('ArtistActions', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     mockConfig.enableSharing = true
     mockConfig.enableDownloads = true
+    mockConfig.enableDownloader = true
     mockPermissions.value = 'admin'
 
     const songWithReplayGain = {
@@ -281,6 +286,35 @@ describe('ArtistActions', () => {
       mockConfig.enableDownloads = false
       renderArtistActions()
       expect(screen.queryByText(/ra\.action\.download/)).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Add music action', () => {
+    const label = 'resources.artist.actions.addMusic'
+
+    it('links to the Add Music page searching for the artist', () => {
+      renderArtistActions({ ...defaultRecord, name: 'Fontaines D.C.' })
+      expect(screen.getByText(label).closest('a')).toHaveAttribute(
+        'href',
+        '/downloader?q=Fontaines%20D.C.',
+      )
+    })
+
+    it('shows for artists with nothing in the library yet', () => {
+      renderArtistActions({ id: 'ar1', name: 'Artist', stats: {} })
+      expect(screen.getByText(label)).toBeInTheDocument()
+    })
+
+    it('hides the link when the downloader is disabled', () => {
+      mockConfig.enableDownloader = false
+      renderArtistActions()
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    })
+
+    it('hides the link for non-admin users', () => {
+      mockPermissions.value = 'regular'
+      renderArtistActions()
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
     })
   })
 

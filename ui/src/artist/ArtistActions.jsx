@@ -1,6 +1,7 @@
 import React from 'react'
 import PropTypes from 'prop-types'
 import { useDispatch } from 'react-redux'
+import { Link } from 'react-router-dom'
 import { useMediaQuery, CircularProgress } from '@material-ui/core'
 import { makeStyles } from '@material-ui/core/styles'
 import {
@@ -9,12 +10,14 @@ import {
   sanitizeListRestProps,
   useDataProvider,
   useNotify,
+  usePermissions,
   useTranslate,
 } from 'react-admin'
 import ShuffleIcon from '@material-ui/icons/Shuffle'
 import PlayArrowIcon from '@material-ui/icons/PlayArrow'
 import ShareIcon from '@material-ui/icons/Share'
 import CloudDownloadOutlinedIcon from '@material-ui/icons/CloudDownloadOutlined'
+import GetAppIcon from '@material-ui/icons/GetApp'
 import { IoIosRadio } from 'react-icons/io'
 import { playShuffle, playTopSongs } from './actions.js'
 import { playSimilar } from '../common/playbackActions.js'
@@ -69,6 +72,7 @@ const ArtistActions = ({ className, record, ...rest }) => {
   const translate = useTranslate()
   const dataProvider = useDataProvider()
   const notify = useNotify()
+  const { permissions } = usePermissions()
   const classes = useStyles()
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down('xs'))
   const [loadingAction, setLoadingAction] = React.useState(null)
@@ -175,6 +179,18 @@ const ArtistActions = ({ className, record, ...rest }) => {
           size={isMobile ? 'small' : 'medium'}
           icon={<CloudDownloadOutlinedIcon />}
         />
+      )}
+      {config.enableDownloader && permissions === 'admin' && (
+        // Opens Add Music already searching for this artist, to download more of their albums
+        <Button
+          component={Link}
+          to={`/downloader?q=${encodeURIComponent(record.name)}`}
+          label={translate('resources.artist.actions.addMusic')}
+          className={classes.button}
+          size={isMobile ? 'small' : 'medium'}
+        >
+          <GetAppIcon />
+        </Button>
       )}
       <RefreshMetadataButton
         resource="artist"

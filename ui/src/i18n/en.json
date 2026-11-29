@@ -140,7 +140,8 @@
       "actions": {
         "topSongs": "Top Songs",
         "shuffle": "Shuffle",
-        "radio": "Radio"
+        "radio": "Radio",
+        "addMusic": "Add Music"
       }
     },
     "user": {
