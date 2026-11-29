@@ -7,9 +7,15 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/downloader"
 	"github.com/navidrome/navidrome/log"
+	"github.com/navidrome/navidrome/model"
 )
+
+// maxSuggestionsSize bounds an uploaded suggestions list. A week's 15 albums are about 5 KB.
+const maxSuggestionsSize = 256 << 10
 
 // Downloader endpoints (admin only): find albums with the download service and have it add them to the library
 func (api *Router) addDownloaderRoute(r chi.Router) {
@@ -20,7 +26,72 @@ func (api *Router) addDownloaderRoute(r chi.Router) {
 		r.Get("/search", searchDownloads(api.downloader))
 		r.Get("/job", getDownloadJobs(api.downloader))
 		r.Post("/job", startDownload(api.downloader))
+		r.Get("/suggestions", api.getDownloadSuggestions)
 	})
+}
+
+// addSuggestionsUploadRoute adds the endpoint contrib/nowplaylist uploads the weekly album suggestions through:
+//
+//	PUT /suggestions/upload  a downloader.Suggestions JSON, replacing the previous list
+//
+// Like the DJ analysis uploads it sits outside the user login and takes conf.Server.DJ.UploadKey as a bearer
+// token, the key the desktop tools share. It doesn't exist without a key or a download service.
+func (api *Router) addSuggestionsUploadRoute(r chi.Router) {
+	if conf.Server.DJ.UploadKey == "" || api.downloader == nil || !api.downloader.Enabled() {
+		return
+	}
+	r.With(djUploadKeyMiddleware).Put("/suggestions/upload", api.putDownloadSuggestions)
+}
+
+func (api *Router) putDownloadSuggestions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var s downloader.Suggestions
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSuggestionsSize))
+	if err := dec.Decode(&s); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "suggestions too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid suggestions JSON", http.StatusBadRequest)
+		return
+	}
+	if err := s.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.Albums == nil {
+		s.Albums = []downloader.SuggestedAlbum{}
+	}
+	body, err := json.Marshal(s)
+	if err != nil {
+		http.Error(w, "invalid suggestions", http.StatusBadRequest)
+		return
+	}
+	if err := api.ds.Property(ctx).Put(consts.DownloaderSuggestionsKey, string(body)); err != nil {
+		log.Error(ctx, "Error storing album suggestions", err)
+		http.Error(w, "could not store suggestions", http.StatusInternalServerError)
+		return
+	}
+	log.Info(ctx, "Stored album suggestions", "albums", len(s.Albums), "generatedAt", s.GeneratedAt)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getDownloadSuggestions answers the latest uploaded list, or an empty one before the first upload.
+func (api *Router) getDownloadSuggestions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	body, err := api.ds.Property(ctx).Get(consts.DownloaderSuggestionsKey)
+	if errors.Is(err, model.ErrNotFound) || (err == nil && body == "") {
+		writeDownloaderResponse(w, r, http.StatusOK, downloader.Suggestions{Albums: []downloader.SuggestedAlbum{}})
+		return
+	}
+	if err != nil {
+		log.Error(ctx, "Error reading album suggestions", err)
+		http.Error(w, "could not read suggestions", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(body))
 }
 
 func searchDownloads(dl downloader.Downloader) http.HandlerFunc {

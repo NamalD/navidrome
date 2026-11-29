@@ -65,7 +65,8 @@ func (api *Router) routes() http.Handler {
 
 	// Public
 	api.RX(r, "/translation", newTranslationRepository, false)
-	api.addDJUploadRoute(r) // has its own key
+	api.addDJUploadRoute(r)          // has its own key
+	api.addSuggestionsUploadRoute(r) // the same key
 
 	// Protected
 	r.Group(func(r chi.Router) {

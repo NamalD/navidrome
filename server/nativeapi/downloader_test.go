@@ -146,4 +146,79 @@ var _ = Describe("Downloader Endpoints", func() {
 		newRouter()
 		Expect(serve(http.MethodGet, "/downloader/job", "", adminToken).Code).To(Equal(http.StatusNotFound))
 	})
+
+	Describe("album suggestions", func() {
+		const list = `{"generatedAt":"2026-11-30T08:00:00Z","albums":[{"title":"3D Country","artist":"Geese",` +
+			`"year":2023,"infoUrl":"https://www.last.fm/music/Geese/3D+Country","reason":"Similar to Fontaines D.C.","source":"lastfm"}]}`
+
+		upload := func(body, key string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPut, "/suggestions/upload", strings.NewReader(body))
+			if key != "" {
+				req.Header.Set("Authorization", "Bearer "+key)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w
+		}
+		suggestions := func() downloader.Suggestions {
+			w := serve(http.MethodGet, "/downloader/suggestions", "", adminToken)
+			Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+			var s downloader.Suggestions
+			Expect(json.Unmarshal(w.Body.Bytes(), &s)).To(Succeed())
+			return s
+		}
+
+		BeforeEach(func() {
+			conf.Server.DJ.UploadKey = "s3cret"
+			newRouter()
+		})
+
+		It("is an empty list before the first upload", func() {
+			w := serve(http.MethodGet, "/downloader/suggestions", "", adminToken)
+			Expect(w.Code).To(Equal(http.StatusOK))
+			Expect(w.Body.String()).To(ContainSubstring(`"albums":[]`))
+		})
+
+		It("stores an upload and shows it to admins", func() {
+			Expect(upload(list, "s3cret").Code).To(Equal(http.StatusNoContent))
+			s := suggestions()
+			Expect(s.GeneratedAt).To(Equal(time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)))
+			Expect(s.Albums).To(Equal([]downloader.SuggestedAlbum{{Title: "3D Country", Artist: "Geese", Year: 2023,
+				InfoURL: "https://www.last.fm/music/Geese/3D+Country", Reason: "Similar to Fontaines D.C.", Source: "lastfm"}}))
+
+			Expect(upload(`{"generatedAt":"2026-12-07T08:00:00Z","albums":[]}`, "s3cret").Code).To(Equal(http.StatusNoContent))
+			Expect(suggestions().Albums).To(BeEmpty())
+		})
+
+		It("refuses uploads without the key or with a wrong one", func() {
+			Expect(upload(list, "").Code).To(Equal(http.StatusUnauthorized))
+			Expect(upload(list, "wrong").Code).To(Equal(http.StatusUnauthorized))
+			Expect(suggestions().Albums).To(BeEmpty())
+		})
+
+		It("refuses lists it can't show", func() {
+			Expect(upload(`not json`, "s3cret").Code).To(Equal(http.StatusBadRequest))
+			Expect(upload(`{"albums":[{"title":"","artist":"Geese"}]}`, "s3cret").Code).To(Equal(http.StatusBadRequest))
+			Expect(upload(`{"albums":[{"title":"x","artist":"y","infoUrl":"javascript:alert(1)"}]}`, "s3cret").Code).
+				To(Equal(http.StatusBadRequest))
+			big := `{"albums":[{"title":"` + strings.Repeat("x", 300<<10) + `","artist":"y"}]}`
+			Expect(upload(big, "s3cret").Code).To(Equal(http.StatusRequestEntityTooLarge))
+			Expect(suggestions().Albums).To(BeEmpty())
+		})
+
+		It("shows the list only to admins", func() {
+			Expect(serve(http.MethodGet, "/downloader/suggestions", "", userToken).Code).To(Equal(http.StatusForbidden))
+		})
+
+		It("has no upload endpoint without a key or a download service", func() {
+			conf.Server.DJ.UploadKey = ""
+			newRouter()
+			Expect(upload(list, "").Code).ToNot(Equal(http.StatusNoContent))
+
+			conf.Server.DJ.UploadKey = "s3cret"
+			dl.enabled = false
+			newRouter()
+			Expect(upload(list, "s3cret").Code).ToNot(Equal(http.StatusNoContent))
+		})
+	})
 })

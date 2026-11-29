@@ -64,6 +64,10 @@ const (
 	// Jellyfin API. Jellyfin clients cache this value, so it must survive process restarts.
 	JellyfinServerIDKey = "JellyfinServerID"
 
+	// DownloaderSuggestionsKey is the Property key holding the latest album suggestions contrib/nowplaylist
+	// uploaded for the Add Music page (JSON of downloader.Suggestions).
+	DownloaderSuggestionsKey = "DownloaderSuggestions"
+
 	// DefaultUILoginBackgroundURL uses Navidrome curated background images collection,
 	// available at https://unsplash.com/collections/20072696/navidrome
 	DefaultUILoginBackgroundURL = "/backgrounds"
