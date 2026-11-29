@@ -30,6 +30,11 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
   setting the page and the endpoints don't exist. Our service is `contrib/antra-downloader`: a small HTTP server
   around [Antra](https://github.com/anandprtp/Antra), run as a second container (see below).
   Code: `core/downloader`, `server/nativeapi/downloader.go` and `ui/src/downloader`.
+  `/downloader?q=<text>` opens the page with that search made. Above the downloads it shows "Picks for you": the
+  week's album suggestions `contrib/nowplaylist discover` makes from the listening history, each with a Find button
+  that searches for it. The desktop uploads them to `PUT /api/suggestions/upload` with `DJ.UploadKey` as a bearer
+  token (the key the desktop tools share; the endpoint doesn't exist without it), Navidrome keeps the latest list
+  in the `property` table, and `GET /api/downloader/suggestions` serves it to admins.
 
 - **Omnibar.** The search box in the top bar (press `/` to focus it) searches artists, albums, songs and
   playlists at once and lists the best matches of each in one dropdown. Picking a song plays it; anything else

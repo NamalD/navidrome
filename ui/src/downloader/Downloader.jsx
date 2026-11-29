@@ -110,7 +110,9 @@ const Suggestions = ({ suggestions, onFind, classes, translate }) => {
   }
   return (
     <div className={classes.section}>
-      <Typography variant="h6">{translate('downloader.suggestions')}</Typography>
+      <Typography variant="h6">
+        {translate('downloader.suggestions')}
+      </Typography>
       <Typography variant="body2" color="textSecondary">
         {translate('downloader.suggestionsHelp', {
           date: formatDate(suggestions.generatedAt),
@@ -219,7 +221,7 @@ const Downloader = () => {
   const find = (text) => {
     setQuery(text)
     runSearch(text)
-    window.scrollTo?.({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const download = (item) => {

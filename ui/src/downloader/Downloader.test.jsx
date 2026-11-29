@@ -1,6 +1,7 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, beforeEach, expect, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 
 import Downloader from './Downloader'
 import { httpClient } from '../dataProvider'
@@ -37,8 +38,27 @@ const runningJob = {
   currentTrack: 'Islands of Men',
 }
 
-// Answers the page's requests: the list of jobs, a search, and starting a download
-const serve = ({ jobs = [], results = [album], started = runningJob } = {}) =>
+const picks = {
+  generatedAt: '2026-11-30T08:00:00Z',
+  albums: [
+    {
+      title: '3D Country',
+      artist: 'Geese',
+      year: 2023,
+      infoUrl: 'https://www.last.fm/music/Geese/3D+Country',
+      reason: 'Similar to Fontaines D.C.',
+      source: 'lastfm',
+    },
+  ],
+}
+
+// Answers the page's requests: the list of jobs, a search, the week's picks, and starting a download
+const serve = ({
+  jobs = [],
+  results = [album],
+  started = runningJob,
+  suggestions = { albums: [] },
+} = {}) =>
   httpClient.mockImplementation((url, options) => {
     if (options?.method === 'POST') {
       return Promise.resolve({ json: started })
@@ -46,8 +66,18 @@ const serve = ({ jobs = [], results = [album], started = runningJob } = {}) =>
     if (url.includes('/downloader/search')) {
       return Promise.resolve({ json: results })
     }
+    if (url.includes('/downloader/suggestions')) {
+      return Promise.resolve({ json: suggestions })
+    }
     return Promise.resolve({ json: jobs })
   })
+
+const renderPage = (path = '/downloader') =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Downloader />
+    </MemoryRouter>,
+  )
 
 const search = (text) => {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: text } })
@@ -57,11 +87,13 @@ const search = (text) => {
 describe('<Downloader />', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // jsdom has no scrolling; Find scrolls up to the results
+    window.scrollTo = vi.fn()
   })
 
   it('finds albums and downloads the one that is picked', async () => {
     serve()
-    render(<Downloader />)
+    renderPage()
 
     search('getting killed')
     expect(await screen.findByText('Getting Killed')).toBeInTheDocument()
@@ -86,7 +118,7 @@ describe('<Downloader />', () => {
 
   it('downloads a pasted link without searching', async () => {
     serve()
-    render(<Downloader />)
+    renderPage()
 
     search(' https://open.spotify.com/album/1 ')
     await waitFor(() =>
@@ -114,7 +146,7 @@ describe('<Downloader />', () => {
         },
       ],
     })
-    render(<Downloader />)
+    renderPage()
 
     expect(
       await screen.findByText(
@@ -129,9 +161,51 @@ describe('<Downloader />', () => {
     expect(screen.getAllByRole('progressbar')).toHaveLength(2)
   })
 
+  it('searches straight away when opened with ?q=', async () => {
+    serve()
+    renderPage('/downloader?q=getting%20killed')
+
+    expect(await screen.findByText('Getting Killed')).toBeInTheDocument()
+    expect(httpClient).toHaveBeenCalledWith(
+      '/api/downloader/search?q=getting%20killed',
+    )
+    expect(screen.getByRole('textbox')).toHaveValue('getting killed')
+  })
+
+  it("shows the week's picks and finds one in the catalog", async () => {
+    serve({ suggestions: picks })
+    renderPage()
+
+    expect(
+      await screen.findByText('downloader.suggestions'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '3D Country' })).toHaveAttribute(
+      'href',
+      'https://www.last.fm/music/Geese/3D+Country',
+    )
+    expect(screen.getByText('Similar to Fontaines D.C.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'downloader.find' }))
+    await waitFor(() =>
+      expect(httpClient).toHaveBeenCalledWith(
+        '/api/downloader/search?q=Geese%203D%20Country',
+      ),
+    )
+    expect(screen.getByRole('textbox')).toHaveValue('Geese 3D Country')
+  })
+
+  it('has no picks section before the first list', async () => {
+    serve()
+    renderPage()
+    await waitFor(() =>
+      expect(httpClient).toHaveBeenCalledWith('/api/downloader/suggestions'),
+    )
+    expect(screen.queryByText('downloader.suggestions')).not.toBeInTheDocument()
+  })
+
   it('says so when nothing is found', async () => {
     serve({ results: [] })
-    render(<Downloader />)
+    renderPage()
 
     search('zzzz')
     expect(await screen.findByText('downloader.noResults')).toBeInTheDocument()
@@ -143,7 +217,7 @@ describe('<Downloader />', () => {
         ? Promise.reject(new Error('Bad Gateway'))
         : Promise.resolve({ json: [] }),
     )
-    render(<Downloader />)
+    renderPage()
 
     search('geese')
     await waitFor(() =>
