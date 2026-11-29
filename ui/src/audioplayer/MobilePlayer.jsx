@@ -32,6 +32,7 @@ import {
 } from '../actions'
 import { keyMap } from '../hotkeys'
 import AudioTitle from './AudioTitle'
+import DjTransitionHud from './DjTransitionHud'
 import LyricsLayerControls from './LyricsLayerControls'
 import LyricsPanel from './LyricsPanel'
 import QueuePanel from './QueuePanel'
@@ -367,6 +368,7 @@ const MobilePlayer = ({
   onOpenLyrics,
   onCloseLyrics,
   coverPalette = null,
+  djStatus = null,
 }) => {
   const classes = useStyles()
   const dispatch = useDispatch()
@@ -666,6 +668,7 @@ const MobilePlayer = ({
                   onRemoveTrack={onRemoveTrack}
                   onReorderQueue={onReorderQueue}
                   onSaveQueue={handleSaveQueue}
+                  djStatus={djStatus}
                   onClearQueue={() => {
                     setExpanded(false)
                     onClosePlayer?.()
@@ -683,6 +686,16 @@ const MobilePlayer = ({
           </div>
 
           <div className={classes.sheetControls}>
+            {djStatus?.active && !isRadio && (
+              <div style={{ display: 'flex', justifyContent: 'center' }}>
+                <DjTransitionHud
+                  djStatus={djStatus}
+                  currentItem={currentItem}
+                  currentTime={currentTime}
+                  isPlaying={isPlaying}
+                />
+              </div>
+            )}
             <div className={classes.sheetMetaRow}>
               <div
                 className={classes.sheetMeta}
@@ -716,6 +729,7 @@ const MobilePlayer = ({
                 duration={duration}
                 buffered={buffered}
                 onSeek={onSeek}
+                djTransition={djStatus?.active ? djStatus.transition : null}
               />
             )}
 

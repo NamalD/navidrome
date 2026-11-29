@@ -85,4 +85,16 @@ describe('<ScrubberBar />', () => {
     fireEvent.keyDown(slider, { key: 'ArrowRight' })
     expect(onSeek).not.toHaveBeenCalled()
   })
+
+  it('highlights the DJ mix-out zone when a transition plan is provided', () => {
+    renderScrubber({
+      currentTime: 185,
+      duration: 200,
+      onSeek: vi.fn(),
+      djTransition: { type: 'blend', outStart: 180, outEnd: 200 },
+    })
+
+    const zone = screen.getByTestId('scrubber-dj-zone')
+    expect(zone).toHaveStyle({ left: '90%', width: '10%' })
+  })
 })

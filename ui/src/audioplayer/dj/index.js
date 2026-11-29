@@ -223,6 +223,24 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const next = active ? nextQueueItem(playerState) : null
   const currentId = current?.isRadio ? null : current?.trackId
   const nextId = next?.trackId
+  const [currentBpm, setCurrentBpm] = useState(null)
+
+  useEffect(() => {
+    if (!active || !currentId) {
+      setCurrentBpm(null)
+      return undefined
+    }
+    let live = true
+    fetchAnalysis(currentId).then((analysis) => {
+      if (!live) return
+      const bpm = Number(analysis?.bpm)
+      setCurrentBpm(Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm) : null)
+    })
+    return () => {
+      live = false
+    }
+  }, [active, currentId])
+
   useEffect(() => {
     const engine = engineRef.current
     if (!engine || !currentId) return undefined
@@ -276,5 +294,16 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, nextId, plansVersion, active, dispatch])
 
-  return active
+  // plansVersion ensures we re-read plans.current after an async fetchPlan resolves.
+  const currentPlan =
+    active && currentId && nextId && plansVersion >= 0
+      ? plans.current.get(planKey(currentId, nextId)) || null
+      : null
+
+  return {
+    active,
+    nextItem: next,
+    transition: currentPlan?.transition || null,
+    currentBpm,
+  }
 }

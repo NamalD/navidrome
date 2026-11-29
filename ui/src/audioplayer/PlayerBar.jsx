@@ -27,6 +27,7 @@ import { LoveButton, useToggleLove } from '../common'
 import { setDjMode, setEndlessPlay, setPlayMode, setShuffle } from '../actions'
 import { keyMap } from '../hotkeys'
 import AudioTitle from './AudioTitle'
+import DjTransitionHud from './DjTransitionHud'
 import ScrubberBar from './ScrubberBar'
 import VolumeControl from './VolumeControl'
 import { isDjSupported } from './dj'
@@ -44,8 +45,20 @@ const useStyles = makeStyles(
         bottom: 12,
         zIndex: theme.zIndex.appBar + 10,
         display: 'flex',
-        justifyContent: 'center',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 8,
         pointerEvents: 'none',
+      },
+      djSpin: {
+        animation: '$djBtnSpin 6s linear infinite',
+        '@media (prefers-reduced-motion: reduce)': {
+          animation: 'none',
+        },
+      },
+      '@keyframes djBtnSpin': {
+        from: { transform: 'rotate(0deg)' },
+        to: { transform: 'rotate(360deg)' },
       },
       bar: {
         pointerEvents: 'auto',
@@ -304,6 +317,7 @@ const PlayerBar = ({
   onToggleQueueDrawer,
   queueToggleRef,
   coverPalette = null,
+  djStatus = null,
 }) => {
   const classes = useStyles()
   const dispatch = useDispatch()
@@ -394,8 +408,22 @@ const PlayerBar = ({
     : undefined
 
   return (
-    <div className={classes.dock} data-testid="floating-player-dock">
+    <div
+      className={classes.dock}
+      style={
+        coverPalette ? { '--nd-player-accent': coverPalette.accent } : undefined
+      }
+      data-testid="floating-player-dock"
+    >
       <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
+      {djStatus?.active && !isRadio && (
+        <DjTransitionHud
+          djStatus={djStatus}
+          currentItem={currentItem}
+          currentTime={currentTime}
+          isPlaying={isPlaying}
+        />
+      )}
       <section
         className={classes.bar}
         style={ambientBarStyle}
@@ -564,6 +592,7 @@ const PlayerBar = ({
               duration={duration}
               buffered={buffered}
               onSeek={onSeek}
+              djTransition={djStatus?.active ? djStatus.transition : null}
             />
           )}
         </div>
@@ -604,7 +633,12 @@ const PlayerBar = ({
                     djMode && classes.iconButtonActive,
                   )}
                 >
-                  <RiDiscLine size={18} />
+                  <RiDiscLine
+                    size={18}
+                    className={clsx(
+                      djMode && isPlaying && !isRadio && classes.djSpin,
+                    )}
+                  />
                 </IconButton>
               </span>
             </Tooltip>

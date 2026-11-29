@@ -310,7 +310,12 @@ const Player = () => {
     enabled: gaplessEnabled && !(djMode && isDjSupported()),
   })
   // Called after useGaplessPlayback: switching between the two, its effects must run after the other's.
-  const dj = useDjPlayback({ audioInstance, playerState, enabled: djMode })
+  const djStatus = useDjPlayback({
+    audioInstance,
+    playerState,
+    enabled: djMode,
+  })
+  const dj = djStatus.active
 
   const { toolbarLyricsProps, desktopLyricsProps, openLyrics, closeLyrics } =
     usePlayerLyrics({
@@ -411,6 +416,7 @@ const Player = () => {
       onSaveQueue: handleSaveQueue,
       onClearQueue: handleClosePlayer,
       coverPalette,
+      djStatus,
       labels: {
         title: translate('player.playListsText'),
         close: translate('player.closeText'),
@@ -430,6 +436,7 @@ const Player = () => {
       controller.togglePlay,
       coverPalette,
       desktopDrawerTab,
+      djStatus,
       handleCloseDrawer,
       handleClosePlayer,
       handleSaveQueue,
@@ -616,6 +623,7 @@ const Player = () => {
             onToggleQueueDrawer={handleToggleQueueDrawer}
             queueToggleRef={queueToggleRef}
             coverPalette={coverPalette}
+            djStatus={djStatus}
           />
         ) : (
           <MobilePlayer
@@ -643,6 +651,7 @@ const Player = () => {
             onOpenLyrics={openLyrics}
             onCloseLyrics={closeLyrics}
             coverPalette={coverPalette}
+            djStatus={djStatus}
           />
         ))}
       <GlobalHotKeys handlers={handlers} keyMap={keyMap} allowChanges />

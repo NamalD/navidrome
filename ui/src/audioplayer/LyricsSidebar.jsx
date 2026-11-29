@@ -467,6 +467,7 @@ const LyricsSidebar = ({
             onReorderQueue={queueProps.onReorderQueue}
             onSaveQueue={queueProps.onSaveQueue}
             onClearQueue={queueProps.onClearQueue}
+            djStatus={queueProps.djStatus}
             labels={queueProps.labels}
           />
         ) : (

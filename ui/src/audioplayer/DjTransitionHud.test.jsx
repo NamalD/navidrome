@@ -1,0 +1,107 @@
+import React from 'react'
+import { cleanup, render, screen } from '@testing-library/react'
+import { ThemeProvider, createTheme } from '@material-ui/core/styles'
+import { afterEach, describe, expect, it } from 'vitest'
+import DjTransitionHud from './DjTransitionHud'
+import { formatTransitionSummary, getDjMixProgress } from './djTransitionUtils'
+
+const theme = createTheme({ palette: { type: 'dark' } })
+
+const renderHud = (props) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <DjTransitionHud {...props} />
+    </ThemeProvider>,
+  )
+
+describe('<DjTransitionHud />', () => {
+  afterEach(cleanup)
+
+  it('formats blend, echo, and fade transition summaries', () => {
+    expect(
+      formatTransitionSummary({ type: 'blend', bars: 8, semitones: 1 }),
+    ).toBe('Blend · 8 bars · +1 st')
+    expect(formatTransitionSummary({ type: 'echo', semitones: 0 })).toBe(
+      'Echo out',
+    )
+    expect(formatTransitionSummary({ type: 'fade', semitones: -1 })).toBe(
+      'Crossfade · -1 st',
+    )
+  })
+
+  it('computes countdown before mix and progress during active mix', () => {
+    const tr = { type: 'blend', outStart: 100, outEnd: 120 }
+    expect(getDjMixProgress(tr, 92)).toEqual({
+      isMixing: false,
+      progress: 0,
+      startsIn: 8,
+    })
+    expect(getDjMixProgress(tr, 110)).toEqual({
+      isMixing: true,
+      progress: 0.5,
+      startsIn: 0,
+    })
+  })
+
+  it('renders armed state with countdown, transition summary, and BPM', () => {
+    renderHud({
+      djStatus: {
+        active: true,
+        currentBpm: 124,
+        nextItem: {
+          uuid: 'n-1',
+          name: 'Incoming Song',
+          cover: '/next.jpg',
+          song: { title: 'Incoming Song' },
+        },
+        transition: { type: 'blend', bars: 16, outStart: 180, outEnd: 210 },
+      },
+      currentTime: 168,
+      isPlaying: true,
+    })
+
+    const hud = screen.getByTestId('dj-transition-hud')
+    expect(hud).toHaveAttribute('data-mixing', 'false')
+    expect(screen.getByText('Next: Incoming Song')).toBeInTheDocument()
+    expect(screen.getByTestId('dj-mix-countdown')).toHaveTextContent('in 12s')
+    expect(screen.getByTestId('dj-transition-summary')).toHaveTextContent(
+      'Blend · 16 bars',
+    )
+    expect(screen.getByTestId('dj-current-bpm')).toHaveTextContent('124 BPM')
+  })
+
+  it('morphs into live mixing state with crossfade progress inside transition window', () => {
+    renderHud({
+      djStatus: {
+        active: true,
+        currentBpm: 124,
+        nextItem: {
+          uuid: 'n-1',
+          name: 'Incoming Song',
+          cover: '/next.jpg',
+          song: { title: 'Incoming Song' },
+        },
+        transition: {
+          type: 'blend',
+          bars: 8,
+          outStart: 180,
+          outEnd: 200,
+          bassSwapAt: 0.5,
+        },
+      },
+      currentItem: { cover: '/current.jpg' },
+      currentTime: 190,
+      isPlaying: true,
+    })
+
+    const hud = screen.getByTestId('dj-transition-hud')
+    expect(hud).toHaveAttribute('data-mixing', 'true')
+    expect(screen.getByText('into Incoming Song')).toBeInTheDocument()
+    expect(screen.getByTestId('dj-crossfade-progress')).toBeInTheDocument()
+  })
+
+  it('renders nothing when DJ mode is inactive', () => {
+    renderHud({ djStatus: { active: false } })
+    expect(screen.queryByTestId('dj-transition-hud')).toBeNull()
+  })
+})

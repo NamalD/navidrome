@@ -12,6 +12,7 @@ import {
   RiSaveLine,
 } from 'react-icons/ri'
 import { formatDuration } from '../utils'
+import { formatTransitionSummary } from './djTransitionUtils'
 import EqualizerBars from './EqualizerBars'
 
 const useStyles = makeStyles(
@@ -247,6 +248,22 @@ const useStyles = makeStyles(
         textOverflow: 'ellipsis',
         color: theme.palette.text.secondary,
       },
+      djBadge: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        marginTop: 2,
+        padding: '1px 6px',
+        borderRadius: 999,
+        fontSize: '0.64rem',
+        fontWeight: 600,
+        letterSpacing: '0.02em',
+        color: `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        backgroundColor: alpha(
+          theme.palette.primary.main,
+          isDark ? 0.16 : 0.12,
+        ),
+      },
       duration: {
         fontSize: '0.72rem',
         fontVariantNumeric: 'tabular-nums',
@@ -298,6 +315,7 @@ const QueuePanel = ({
   onReorderQueue,
   onSaveQueue,
   onClearQueue,
+  djStatus = null,
   labels = {},
 }) => {
   const classes = useStyles()
@@ -427,6 +445,12 @@ const QueuePanel = ({
             const isPast = activeIndex >= 0 && index < activeIndex
             const showUpNextLabel =
               activeIndex >= 0 && index === activeIndex + 1
+            const djTransitionBadge =
+              showUpNextLabel &&
+              djStatus?.active &&
+              djStatus?.nextItem?.uuid === item.uuid
+                ? formatTransitionSummary(djStatus.transition)
+                : null
             const title = item.song?.title || item.name || ''
             const artist = item.song?.artist || item.singer || ''
             const dur = item.duration ?? item.song?.duration
@@ -513,6 +537,14 @@ const QueuePanel = ({
                     {artist && (
                       <span className={classes.artist} title={artist}>
                         {artist}
+                      </span>
+                    )}
+                    {djTransitionBadge && (
+                      <span
+                        className={classes.djBadge}
+                        data-testid="queue-dj-transition-badge"
+                      >
+                        DJ · {djTransitionBadge}
                       </span>
                     )}
                   </div>

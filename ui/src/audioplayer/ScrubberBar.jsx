@@ -105,6 +105,28 @@ const useStyles = makeStyles(
         borderRadius: 999,
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
       },
+      djMixZone: {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        borderRadius: 999,
+        backgroundColor: alpha(
+          theme.palette.secondary.main,
+          isDark ? 0.55 : 0.45,
+        ),
+        boxShadow: `0 0 8px ${alpha(theme.palette.secondary.main, 0.45)}`,
+        pointerEvents: 'none',
+      },
+      djMixZoneActive: {
+        animation: '$djZonePulse 1.4s ease-in-out infinite',
+        '@media (prefers-reduced-motion: reduce)': {
+          animation: 'none',
+        },
+      },
+      '@keyframes djZonePulse': {
+        '0%, 100%': { opacity: 0.65 },
+        '50%': { opacity: 1 },
+      },
       thumb: {
         position: 'absolute',
         top: '50%',
@@ -157,6 +179,7 @@ const ScrubberBar = ({
   className,
   showTimestamps = true,
   ariaLabel = 'Seek',
+  djTransition = null,
 }) => {
   const classes = useStyles()
   const trackRef = useRef(null)
@@ -273,6 +296,26 @@ const ScrubberBar = ({
 
   const tooltipRatio = dragRatio !== null ? dragRatio : hoverRatio
 
+  const djZone =
+    djTransition &&
+    safeDuration > 0 &&
+    Number.isFinite(djTransition.outStart) &&
+    Number.isFinite(djTransition.outEnd) &&
+    djTransition.outEnd > djTransition.outStart
+      ? {
+          leftPct: clamp01(djTransition.outStart / safeDuration) * 100,
+          widthPct:
+            clamp01(
+              (Math.min(djTransition.outEnd, safeDuration) -
+                djTransition.outStart) /
+                safeDuration,
+            ) * 100,
+          active:
+            safeCurrent >= djTransition.outStart &&
+            safeCurrent <= djTransition.outEnd,
+        }
+      : null
+
   return (
     <div className={clsx(classes.root, className)}>
       {showTimestamps && (
@@ -311,6 +354,19 @@ const ScrubberBar = ({
             className={classes.buffered}
             style={{ width: `${clamp01(buffered) * 100}%` }}
           />
+          {djZone && djZone.widthPct > 0 && (
+            <div
+              className={clsx(
+                classes.djMixZone,
+                djZone.active && classes.djMixZoneActive,
+              )}
+              data-testid="scrubber-dj-zone"
+              style={{
+                left: `${djZone.leftPct}%`,
+                width: `${djZone.widthPct}%`,
+              }}
+            />
+          )}
           <div
             className={classes.fill}
             style={{ width: `${displayRatio * 100}%` }}
