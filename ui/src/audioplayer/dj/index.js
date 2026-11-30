@@ -17,6 +17,7 @@ import subsonic from '../../subsonic'
 import { addTracks, setDjMode, setTrack, syncQueue } from '../../actions'
 import { processSongsForPlayback } from '../../common/playbackActions'
 import { fetchContinuation } from '../useEndlessPlay'
+import { getEffectiveMood } from '../djMoodUtils'
 
 const LOOKAHEAD_TARGET = 3 // keep 3 planned tracks ahead in endless DJ mode
 
@@ -60,16 +61,42 @@ const djDecisions = createDecisionService(fetchTranscodeDecision)
 djDecisions.setProfile(DJ_PROFILE)
 
 const analyses = new Map()
+const resolvedAnalyses = new Map()
 // A song's analysis (contrib/djanalysis), or null when it has none. Kept for the session.
 export const fetchAnalysis = (id) => {
   if (!analyses.has(id)) {
     const p = httpClient(`${REST_URL}/dj/analysis/${encodeURIComponent(id)}`)
-      .then(({ json }) => json)
+      .then(({ json }) => {
+        resolvedAnalyses.set(id, json)
+        return json
+      })
       .catch(() => null)
     analyses.set(id, p)
-    if (analyses.size > 50) analyses.delete(analyses.keys().next().value)
+    if (analyses.size > 80) {
+      const oldest = analyses.keys().next().value
+      analyses.delete(oldest)
+      resolvedAnalyses.delete(oldest)
+    }
   }
   return analyses.get(id)
+}
+
+// Saves a user mood override (or `{ reset: true }`) for song `id` and refreshes the cached analysis.
+export const saveMoodOverride = async (id, payload) => {
+  try {
+    const { json } = await httpClient(
+      `${REST_URL}/dj/analysis/${encodeURIComponent(id)}/mood`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    )
+    resolvedAnalyses.set(id, json)
+    analyses.set(id, Promise.resolve(json))
+    return json
+  } catch {
+    return null
+  }
 }
 
 export const djStemUrl = (id, part) =>
@@ -189,6 +216,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const autoExtended = useRef(false)
   const lastTransition = useRef('')
   const [plansVersion, setPlansVersion] = useState(0)
+  const [moodVersion, setMoodVersion] = useState(0)
   const [sequencing, setSequencing] = useState(false)
   const mounted = useRef(true)
   useEffect(
@@ -297,11 +325,36 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       setCurrentAnalysed(Boolean(analysis))
       const bpm = Number(analysis?.bpm)
       setCurrentBpm(Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm) : null)
+      setMoodVersion((v) => v + 1)
     })
     return () => {
       live = false
     }
   }, [active, currentId])
+
+  // Pre-fetch analyses for upcoming queued tracks so mood pills display in QueuePanel.
+  const queueIdsKey = (playerState.queue || [])
+    .slice(0, 20)
+    .map((i) => i.trackId)
+    .join(',')
+  useEffect(() => {
+    if (!active) return undefined
+    let live = true
+    const ps = latest.current
+    const idx = ps.queue.findIndex((i) => i.uuid === ps.current?.uuid)
+    const start = Math.max(0, idx)
+    const ids = ps.queue
+      .slice(start, start + 8)
+      .map((i) => i.trackId)
+      .filter((id) => id && !resolvedAnalyses.has(id))
+    if (ids.length === 0) return undefined
+    Promise.all(ids.map((id) => fetchAnalysis(id))).then(() => {
+      if (live) setMoodVersion((v) => v + 1)
+    })
+    return () => {
+      live = false
+    }
+  }, [active, currentId, queueIdsKey])
 
   useEffect(() => {
     const engine = engineRef.current
@@ -495,6 +548,21 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     [plansVersion],
   )
 
+  const moodForTrack = useCallback(
+    (trackId) => {
+      if (!trackId || moodVersion < 0) return null
+      return getEffectiveMood(resolvedAnalyses.get(trackId))
+    },
+    [moodVersion],
+  )
+
+  const updateTrackMood = useCallback(async (trackId, payload) => {
+    const updated = await saveMoodOverride(trackId, payload)
+    if (!updated || !mounted.current) return null
+    setMoodVersion((v) => v + 1)
+    return updated
+  }, [])
+
   const activePlanKey = currentId && nextId ? planKey(currentId, nextId) : null
   const planKnown = Boolean(
     active &&
@@ -540,6 +608,8 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       sequencing,
       planForPair,
       smartOrderQueue,
+      moodForTrack,
+      updateTrackMood,
     }),
     [
       enabled,
@@ -551,6 +621,8 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       sequencing,
       planForPair,
       smartOrderQueue,
+      moodForTrack,
+      updateTrackMood,
     ],
   )
 }

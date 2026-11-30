@@ -36,6 +36,17 @@ type Grid struct {
 	OctaveSwitchShare float64 `json:"octave_switch_share"`
 }
 
+// Mood holds per-track classification probabilities (0..1) from Essentia Discogs-EffNet heads
+// (or explicit user overrides saved via PUT /api/dj/analysis/{id}/mood).
+type Mood struct {
+	Sad        float64 `json:"sad"`
+	Happy      float64 `json:"happy"`
+	Relaxed    float64 `json:"relaxed"`
+	Aggressive float64 `json:"aggressive"`
+	Party      float64 `json:"party"`
+	Danceable  float64 `json:"danceable"`
+}
+
 // Analysis is the part of a song's analysis document (contrib/djanalysis, schema 1-3) the planner reads.
 // Times are seconds into the song as recorded, before any tempo change.
 type Analysis struct {
@@ -53,6 +64,8 @@ type Analysis struct {
 	BarVocalRatio []float64    `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
 	Phrases       []int        `json:"phrases"`                   // indices into Downbeats where a section starts
 	Sections      []Section    `json:"sections,omitempty"`        // named sections (schema 2+)
+	Mood          *Mood        `json:"mood,omitempty"`            // automatic Essentia mood probabilities
+	MoodOverride  *Mood        `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
 	Stems         *StemInfo    `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
 	Embedding     []float64    `json:"embedding"`
 	Source        struct {
@@ -244,6 +257,42 @@ func (a *Analysis) hasOutroStems() bool {
 		return false
 	}
 	return slices.Contains(a.Stems.Parts, "outro_vocals") && slices.Contains(a.Stems.Parts, "outro_inst")
+}
+
+func (a *Analysis) effectiveMood() *Mood {
+	if a.MoodOverride != nil {
+		return a.MoodOverride
+	}
+	return a.Mood
+}
+
+// moodValence maps a Mood onto [-1, +1]: negative = melancholy/relaxed, positive = upbeat/party.
+func moodValence(m *Mood) float64 {
+	if m == nil {
+		return 0
+	}
+	v := (m.Happy + 0.5*m.Party) - (m.Sad + 0.35*m.Relaxed)
+	if v < -1 {
+		return -1
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// moodDistance returns the normalized Euclidean distance (0..1) across all 6 mood dimensions.
+func moodDistance(a, b *Mood) float64 {
+	if a == nil || b == nil {
+		return 0
+	}
+	ds := a.Sad - b.Sad
+	dh := a.Happy - b.Happy
+	dr := a.Relaxed - b.Relaxed
+	da := a.Aggressive - b.Aggressive
+	dp := a.Party - b.Party
+	dd := a.Danceable - b.Danceable
+	return math.Sqrt((ds*ds + dh*dh + dr*dr + da*da + dp*dp + dd*dd) / 6.0)
 }
 
 func clamp01(x float64) float64 {

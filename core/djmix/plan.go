@@ -855,6 +855,30 @@ func moodWhiplashPenalty(lib map[string]*Analysis, curID string, history []strin
 			}
 		}
 	}
+
+	// Semantic mood continuity when Essentia mood tags or user overrides are available.
+	mCur, mCand := cur.effectiveMood(), cand.effectiveMood()
+	if mCur != nil && mCand != nil {
+		vCur, vCand := moodValence(mCur), moodValence(mCand)
+		vStep := vCand - vCur
+		if math.Abs(vStep) > 0.55 {
+			pen += (math.Abs(vStep) - 0.55) * 0.45
+		}
+		if math.Abs(mCand.Aggressive-mCur.Aggressive) > 0.50 {
+			pen += 0.15
+		}
+		if d := moodDistance(mCur, mCand); d > 0.55 {
+			pen += (d - 0.55) * 0.35
+		}
+		if len(history) > 0 {
+			if prev := lib[history[len(history)-1]]; prev != nil && prev.effectiveMood() != nil {
+				prevVStep := vCur - moodValence(prev.effectiveMood())
+				if (prevVStep > 0.35 && vStep < -0.35) || (prevVStep < -0.35 && vStep > 0.35) {
+					pen += 0.20
+				}
+			}
+		}
+	}
 	return pen
 }
 

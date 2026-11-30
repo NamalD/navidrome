@@ -327,4 +327,27 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		smoothPen := moodWhiplashPenalty(lib, "motomami", []string{"putaway"}, upbeatFollow)
 		Expect(yoyoPen).To(BeNumerically(">", smoothPen+0.3))
 	})
+
+	It("uses Essentia mood scores and user mood_override to prevent valence clashes at identical loudness", func() {
+		// Two tracks with IDENTICAL loudness, BPM, key, and energy — differing only in mood tags.
+		a := songWithEnergy("Sad Ballad", 120, 64, cMajor, 0, -16, -12)
+		a.Mood = &Mood{Sad: 0.85, Relaxed: 0.70, Happy: 0.10, Party: 0.05, Aggressive: 0.05, Danceable: 0.25}
+
+		happyPop := songWithEnergy("Happy Anthem", 120, 64, cMajor, 0, -16, -12)
+		happyPop.Mood = &Mood{Sad: 0.05, Relaxed: 0.10, Happy: 0.90, Party: 0.85, Aggressive: 0.20, Danceable: 0.90}
+
+		sadFollow := songWithEnergy("Melancholy Follow", 120, 64, cMajor, 0, -16, -12)
+		sadFollow.Mood = &Mood{Sad: 0.80, Relaxed: 0.65, Happy: 0.12, Party: 0.08, Aggressive: 0.05, Danceable: 0.30}
+
+		lib := map[string]*Analysis{"a": a, "happy": happyPop, "sad": sadFollow}
+		ranked, err := Rank(lib, Request{Current: "a", Rate: 1})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ranked[0].SongID).To(Equal("sad"))
+
+		// User override takes precedence over automatic mood tags.
+		a.MoodOverride = &Mood{Sad: 0.0, Relaxed: 0.1, Happy: 0.9, Party: 0.9, Aggressive: 0.2, Danceable: 0.9}
+		ranked, err = Rank(lib, Request{Current: "a", Rate: 1})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ranked[0].SongID).To(Equal("happy"))
+	})
 })

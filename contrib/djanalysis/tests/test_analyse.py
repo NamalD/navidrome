@@ -1,6 +1,6 @@
 import numpy as np
 
-from djanalysis.analyse import SCHEMA_VERSION, SR, band_energies, upgrade_to_v2, vocal_ratios
+from djanalysis.analyse import SCHEMA_VERSION, SR, band_energies, mood_from_frames, upgrade_to_v2, vocal_ratios
 
 
 def test_band_energies_are_finite_for_short_and_silent_bars():
@@ -50,3 +50,14 @@ def test_upgrade_to_v2_preserves_v1_fields_and_adds_meter_vocals_sections():
     assert len(v2["bar_vocal_ratio"]) == 4
     assert len(v2["sections"]) >= 2
     assert v2["embedding"] == [0.1, 0.2]
+
+
+def test_mood_from_frames_averages_positive_class_probabilities():
+    frames = np.ones((4, 1280), dtype=np.float32)
+    heads = {
+        "sad": (lambda x: np.tile([0.2, 0.8], (len(x), 1)), 1),
+        "happy": (lambda x: np.tile([0.15, 0.85], (len(x), 1)), 0),
+    }
+    mood = mood_from_frames(frames, heads)
+    assert mood == {"sad": 0.8, "happy": 0.15}
+    assert mood_from_frames(frames, {}) is None

@@ -3,6 +3,7 @@ import { alpha, makeStyles } from '@material-ui/core/styles'
 import clsx from 'clsx'
 import { RiDiscLine, RiMusic2Line } from 'react-icons/ri'
 import { formatTransitionSummary, getDjMixProgress } from './djTransitionUtils'
+import DjMoodEditor from './DjMoodEditor'
 
 const useStyles = makeStyles(
   (theme) => {
@@ -300,6 +301,15 @@ const DjTransitionHud = ({
         <span className={classes.badge} data-testid="dj-current-bpm">
           {currentBpm} BPM
         </span>
+      )}
+
+      {!isMixing && currentItem?.trackId && djStatus?.moodForTrack && (
+        <DjMoodEditor
+          trackId={currentItem.trackId}
+          moodInfo={djStatus.moodForTrack(currentItem.trackId)}
+          onUpdateMood={djStatus.updateTrackMood}
+          maxVisible={2}
+        />
       )}
     </div>
   )

@@ -231,6 +231,64 @@ def upload(_: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def mood_pass(args: argparse.Namespace) -> int:
+    """Computes Essentia Discogs-EffNet mood probabilities for cached songs missing `mood` (CPU-only, no GPU)."""
+    from .analyse import Models, embedding_and_mood
+
+    CACHE.mkdir(parents=True, exist_ok=True)
+    TMP.mkdir(parents=True, exist_ok=True)
+    client = Client.from_settings()
+    songs = client.songs()
+    if args.id:
+        songs = [s for s in songs if s["id"] in set(args.id)]
+
+    todo = []
+    for s in songs:
+        p = CACHE / f"{s['id']}.json"
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if args.force or not data.get("mood"):
+            todo.append((s, p, data))
+    if args.limit:
+        todo = todo[: args.limit]
+    print(f"{len(songs)} songs, {len(todo)} need mood tags", flush=True)
+    if not todo or args.dry_run:
+        return 0
+
+    effnet, heads = Models.load_effnet_and_moods()
+    if not heads:
+        print("no mood head .pb files found in ~/hdd/djanalysis/models; run `make setup` first", flush=True)
+        return 1
+
+    failed = 0
+    start = time.time()
+    for n, (song, out, data) in enumerate(todo, 1):
+        label = f"{song.get('artist')} - {song.get('title')}"
+        with tempfile.TemporaryDirectory(dir=TMP) as tmp:
+            try:
+                f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
+                emb, mood = embedding_and_mood(effnet, heads, f)
+            except Exception as e:
+                failed += 1
+                print(f"[{n}/{len(todo)}] FAILED mood {label}: {e}", flush=True)
+                continue
+        if emb:
+            data["embedding"] = emb
+        if mood:
+            data["mood"] = mood
+        tmp_out = out.with_suffix(".json.tmp")
+        tmp_out.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
+        tmp_out.replace(out)
+        top = ", ".join(f"{k}={v:.2f}" for k, v in (mood or {}).items() if v >= 0.5) or "neutral"
+        print(f"[{n}/{len(todo)}] (mood) {label}: {top}", flush=True)
+    print(f"done in {time.time() - start:.0f}s, {failed} failed", flush=True)
+    return 1 if failed else 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="djanalysis")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -242,11 +300,16 @@ def main() -> int:
     r.add_argument("--ignore-game", action="store_true", help="run even if a game is using the GPU")
     r.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="torch device for beat_this (auto falls back to cpu when VRAM < 1 GB)")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")
+    m = sub.add_parser("mood", help="populate Essentia mood classification tags on cached analyses (CPU-only)")
+    m.add_argument("--limit", type=int, default=0)
+    m.add_argument("--id", action="append", default=[])
+    m.add_argument("--force", action="store_true")
+    m.add_argument("-n", "--dry-run", action="store_true")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")
     sub.add_parser("upload", help="send new and changed analyses to Navidrome")
     args = p.parse_args()
-    return {"run": run, "regrid": regrid, "upload": upload}[args.cmd](args)
+    return {"run": run, "mood": mood_pass, "regrid": regrid, "upload": upload}[args.cmd](args)
 
 
 if __name__ == "__main__":

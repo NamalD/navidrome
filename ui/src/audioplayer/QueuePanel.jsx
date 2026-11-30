@@ -14,6 +14,7 @@ import {
 } from 'react-icons/ri'
 import { formatDuration } from '../utils'
 import { formatTransitionSummary } from './djTransitionUtils'
+import DjMoodEditor from './DjMoodEditor'
 import EqualizerBars from './EqualizerBars'
 
 const useStyles = makeStyles(
@@ -574,6 +575,16 @@ const QueuePanel = ({
                         DJ · {djTransitionBadge}
                       </span>
                     )}
+                    {djStatus?.active &&
+                      item.trackId &&
+                      djStatus?.moodForTrack && (
+                        <DjMoodEditor
+                          trackId={item.trackId}
+                          moodInfo={djStatus.moodForTrack(item.trackId)}
+                          onUpdateMood={djStatus.updateTrackMood}
+                          maxVisible={2}
+                        />
+                      )}
                   </div>
                   {!item.isRadio && Number.isFinite(dur) && dur > 0 && (
                     <span className={classes.duration}>

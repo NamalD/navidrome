@@ -25,7 +25,18 @@ STEM_SCHEMA_VERSION = 3
 SR = 44100
 HOME = Path(os.environ.get("DJANALYSIS_HOME", Path.home() / "hdd" / "djanalysis"))
 KEYFINDER = HOME / "keyfinder-pcm"
-EFFNET = HOME / "models" / "discogs-effnet-bs64-1.pb"
+MODELS_DIR = HOME / "models"
+EFFNET = MODELS_DIR / "discogs-effnet-bs64-1.pb"
+# Essentia Discogs-EffNet classification heads: (output_field, model_slug, positive_class_index).
+# Class indices match each model's published schema JSON on essentia.upf.edu/models/classification-heads/.
+MOOD_HEADS = [
+    ("sad", "mood_sad", 1),           # ['non_sad', 'sad']
+    ("happy", "mood_happy", 0),       # ['happy', 'non_happy']
+    ("relaxed", "mood_relaxed", 1),   # ['non_relaxed', 'relaxed']
+    ("aggressive", "mood_aggressive", 0),  # ['aggressive', 'not_aggressive']
+    ("party", "mood_party", 1),       # ['non_party', 'party']
+    ("danceable", "danceability", 0), # ['danceable', 'not_danceable']
+]
 BANDS = [(20, 150), (150, 2500), (2500, 16000)]  # low, mid, high
 STEM_WINDOW_SECONDS = 45.0
 
@@ -45,10 +56,10 @@ class Models:
 
     beats: object
     effnet: object
+    mood_heads: dict[str, tuple[object, int]]
 
     @classmethod
-    def load(cls, device: str = "cuda") -> "Models":
-        from beat_this.inference import Audio2Beats
+    def load_effnet_and_moods(cls) -> tuple[object, dict[str, tuple[object, int]]]:
         import essentia
         import essentia.standard as es
 
@@ -56,9 +67,28 @@ class Models:
         essentia.log.warningActive = False
         essentia.log.infoActive = False
 
+        effnet = es.TensorflowPredictEffnetDiscogs(graphFilename=str(EFFNET), output="PartitionedCall:1")
+        heads: dict[str, tuple[object, int]] = {}
+        for field, slug, pos_idx in MOOD_HEADS:
+            pb = MODELS_DIR / f"{slug}-discogs-effnet-1.pb"
+            if pb.exists():
+                head = es.TensorflowPredict2D(
+                    graphFilename=str(pb),
+                    input="model/Placeholder",
+                    output="model/Softmax",
+                )
+                heads[field] = (head, pos_idx)
+        return effnet, heads
+
+    @classmethod
+    def load(cls, device: str = "cuda") -> "Models":
+        from beat_this.inference import Audio2Beats
+
+        effnet, heads = cls.load_effnet_and_moods()
         return cls(
             beats=Audio2Beats(checkpoint_path="final0", device=device, dbn=False),
-            effnet=es.TensorflowPredictEffnetDiscogs(graphFilename=str(EFFNET), output="PartitionedCall:1"),
+            effnet=effnet,
+            mood_heads=heads,
         )
 
 
@@ -239,15 +269,37 @@ def loudness(audio: np.ndarray) -> float | None:
     return None if not np.isfinite(value) else round(value, 2)
 
 
+def mood_from_frames(frames: np.ndarray, heads: dict[str, tuple[object, int]]) -> dict[str, float] | None:
+    """Runs each loaded Essentia Discogs-EffNet classification head on raw frame-level embeddings and returns
+    mean probabilities (0..1) per mood tag, or None if no heads are loaded."""
+    if not heads or frames.ndim != 2 or len(frames) == 0:
+        return None
+    f32 = np.ascontiguousarray(frames, dtype=np.float32)
+    out: dict[str, float] = {}
+    for field, (head, pos_idx) in heads.items():
+        preds = np.asarray(head(f32), dtype=float)
+        if preds.ndim == 2 and preds.shape[1] > pos_idx and len(preds) > 0:
+            out[field] = round(float(np.clip(preds[:, pos_idx].mean(), 0.0, 1.0)), 3)
+    return out or None
+
+
+def embedding_and_mood(effnet: object, heads: dict[str, tuple[object, int]], path: Path) -> tuple[list[float] | None, dict[str, float] | None]:
+    """Computes the unit-length mean Discogs-EffNet embedding and per-mood probabilities in a single pass."""
+    frames = np.asarray(effnet(decode(path, 16000)))
+    if frames.ndim != 2 or len(frames) == 0:
+        return None, None
+    v = frames.mean(axis=0)
+    v = v / (np.linalg.norm(v) + 1e-12)
+    emb = [round(float(x), 5) for x in v]
+    mood = mood_from_frames(frames, heads)
+    return emb, mood
+
+
 def embedding(models: Models, path: Path) -> list[float] | None:
     """Mean Discogs-EffNet embedding over the track (1280 numbers), scaled to unit length for cosine similarity.
     None for audio shorter than the model's ~2 s window."""
-    frames = np.asarray(models.effnet(decode(path, 16000)))
-    if frames.ndim != 2 or len(frames) == 0:
-        return None
-    v = frames.mean(axis=0)
-    v = v / (np.linalg.norm(v) + 1e-12)
-    return [round(float(x), 5) for x in v]
+    emb, _ = embedding_and_mood(models.effnet, {}, path)
+    return emb
 
 
 def upgrade_to_v2(existing: dict, audio: np.ndarray | None) -> dict:
@@ -294,6 +346,7 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
 
     vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
     sections = music.classify_sections(energy, phrases, vocals) if len(bars) else []
+    emb, mood = embedding_and_mood(models.effnet, models.mood_heads, path)
 
     doc = {
         "schema": STEM_SCHEMA_VERSION if stems_meta else SCHEMA_VERSION,
@@ -314,8 +367,10 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
         # Bar indices (into downbeats) where a section starts.
         "phrases": phrases,
         "sections": sections,
-        "embedding": embedding(models, path),
+        "embedding": emb,
     }
+    if mood:
+        doc["mood"] = mood
     if stems_meta:
         doc["stems"] = stems_meta
     return doc

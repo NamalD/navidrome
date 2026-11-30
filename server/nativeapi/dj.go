@@ -65,6 +65,7 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 //	GET  /dj/stems/{id}/{part}
 func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Get("/dj/analysis/{id}", api.getDJAnalysis)
+	r.Put("/dj/analysis/{id}/mood", api.putDJMood)
 	r.Get("/dj/next", api.getDJNext)
 	r.Get("/dj/set", api.getDJSet)
 	r.Post("/dj/sequence", api.postDJSequence)
@@ -435,12 +436,132 @@ func (api *Router) putDJAnalysis(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Song not found", http.StatusNotFound)
 		return
 	}
+	// Preserve any user mood_override saved via PUT /dj/analysis/{id}/mood when refreshing automated analysis.
+	if prev, err := api.ds.DJAnalysis(ctx).Get(id); err == nil {
+		var prevDoc, newDoc map[string]json.RawMessage
+		if json.Unmarshal([]byte(prev.Analysis), &prevDoc) == nil && json.Unmarshal(body, &newDoc) == nil {
+			if override, ok := prevDoc["mood_override"]; ok && len(override) > 0 {
+				newDoc["mood_override"] = override
+				if merged, err := json.Marshal(newDoc); err == nil {
+					body = merged
+				}
+			}
+		}
+	}
 	if err := api.ds.DJAnalysis(ctx).Put(id, body); err != nil {
 		log.Error(ctx, "Error storing DJ analysis", "id", id, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
+	api.djLibrary.Invalidate()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (api *Router) putDJMood(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	if exists, err := api.ds.MediaFile(ctx).Exists(id); err != nil || !exists {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	a, err := api.ds.DJAnalysis(ctx).Get(id)
+	if errors.Is(err, model.ErrNotFound) {
+		http.Error(w, "Not analysed", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Error(ctx, "Error reading DJ analysis", "id", id, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	if err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	var payload struct {
+		Reset bool         `json:"reset"`
+		Mood  *djmix.Mood  `json:"mood"`
+		Sad        *float64 `json:"sad"`
+		Happy      *float64 `json:"happy"`
+		Relaxed    *float64 `json:"relaxed"`
+		Aggressive *float64 `json:"aggressive"`
+		Party      *float64 `json:"party"`
+		Danceable  *float64 `json:"danceable"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(a.Analysis), &doc); err != nil {
+		log.Error(ctx, "Stored DJ analysis is not a JSON object", "id", id, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if payload.Reset {
+		delete(doc, "mood_override")
+	} else {
+		var m djmix.Mood
+		if payload.Mood != nil {
+			m = *payload.Mood
+		} else {
+			if payload.Sad != nil {
+				m.Sad = *payload.Sad
+			}
+			if payload.Happy != nil {
+				m.Happy = *payload.Happy
+			}
+			if payload.Relaxed != nil {
+				m.Relaxed = *payload.Relaxed
+			}
+			if payload.Aggressive != nil {
+				m.Aggressive = *payload.Aggressive
+			}
+			if payload.Party != nil {
+				m.Party = *payload.Party
+			}
+			if payload.Danceable != nil {
+				m.Danceable = *payload.Danceable
+			}
+		}
+		clamp := func(v float64) float64 {
+			if v < 0 {
+				return 0
+			}
+			if v > 1 {
+				return 1
+			}
+			return v
+		}
+		m = djmix.Mood{
+			Sad:        clamp(m.Sad),
+			Happy:      clamp(m.Happy),
+			Relaxed:    clamp(m.Relaxed),
+			Aggressive: clamp(m.Aggressive),
+			Party:      clamp(m.Party),
+			Danceable:  clamp(m.Danceable),
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		doc["mood_override"] = raw
+	}
+	updated, err := json.Marshal(doc)
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := api.ds.DJAnalysis(ctx).Put(id, updated); err != nil {
+		log.Error(ctx, "Error saving DJ mood override", "id", id, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	api.djLibrary.Invalidate()
+	delete(doc, "embedding")
+	writeJSON(w, r, doc)
 }
 
 func (api *Router) getDJAnalysis(w http.ResponseWriter, r *http.Request) {

@@ -50,3 +50,10 @@ func (l *Library) Songs(ctx context.Context) (map[string]*Analysis, error) {
 	l.songs, l.loadedAt = songs, l.now()
 	return songs, nil
 }
+
+// Invalidate clears the cached analyses so user mood overrides or fresh uploads take effect immediately.
+func (l *Library) Invalidate() {
+	l.mu.Lock()
+	l.songs = nil
+	l.mu.Unlock()
+}

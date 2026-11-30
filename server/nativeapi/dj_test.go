@@ -298,4 +298,34 @@ var _ = Describe("DJ analysis endpoints", func() {
 			Expect(resp.Tracks[0].Score.Novelty).To(BeNumerically("<", 0))
 		}
 	})
+
+	It("saves and resets user mood overrides and preserves them across desktop re-uploads", func() {
+		Expect(upload(http.MethodPut, "/dj/upload/song-1", analysis, "s3cret").Code).To(Equal(http.StatusNoContent))
+
+		// Save user mood correction.
+		body := bytes.NewBufferString(`{"sad":0.9,"happy":0.05,"relaxed":0.7,"aggressive":0.0,"party":0.0,"danceable":0.2}`)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPut, "/dj/analysis/song-1/mood", body, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		Expect(w.Body.String()).To(ContainSubstring(`"mood_override"`))
+		Expect(w.Body.String()).To(ContainSubstring(`"sad":0.9`))
+
+		// Desktop re-uploads fresh automated analysis: mood_override must survive!
+		updatedAnalysis := `{"schema":2,"bpm":120.5,"key":{"camelot":"8A"},"mood":{"sad":0.1,"happy":0.8},"embedding":[0.1,0.2]}`
+		Expect(upload(http.MethodPut, "/dj/upload/song-1", updatedAnalysis, "s3cret").Code).To(Equal(http.StatusNoContent))
+
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/analysis/song-1", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var doc map[string]any
+		Expect(json.Unmarshal(w.Body.Bytes(), &doc)).To(Succeed())
+		Expect(doc).To(HaveKey("mood"))
+		Expect(doc).To(HaveKey("mood_override"))
+
+		// Reset clears mood_override.
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPut, "/dj/analysis/song-1/mood", bytes.NewBufferString(`{"reset":true}`), userToken))
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).ToNot(ContainSubstring(`"mood_override"`))
+	})
 })
