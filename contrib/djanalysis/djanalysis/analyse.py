@@ -250,6 +250,26 @@ def embedding(models: Models, path: Path) -> list[float] | None:
     return [round(float(x), 5) for x in v]
 
 
+def upgrade_to_v2(existing: dict, audio: np.ndarray | None) -> dict:
+    """Upgrades a cached schema 1 analysis to schema 2 without re-running beat_this, key or embedding models."""
+    out = dict(existing)
+    beatless = bool(out.get("beatless"))
+    beats = np.asarray(out.get("beats") or [], dtype=float)
+    downbeats = np.asarray(out.get("downbeats") or [], dtype=float)
+    duration = float(out.get("duration") or 0.0)
+    bpb = music.beats_per_bar(beats, downbeats) if not beatless else 4
+    bars = music.bars_from_downbeats(downbeats, duration) if not beatless else []
+    energy = np.asarray(out.get("bar_energy_db") or [], dtype=float)
+    phrases = list(out.get("phrases") or [])
+    vocals = vocal_ratios(audio, bars) if (bars and audio is not None) else []
+    sections = music.classify_sections(energy, phrases, vocals) if (len(energy) and len(bars)) else []
+    out["schema"] = SCHEMA_VERSION
+    out["beats_per_bar"] = bpb
+    out["bar_vocal_ratio"] = vocals
+    out["sections"] = sections
+    return out
+
+
 def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     audio = decode(path)
     duration = len(audio) / SR

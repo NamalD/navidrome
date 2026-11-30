@@ -63,6 +63,36 @@ def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:
     )
 
 
+def free_vram_mb() -> int | None:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        return int(out.splitlines()[0].strip()) if out else None
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def resolve_device(requested: str) -> str:
+    if requested != "auto":
+        return requested
+    free = free_vram_mb()
+    if free is not None and free >= 1024:
+        return "cuda"
+    return "cpu"
+
+
+def can_upgrade_v1(path: Path, song: dict) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if data.get("schema") == 1 and data.get("source", {}).get("size") == song.get("size"):
+        return data
+    return None
+
+
 def run(args: argparse.Namespace) -> int:
     CACHE.mkdir(parents=True, exist_ok=True)
     TMP.mkdir(parents=True, exist_ok=True)
@@ -77,39 +107,64 @@ def run(args: argparse.Namespace) -> int:
     print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
     if not todo or args.dry_run:
         return 0
-    if game := game_running():
+    ignore_game = bool(getattr(args, "ignore_game", False))
+    device = resolve_device(getattr(args, "device", "auto"))
+    if not ignore_game and device == "cuda" and (game := game_running()):
         print(f"a game is using the GPU ({game}); not starting", flush=True)
         return EX_TEMPFAIL
 
-    from .analyse import Models, analyse
+    from .analyse import Models, analyse, decode, upgrade_to_v2
 
-    models = Models.load()
+    models = None
     failed = 0
+    upgraded = 0
     start = time.time()
     for n, song in enumerate(todo, 1):
-        if n % 10 == 0 and (game := game_running()):
+        if not ignore_game and device == "cuda" and n % 10 == 0 and (game := game_running()):
             print(f"a game started using the GPU ({game}); stopping after {n - 1}", flush=True)
             return EX_TEMPFAIL
         label = f"{song.get('artist')} - {song.get('title')}"
-        with tempfile.TemporaryDirectory(dir=TMP) as tmp:
-            try:
-                f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
-                stems_dir = STEMS / song["id"] if want_stems else None
-                result = analyse(models, f, stems_dir=stems_dir)
-            except Exception as e:  # one bad file must not stop the run
-                failed += 1
-                print(f"[{n}/{len(todo)}] FAILED {label}: {e}", flush=True)
-                continue
-        result["source"] = {k: song.get(k) for k in ("id", "size", "suffix", "artist", "title", "album", "duration")}
         out = CACHE / f"{song['id']}.json"
+
+        # Fast incremental upgrade from cached schema 1 -> schema 2 without re-running GPU models.
+        v1 = None if (args.force or want_stems) else can_upgrade_v1(out, song)
+        if v1 is not None:
+            try:
+                audio = None
+                if not v1.get("beatless"):
+                    with tempfile.TemporaryDirectory(dir=TMP) as tmp:
+                        f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
+                        audio = decode(f)
+                result = upgrade_to_v2(v1, audio)
+                upgraded += 1
+            except Exception as e:
+                failed += 1
+                print(f"[{n}/{len(todo)}] FAILED upgrade {label}: {e}", flush=True)
+                continue
+        else:
+            if models is None:
+                print(f"loading models on {device}...", flush=True)
+                models = Models.load(device=device)
+            with tempfile.TemporaryDirectory(dir=TMP) as tmp:
+                try:
+                    f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
+                    stems_dir = STEMS / song["id"] if want_stems else None
+                    result = analyse(models, f, stems_dir=stems_dir)
+                except Exception as e:  # one bad file must not stop the run
+                    failed += 1
+                    print(f"[{n}/{len(todo)}] FAILED {label}: {e}", flush=True)
+                    continue
+            result["source"] = {k: song.get(k) for k in ("id", "size", "suffix", "artist", "title", "album", "duration")}
+
         tmp_out = out.with_suffix(".json.tmp")
         # allow_nan=False: NaN is not JSON, and Navidrome would refuse the upload.
         tmp_out.write_text(json.dumps(result, separators=(",", ":"), allow_nan=False))
         tmp_out.replace(out)
         k = result["key"]
-        print(f"[{n}/{len(todo)}] {label}: {result['bpm']:.1f} BPM{' (beatless)' if result['beatless'] else ''}, "
+        tag = "upgraded" if v1 is not None else "analysed"
+        print(f"[{n}/{len(todo)}] ({tag}) {label}: {result['bpm']:.1f} BPM{' (beatless)' if result['beatless'] else ''}, "
               f"{k['name']} {k['camelot']} ({k['confidence']})", flush=True)
-    print(f"done in {time.time() - start:.0f}s, {failed} failed", flush=True)
+    print(f"done in {time.time() - start:.0f}s ({upgraded} upgraded, {len(todo) - upgraded - failed} full, {failed} failed)", flush=True)
     return 1 if failed else 0
 
 
@@ -184,6 +239,8 @@ def main() -> int:
     r.add_argument("--id", action="append", default=[])
     r.add_argument("--force", action="store_true")
     r.add_argument("--stems", action="store_true", help="also extract intro/outro vocal+instrumental stem clips via Demucs")
+    r.add_argument("--ignore-game", action="store_true", help="run even if a game is using the GPU")
+    r.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="torch device for beat_this (auto falls back to cpu when VRAM < 1 GB)")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")

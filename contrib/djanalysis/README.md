@@ -49,7 +49,7 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 ## Running
 
 ```sh
-~/hdd/djanalysis/venv/bin/python -m djanalysis run [--limit N] [--id SONG_ID] [--force] [--stems]
+~/hdd/djanalysis/venv/bin/python -m djanalysis run [--limit N] [--id SONG_ID] [--force] [--stems] [--ignore-game]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis regrid [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis upload
 journalctl --user -u djanalysis
