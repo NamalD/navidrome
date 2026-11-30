@@ -344,12 +344,26 @@ const useStyles = makeStyles(
         width: 54,
         height: 54,
         padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        lineHeight: 0,
         borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
         color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         boxShadow: `0 8px 26px ${alpha(theme.palette.primary.main, isDark ? 0.45 : 0.34)}`,
         transition:
           'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease',
+        '& .MuiIconButton-label': {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '100%',
+          height: '100%',
+        },
+        '& svg': {
+          display: 'block',
+        },
         '&:hover': {
           backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
           filter: 'brightness(1.08)',
@@ -837,7 +851,7 @@ const NowPlayingStage = ({
                 ) : isPlaying ? (
                   <RiPauseFill size={28} />
                 ) : (
-                  <RiPlayFill size={28} style={{ marginLeft: 3 }} />
+                  <RiPlayFill size={28} />
                 )}
               </IconButton>
 

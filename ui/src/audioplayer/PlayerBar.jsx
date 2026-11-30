@@ -180,12 +180,29 @@ const useStyles = makeStyles(
         width: 38,
         height: 38,
         padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        lineHeight: 0,
         borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
         color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, isDark ? 0.42 : 0.32)}`,
         transition:
           'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease, box-shadow 300ms ease',
+        '&.MuiIconButton-sizeSmall': {
+          padding: 0,
+        },
+        '& .MuiIconButton-label': {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '100%',
+          height: '100%',
+        },
+        '& svg': {
+          display: 'block',
+        },
         '&:hover': {
           backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
           filter: 'brightness(1.08)',
@@ -393,8 +410,16 @@ const PlayerBar = ({
         '--nd-player-accent': coverPalette.accent,
         '--nd-player-accent-rgb': coverPalette.accentRgb,
         '--nd-player-accent-contrast': coverPalette.accentContrastText,
-        backgroundImage: `radial-gradient(420px 150px at 8% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%), radial-gradient(360px 150px at 92% 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.15 : 0.08}), transparent 72%)`,
-        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.24 : 0.2})`,
+        backgroundImage: [
+          `radial-gradient(56% 180% at 50% 45%, rgba(${coverPalette.accentRgb}, ${isDark ? 0.34 : 0.22}), rgba(${coverPalette.glowRgb}, ${isDark ? 0.16 : 0.1}) 52%, transparent 82%)`,
+          `radial-gradient(42% 170% at 6% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.44 : 0.26}), transparent 76%)`,
+          `radial-gradient(34% 160% at 94% 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.26 : 0.14}), transparent 78%)`,
+          `linear-gradient(90deg, rgba(${coverPalette.glowRgb}, ${isDark ? 0.26 : 0.14}) 0%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.22 : 0.12}) 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.16 : 0.08}) 100%)`,
+        ].join(', '),
+        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.42 : 0.32})`,
+        boxShadow: isDark
+          ? `0 14px 42px rgba(0, 0, 0, 0.5), 0 6px 28px rgba(${coverPalette.glowRgb}, 0.28), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.26)`
+          : `0 12px 34px rgba(0, 0, 0, 0.14), 0 4px 20px rgba(${coverPalette.glowRgb}, 0.2), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.22)`,
       }
     : undefined
 
@@ -542,9 +567,9 @@ const PlayerBar = ({
                 {isLoading ? (
                   <CircularProgress size={18} color="inherit" thickness={5} />
                 ) : isPlaying ? (
-                  <RiPauseFill size={21} />
+                  <RiPauseFill size={24} />
                 ) : (
-                  <RiPlayFill size={21} style={{ marginLeft: 2 }} />
+                  <RiPlayFill size={24} />
                 )}
               </IconButton>
             </Tooltip>

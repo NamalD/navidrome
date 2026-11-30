@@ -212,5 +212,43 @@ describe('<PlayerBar />', () => {
       'rgb(80, 200, 190)',
     )
     expect(bar.style.backgroundImage).toContain('rgba(40, 140, 130')
+    expect(bar.style.backgroundImage).toContain('rgba(80, 200, 190')
+    expect(bar.style.boxShadow).toContain('rgba(40, 140, 130')
+  })
+
+  it('renders play and pause icons without horizontal margin offset inside the circle', () => {
+    const { rerender } = renderBar({ isPlaying: false })
+    const playSvg = screen.getByTestId('play-pause-button').querySelector('svg')
+    expect(playSvg).toBeInTheDocument()
+    expect(playSvg.style.marginLeft).toBe('')
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <PlayerBar
+          currentItem={sampleItem}
+          queueLength={5}
+          isPlaying
+          currentTime={30}
+          duration={243}
+          canGoPrev
+          canGoNext
+          onTogglePlay={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          onSeek={vi.fn()}
+          onVolumeChange={vi.fn()}
+          onToggleMute={vi.fn()}
+          onCoverClick={vi.fn()}
+          onClosePlayer={vi.fn()}
+          onToggleQueueDrawer={vi.fn()}
+          toolbarLyricsProps={{ onToggleLyrics: vi.fn() }}
+        />
+      </ThemeProvider>,
+    )
+    const pauseSvg = screen
+      .getByTestId('play-pause-button')
+      .querySelector('svg')
+    expect(pauseSvg).toBeInTheDocument()
+    expect(pauseSvg.style.marginLeft).toBe('')
   })
 })

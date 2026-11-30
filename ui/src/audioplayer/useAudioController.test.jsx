@@ -272,4 +272,58 @@ describe('useAudioController', () => {
     })
     await waitFor(() => expect(latest.isPlaying).toBe(true))
   })
+
+  it('starts playing immediately when a new track is played after refreshQueue', async () => {
+    let latest
+    const refreshed = makeTrack(1, { musicSrc: '/stream/refreshed-1' })
+
+    const { rerender } = render(
+      <Harness
+        options={{
+          playerState: {
+            queue: [refreshed],
+            playIndex: 0,
+            savedPlayIndex: 0,
+            clear: true,
+            autoPlay: false,
+            volume: 1,
+            mode: 'order',
+          },
+        }}
+        onState={(c) => {
+          latest = c
+        }}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(latest.audioInstance.src).toContain('/stream/refreshed-1'),
+    )
+    expect(latest.isPlaying).toBe(false)
+
+    const clicked = makeTrack(2, { musicSrc: '/stream/song-2' })
+    rerender(
+      <Harness
+        options={{
+          playerState: {
+            queue: [clicked],
+            playIndex: 0,
+            savedPlayIndex: 0,
+            clear: true,
+            autoPlay: true,
+            volume: 1,
+            mode: 'order',
+          },
+        }}
+        onState={(c) => {
+          latest = c
+        }}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(latest.audioInstance.src).toContain('/stream/song-2')
+      expect(latest.isPlaying).toBe(true)
+    })
+  })
 })

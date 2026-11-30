@@ -145,6 +145,7 @@ const reducePlayTracks = (state, { data, id }) => {
     unshuffled,
     playIndex,
     clear: true,
+    autoPlay: true,
   }
 }
 
@@ -154,6 +155,7 @@ const reduceSetTrack = (state, { data }) => {
     queue: [mapToAudioLists(data)],
     playIndex: 0,
     clear: true,
+    autoPlay: true,
   }
 }
 
@@ -210,6 +212,7 @@ const reduceSyncQueue = (state, { data: { audioInfo, audioLists } }) => {
     queue: audioLists,
     clear: hasPendingSwitch ? state.clear : false,
     playIndex: hasPendingSwitch ? state.playIndex : undefined,
+    autoPlay: hasPendingSwitch ? state.autoPlay : undefined,
   }
 }
 
@@ -228,6 +231,7 @@ const reduceCurrent = (state, { data }) => {
     current,
     playIndex: pending ? state.playIndex : undefined,
     clear: pending ? state.clear : false,
+    autoPlay: pending ? state.autoPlay : undefined,
     savedPlayIndex: pending ? state.savedPlayIndex : savedPlayIndex,
     volume: data.volume,
   }
@@ -290,6 +294,9 @@ export const playerReducer = (previousState = initialState, payload) => {
     case PLAYER_SET_SHUFFLE:
       return reduceShuffle(previousState, payload)
     case PLAYER_REFRESH_QUEUE: {
+      if (previousState.queue.length === 0) {
+        return previousState
+      }
       const resolvedUrls = payload.data || {}
       return {
         ...previousState,

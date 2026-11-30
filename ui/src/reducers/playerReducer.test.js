@@ -7,6 +7,7 @@ import {
   clearQueue,
   playTracks,
   setShuffle,
+  setTrack,
 } from '../actions'
 
 describe('playerReducer', () => {
@@ -225,6 +226,66 @@ describe('playerReducer', () => {
       const action = { type: PLAYER_REFRESH_QUEUE, data: {} }
       const result = playerReducer(state, action)
       expect(result.playIndex).toBe(0)
+    })
+
+    it('leaves an empty queue unchanged without setting autoPlay=false', () => {
+      const state = {
+        queue: [],
+        savedPlayIndex: 0,
+        current: {},
+        clear: false,
+        volume: 1,
+      }
+      const result = playerReducer(state, {
+        type: PLAYER_REFRESH_QUEUE,
+        data: {},
+      })
+      expect(result).toBe(state)
+      expect(result.autoPlay).toBeUndefined()
+    })
+
+    it('re-enables autoPlay when setTrack or playTracks runs after refresh', () => {
+      const refreshed = playerReducer(
+        {
+          queue: [{ trackId: 'song-1', musicSrc: 'old-url', uuid: 'a' }],
+          savedPlayIndex: 0,
+          current: {},
+          clear: false,
+          volume: 1,
+        },
+        { type: PLAYER_REFRESH_QUEUE, data: {} },
+      )
+      expect(refreshed.autoPlay).toBe(false)
+
+      const afterSetTrack = playerReducer(
+        refreshed,
+        setTrack({
+          id: 'song-2',
+          title: 'Song 2',
+          artist: 'Artist',
+          duration: 180,
+        }),
+      )
+      expect(afterSetTrack.autoPlay).toBe(true)
+      expect(afterSetTrack.playIndex).toBe(0)
+
+      const afterPlayTracks = playerReducer(
+        refreshed,
+        playTracks(
+          {
+            'song-2': {
+              id: 'song-2',
+              title: 'Song 2',
+              artist: 'Artist',
+              duration: 180,
+            },
+          },
+          ['song-2'],
+          'song-2',
+        ),
+      )
+      expect(afterPlayTracks.autoPlay).toBe(true)
+      expect(afterPlayTracks.playIndex).toBe(0)
     })
   })
 

@@ -139,8 +139,26 @@ const useStyles = makeStyles(
         width: 36,
         height: 36,
         padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        lineHeight: 0,
+        borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
         color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
+        '&.MuiIconButton-sizeSmall': {
+          padding: 0,
+        },
+        '& .MuiIconButton-label': {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '100%',
+          height: '100%',
+        },
+        '& svg': {
+          display: 'block',
+        },
         '&:hover': {
           backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
           filter: 'brightness(1.08)',
@@ -293,10 +311,24 @@ const useStyles = makeStyles(
         width: 56,
         height: 56,
         padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        lineHeight: 0,
         borderRadius: '50%',
         backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
         color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
         boxShadow: `0 8px 24px ${alpha(theme.palette.primary.main, 0.4)}`,
+        '& .MuiIconButton-label': {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '100%',
+          height: '100%',
+        },
+        '& svg': {
+          display: 'block',
+        },
         '&:hover': {
           backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
           filter: 'brightness(1.08)',
@@ -444,8 +476,12 @@ const MobilePlayer = ({
     ? {
         '--nd-player-accent': coverPalette.accent,
         '--nd-player-accent-contrast': coverPalette.accentContrastText,
-        backgroundImage: `radial-gradient(280px 120px at 12% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%)`,
-        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.24 : 0.18})`,
+        backgroundImage: [
+          `radial-gradient(65% 170% at 50% 50%, rgba(${coverPalette.accentRgb}, ${isDark ? 0.28 : 0.18}), transparent 78%)`,
+          `radial-gradient(50% 160% at 10% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.38 : 0.22}), transparent 74%)`,
+          `linear-gradient(90deg, rgba(${coverPalette.glowRgb}, ${isDark ? 0.22 : 0.12}) 0%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.14 : 0.08}) 100%)`,
+        ].join(', '),
+        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.38 : 0.28})`,
       }
     : undefined
 
@@ -511,9 +547,9 @@ const MobilePlayer = ({
                 {isLoading ? (
                   <CircularProgress size={16} color="inherit" thickness={5} />
                 ) : isPlaying ? (
-                  <RiPauseFill size={19} />
+                  <RiPauseFill size={20} />
                 ) : (
-                  <RiPlayFill size={19} style={{ marginLeft: 1 }} />
+                  <RiPlayFill size={20} />
                 )}
               </IconButton>
               <IconButton
@@ -770,7 +806,7 @@ const MobilePlayer = ({
                 ) : isPlaying ? (
                   <RiPauseFill size={28} />
                 ) : (
-                  <RiPlayFill size={28} style={{ marginLeft: 3 }} />
+                  <RiPlayFill size={28} />
                 )}
               </IconButton>
 

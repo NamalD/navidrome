@@ -429,6 +429,8 @@ export const useAudioController = ({
           target.musicSrc !== loadedSrcRef.current)
       if (needsLoad && target.musicSrc) {
         loadItem(target, { shouldPlay, forceReload: true })
+      } else if (shouldPlay && audioInstance.paused && target.musicSrc) {
+        loadItem(target, { shouldPlay: true })
       }
       return
     }

@@ -91,8 +91,13 @@ const Player = () => {
     dispatch(setTranscodingProfile(profile))
 
     const state = playerStateRef.current
+    const initialQueue = state.queue
+    if (initialQueue.length === 0) {
+      return
+    }
+
     const currentIdx = state.savedPlayIndex || 0
-    const trackIds = state.queue
+    const trackIds = initialQueue
       .slice(currentIdx, currentIdx + 4)
       .filter((item) => !item.isRadio && item.trackId)
       .map((item) => item.trackId)
@@ -107,6 +112,9 @@ const Player = () => {
         decisionService.resolveStreamUrl(id).then((url) => [id, url]),
       ),
     ).then((results) => {
+      if (playerStateRef.current.queue !== initialQueue) {
+        return
+      }
       const resolvedUrls = {}
       results.forEach((r) => {
         if (r.status === 'fulfilled') {
