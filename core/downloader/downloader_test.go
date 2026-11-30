@@ -61,6 +61,62 @@ var _ = Describe("Downloader", func() {
 		Expect(results).To(Equal([]Result{{Title: "Getting Killed", Artist: "Geese", Year: 2025, URL: "https://example.com/album/1"}}))
 	})
 
+	It("enriches and sorts search results by Last.fm listens, falling back to primary artist", func() {
+		var lastfmCalls atomic.Int32
+		lastfmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			lastfmCalls.Add(1)
+			Expect(r.URL.Query().Get("method")).To(Equal("album.getInfo"))
+			Expect(r.URL.Query().Get("api_key")).To(Equal("test-key"))
+			artist := r.URL.Query().Get("artist")
+			album := r.URL.Query().Get("album")
+			switch {
+			case artist == "SBTRKT" && album == "Wonder Where We Land":
+				writeJSON(w, http.StatusOK, map[string]any{
+					"album": map[string]any{"playcount": "4419891"},
+				})
+			case artist == "Geese" && album == "3D Country":
+				writeJSON(w, http.StatusOK, map[string]any{
+					"album": map[string]any{"playcount": "1250000"},
+				})
+			default:
+				writeJSON(w, http.StatusOK, map[string]any{
+					"error":   6,
+					"message": "Album not found",
+				})
+			}
+		}))
+		DeferCleanup(lastfmSrv.Close)
+
+		conf.Server.LastFM.Enabled = true
+		conf.Server.LastFM.ApiKey = "test-key"
+		dl.lastfm.baseURL = lastfmSrv.URL
+
+		mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, []Result{
+				{Title: "Unknown Demo", Artist: "Nobody", URL: "https://example.com/album/0"},
+				{Title: "3D Country", Artist: "Geese", URL: "https://example.com/album/1"},
+				{Title: "Wonder Where We Land", Artist: "SBTRKT, Sampha", URL: "https://example.com/album/2"},
+				{Title: "Another Obscure EP", Artist: "Nobody", URL: "https://example.com/album/3"},
+			})
+		})
+
+		results, err := dl.Search(ctx, "test")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(results).To(Equal([]Result{
+			{Title: "Wonder Where We Land", Artist: "SBTRKT, Sampha", URL: "https://example.com/album/2", LastFMListens: 4419891},
+			{Title: "3D Country", Artist: "Geese", URL: "https://example.com/album/1", LastFMListens: 1250000},
+			{Title: "Unknown Demo", Artist: "Nobody", URL: "https://example.com/album/0", LastFMListens: 0},
+			{Title: "Another Obscure EP", Artist: "Nobody", URL: "https://example.com/album/3", LastFMListens: 0},
+		}))
+
+		// Second search should be served from cache without calling Last.fm again
+		before := lastfmCalls.Load()
+		results2, err := dl.Search(ctx, "test")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(results2).To(Equal(results))
+		Expect(lastfmCalls.Load()).To(Equal(before))
+	})
+
 	It("reports what the service answered when it fails", func() {
 		mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "catalog unavailable", http.StatusBadGateway)

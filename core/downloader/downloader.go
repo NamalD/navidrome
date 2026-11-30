@@ -40,11 +40,12 @@ var (
 
 // Result is an album found in the service's catalog
 type Result struct {
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Year       int    `json:"year,omitempty"`
-	ArtworkURL string `json:"artworkUrl,omitempty"`
-	URL        string `json:"url"`
+	Title         string `json:"title"`
+	Artist        string `json:"artist"`
+	Year          int    `json:"year,omitempty"`
+	ArtworkURL    string `json:"artworkUrl,omitempty"`
+	URL           string `json:"url"`
+	LastFMListens int64  `json:"lastfmListens,omitempty"`
 }
 
 // Request is what to download. Only the URL matters to the service; the rest is shown while the job runs.
@@ -91,6 +92,7 @@ func New(scanner model.Scanner) Downloader {
 		scanner:      scanner,
 		client:       &http.Client{Timeout: 2 * time.Minute},
 		pollInterval: 5 * time.Second,
+		lastfm:       newLastFMRanker(),
 	}
 }
 
@@ -99,6 +101,7 @@ type downloader struct {
 	scanner      model.Scanner
 	client       *http.Client
 	pollInterval time.Duration
+	lastfm       *lastfmRanker
 }
 
 func (d *downloader) Enabled() bool {
@@ -107,8 +110,11 @@ func (d *downloader) Enabled() bool {
 
 func (d *downloader) Search(ctx context.Context, query string) ([]Result, error) {
 	results := []Result{}
-	err := d.call(ctx, http.MethodGet, "/search?q="+url.QueryEscape(query), nil, &results)
-	return results, err
+	if err := d.call(ctx, http.MethodGet, "/search?q="+url.QueryEscape(query), nil, &results); err != nil {
+		return results, err
+	}
+	d.lastfm.enrichAndSort(ctx, results)
+	return results, nil
 }
 
 func (d *downloader) Jobs(ctx context.Context) ([]Job, error) {

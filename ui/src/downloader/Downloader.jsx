@@ -7,6 +7,7 @@ import {
   Card,
   CardContent,
   CircularProgress,
+  Collapse,
   LinearProgress,
   List,
   ListItem,
@@ -15,15 +16,27 @@ import {
   ListItemText,
   Link,
   TextField,
+  Tooltip,
   Typography,
 } from '@material-ui/core'
 import { makeStyles } from '@material-ui/core/styles'
 import AlbumIcon from '@material-ui/icons/Album'
+import ExpandLessIcon from '@material-ui/icons/ExpandLess'
+import ExpandMoreIcon from '@material-ui/icons/ExpandMore'
 import { useInterval } from '../common'
 import { httpClient } from '../dataProvider'
 import { REST_URL } from '../consts'
 
 const POLL_INTERVAL = 3000
+const SUGGESTIONS_COLLAPSED_KEY = 'nd.downloader.suggestionsCollapsed'
+
+const readSuggestionsCollapsed = () => {
+  try {
+    return localStorage.getItem(SUGGESTIONS_COLLAPSED_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 const useStyles = makeStyles((theme) => ({
   root: { marginTop: '1em' },
@@ -34,9 +47,48 @@ const useStyles = makeStyles((theme) => ({
   },
   searchInput: { flex: 1 },
   section: { marginTop: theme.spacing(3) },
+  sectionHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing(1),
+  },
+  sectionTitle: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: theme.spacing(1),
+  },
+  sectionCount: {
+    fontSize: '0.875rem',
+    fontWeight: 400,
+    color: theme.palette.text.secondary,
+  },
+  collapseButton: {
+    color: theme.palette.text.secondary,
+    textTransform: 'none',
+  },
   cover: { width: 56, height: 56, marginRight: theme.spacing(2) },
   // Leaves room for the button, which is wider than the icon a secondary action usually holds
   item: { paddingRight: theme.spacing(18) },
+  resultItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(1.5),
+  },
+  resultText: { minWidth: 0, flex: 1 },
+  resultActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(2),
+    flexShrink: 0,
+  },
+  listens: {
+    color: theme.palette.text.secondary,
+    opacity: 0.72,
+    fontSize: '0.8125rem',
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
   progress: { marginTop: theme.spacing(0.5) },
   reason: { display: 'block' },
 }))
@@ -102,69 +154,104 @@ const formatDate = (iso) => {
   return isNaN(date) ? '' : date.toLocaleDateString()
 }
 
+const compactNumber = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+
+const formatListens = (count) => compactNumber.format(count)
+
 // The albums contrib/nowplaylist picked from the listening history this week. "Find" searches the catalog for
 // one, the same as typing it.
-const Suggestions = ({ suggestions, onFind, classes, translate }) => {
+const Suggestions = ({
+  suggestions,
+  collapsed,
+  onToggleCollapse,
+  onFind,
+  classes,
+  translate,
+}) => {
   if (!suggestions?.albums?.length) {
     return null
   }
   return (
     <div className={classes.section}>
-      <Typography variant="h6">
-        {translate('downloader.suggestions')}
-      </Typography>
-      <Typography variant="body2" color="textSecondary">
-        {translate('downloader.suggestionsHelp', {
-          date: formatDate(suggestions.generatedAt),
-        })}
-      </Typography>
-      <List>
-        {suggestions.albums.map((album) => (
-          <ListItem
-            key={`${album.artist}/${album.title}`}
-            className={classes.item}
-          >
-            <Cover src={album.artworkUrl} className={classes.cover} />
-            <ListItemText
-              disableTypography
-              primary={
-                <Typography>
-                  {album.infoUrl ? (
-                    <Link
-                      href={album.infoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {album.title}
-                    </Link>
-                  ) : (
-                    album.title
-                  )}
-                </Typography>
-              }
-              secondary={
-                <Typography variant="body2" color="textSecondary">
-                  {[album.artist, album.year || null]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  {album.reason && (
-                    <span className={classes.reason}>{album.reason}</span>
-                  )}
-                </Typography>
-              }
-            />
-            <ListItemSecondaryAction>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => onFind(`${album.artist} ${album.title}`)}
+      <div className={classes.sectionHeader}>
+        <Typography variant="h6" className={classes.sectionTitle}>
+          {translate('downloader.suggestions')}
+          <span className={classes.sectionCount}>
+            ({suggestions.albums.length})
+          </span>
+        </Typography>
+        <Button
+          size="small"
+          onClick={onToggleCollapse}
+          aria-expanded={!collapsed}
+          aria-controls="downloader-suggestions-list"
+          endIcon={collapsed ? <ExpandMoreIcon /> : <ExpandLessIcon />}
+          className={classes.collapseButton}
+        >
+          {translate(
+            collapsed ? 'downloader.showPicks' : 'downloader.hidePicks',
+          )}
+        </Button>
+      </div>
+      <Collapse in={!collapsed} unmountOnExit>
+        <div id="downloader-suggestions-list">
+          <Typography variant="body2" color="textSecondary">
+            {translate('downloader.suggestionsHelp', {
+              date: formatDate(suggestions.generatedAt),
+            })}
+          </Typography>
+          <List>
+            {suggestions.albums.map((album) => (
+              <ListItem
+                key={`${album.artist}/${album.title}`}
+                className={classes.item}
               >
-                {translate('downloader.find')}
-              </Button>
-            </ListItemSecondaryAction>
-          </ListItem>
-        ))}
-      </List>
+                <Cover src={album.artworkUrl} className={classes.cover} />
+                <ListItemText
+                  disableTypography
+                  primary={
+                    <Typography>
+                      {album.infoUrl ? (
+                        <Link
+                          href={album.infoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {album.title}
+                        </Link>
+                      ) : (
+                        album.title
+                      )}
+                    </Typography>
+                  }
+                  secondary={
+                    <Typography variant="body2" color="textSecondary">
+                      {[album.artist, album.year || null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {album.reason && (
+                        <span className={classes.reason}>{album.reason}</span>
+                      )}
+                    </Typography>
+                  }
+                />
+                <ListItemSecondaryAction>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={() => onFind(`${album.artist} ${album.title}`)}
+                  >
+                    {translate('downloader.find')}
+                  </Button>
+                </ListItemSecondaryAction>
+              </ListItem>
+            ))}
+          </List>
+        </div>
+      </Collapse>
     </div>
   )
 }
@@ -180,6 +267,21 @@ const Downloader = () => {
   const [results, setResults] = useState(null)
   const [jobs, setJobs] = useState([])
   const [suggestions, setSuggestions] = useState(null)
+  const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(
+    readSuggestionsCollapsed,
+  )
+
+  const toggleSuggestions = useCallback(() => {
+    setSuggestionsCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(SUGGESTIONS_COLLAPSED_KEY, String(next))
+      } catch {
+        // Ignore storage write errors in restricted browsing contexts.
+      }
+      return next
+    })
+  }, [])
 
   const loadJobs = useCallback(() => {
     httpClient(`${REST_URL}/downloader/job`)
@@ -231,6 +333,12 @@ const Downloader = () => {
     })
       .then(({ json }) => {
         setJobs((prev) => [json, ...prev.filter((job) => job.id !== json.id)])
+        const name = item.title || json.title
+        if (name) {
+          notify('downloader.queuedToast', 'info', { name })
+        } else {
+          notify('downloader.queuedToastGeneric', 'info')
+        }
       })
       .catch(() => notify('downloader.error', 'warning'))
   }
@@ -308,15 +416,34 @@ const Downloader = () => {
               {results.map((album) => {
                 const job = jobFor(album.url)
                 return (
-                  <ListItem key={album.url} className={classes.item}>
+                  <ListItem key={album.url} className={classes.resultItem}>
                     <Cover src={album.artworkUrl} className={classes.cover} />
                     <ListItemText
+                      className={classes.resultText}
                       primary={album.title}
                       secondary={[album.artist, album.year || null]
                         .filter(Boolean)
                         .join(' · ')}
                     />
-                    <ListItemSecondaryAction>
+                    <div className={classes.resultActions}>
+                      {album.lastfmListens > 0 && (
+                        <Tooltip
+                          title={translate('downloader.lastfmListens', {
+                            count: album.lastfmListens.toLocaleString(),
+                          })}
+                        >
+                          <Typography
+                            component="span"
+                            variant="body2"
+                            className={classes.listens}
+                            data-testid="lastfm-listens"
+                          >
+                            {translate('downloader.listensCompact', {
+                              count: formatListens(album.lastfmListens),
+                            })}
+                          </Typography>
+                        </Tooltip>
+                      )}
                       <Button
                         variant="outlined"
                         size="small"
@@ -325,7 +452,7 @@ const Downloader = () => {
                       >
                         {downloadLabel(job)}
                       </Button>
-                    </ListItemSecondaryAction>
+                    </div>
                   </ListItem>
                 )
               })}
@@ -335,6 +462,8 @@ const Downloader = () => {
 
         <Suggestions
           suggestions={suggestions}
+          collapsed={suggestionsCollapsed}
+          onToggleCollapse={toggleSuggestions}
           onFind={find}
           classes={classes}
           translate={translate}

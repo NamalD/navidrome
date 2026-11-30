@@ -87,6 +87,7 @@ const search = (text) => {
 describe('<Downloader />', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     // jsdom has no scrolling; Find scrolls up to the results
     window.scrollTo = vi.fn()
   })
@@ -114,6 +115,9 @@ describe('<Downloader />', () => {
       await screen.findByRole('button', { name: 'downloader.downloading' }),
     ).toBeDisabled()
     expect(screen.getByText('Getting Killed · Geese')).toBeInTheDocument()
+    expect(mockNotify).toHaveBeenCalledWith('downloader.queuedToast', 'info', {
+      name: 'Getting Killed',
+    })
   })
 
   it('downloads a pasted link without searching', async () => {
@@ -185,6 +189,20 @@ describe('<Downloader />', () => {
     )
     expect(screen.getByText('Similar to Fontaines D.C.')).toBeInTheDocument()
 
+    // Picks can be collapsed and expanded again
+    const hideBtn = screen.getByRole('button', { name: 'downloader.hidePicks' })
+    expect(hideBtn).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(hideBtn)
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: '3D Country' })).toBeNull(),
+    )
+    const showBtn = screen.getByRole('button', { name: 'downloader.showPicks' })
+    expect(showBtn).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(showBtn)
+    expect(
+      await screen.findByRole('link', { name: '3D Country' }),
+    ).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: 'downloader.find' }))
     await waitFor(() =>
       expect(httpClient).toHaveBeenCalledWith(
@@ -209,6 +227,27 @@ describe('<Downloader />', () => {
 
     search('zzzz')
     expect(await screen.findByText('downloader.noResults')).toBeInTheDocument()
+  })
+
+  it('shows Last.fm listens beside search results that have a count', async () => {
+    serve({
+      results: [
+        { ...album, lastfmListens: 4419891 },
+        {
+          title: 'Local Demo',
+          artist: 'Geese',
+          url: 'https://open.spotify.com/album/2',
+        },
+      ],
+    })
+    renderPage()
+
+    search('geese')
+    const listens = await screen.findAllByTestId('lastfm-listens')
+    expect(listens).toHaveLength(1)
+    expect(listens[0]).toHaveTextContent(
+      'downloader.listensCompact {"count":"4.4M"}',
+    )
   })
 
   it('warns when the download service fails', async () => {

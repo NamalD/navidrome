@@ -759,6 +759,12 @@
     "suggestions": "Picks for you",
     "suggestionsHelp": "Albums you haven't heard, picked from your listening on %{date}",
     "find": "Find",
+    "showPicks": "Show",
+    "hidePicks": "Hide",
+    "queuedToast": "Queued \"%{name}\" for download",
+    "queuedToastGeneric": "Download queued",
+    "listensCompact": "%{count} listens",
+    "lastfmListens": "%{count} Last.fm listens",
     "status": {
       "queued": "Waiting for other downloads",
       "starting": "Starting",
