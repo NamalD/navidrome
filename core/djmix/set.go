@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+	"time"
 )
 
 const (
@@ -20,11 +21,13 @@ type SetRequest struct {
 	Current        string
 	Rate           float64
 	Semitones      int
-	Count          int      // tracks to plan ahead (default 4, max 10)
-	Step           int      // position in the ongoing set, used to phase the energy wave
-	Exclude        []string // songs not to pick
-	History        []string // songs played before Current (latest last)
-	LastTransition string   // transition type that brought us into Current
+	Count          int                   // tracks to plan ahead (default 4, max 10)
+	Step           int                   // position in the ongoing set, used to phase the energy wave
+	Exclude        []string              // songs not to pick
+	History        []string              // songs played before Current (latest last)
+	LastTransition string                // transition type that brought us into Current
+	Stats          map[string]TrackStats // optional per-user play counts & last-played times
+	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 }
 
 // SetPlan is a multi-track rolling plan: Tracks[0] leaves Current, Tracks[1] leaves Tracks[0], etc.
@@ -59,6 +62,10 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	}
 	if req.Rate <= 0 {
 		req.Rate = 1
+	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now()
 	}
 
 	// Pre-filter allowed candidates once so beam expansion never hits the DB callback repeatedly.
@@ -170,19 +177,23 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 
 				// Energy curve fit (1 when right on target, falling off smoothly with distance).
 				eFit := clamp01(1 - math.Abs(c.b.trackEnergy()-targetE)/0.45)
-				// Artist & album recency spacing over the last 4 tracks (including curID).
-				spacingPen := recencyPenalty(lib, bm.curID, bm.history, c.b)
+				// Strong artist & album diversity across recent window and whole session.
+				spacingPen := diversityPenalty(lib, bm.curID, bm.history, req.Exclude, c.b)
+				// Novelty vs familiarity balance + recent-play cooldown.
+				novAdj := noveltyAdjustment(req.Stats, now, bm.curID, bm.history, c.id)
 				// Avoid repeating non-blend exits back-to-back.
 				varPen := 0.0
 				if p.Transition.Type == bm.lastTr && (p.Transition.Type == Echo || p.Transition.Type == Reverb || p.Transition.Type == Cut) {
 					varPen = 0.06
 				}
 
+				p.Score.Novelty = novAdj
 				p.Score.Total = clamp01(
 					0.38*p.Score.Similarity +
 						0.25*p.Score.Tempo +
 						0.22*p.Score.Key +
-						0.15*eFit -
+						0.15*eFit +
+						novAdj -
 						spacingPen -
 						varPen,
 				)
@@ -275,31 +286,6 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	return &SetPlan{Tracks: beams[k-1].plans}, nil
 }
 
-func recencyPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
-	artist := normText(cand.Source.Artist)
-	album := normText(cand.Source.Album)
-	recent := append(append([]string{}, history...), curID)
-	if len(recent) > 4 {
-		recent = recent[len(recent)-4:]
-	}
-	pen := 0.0
-	for i, id := range recent {
-		p := lib[id]
-		if p == nil {
-			continue
-		}
-		// Closer tracks incur a stronger spacing penalty.
-		factor := float64(i+1) / float64(len(recent))
-		if artist != "" && normText(p.Source.Artist) == artist {
-			pen += 0.16 * factor
-		}
-		if album != "" && normText(p.Source.Album) == album {
-			pen += 0.10 * factor
-		}
-	}
-	return pen
-}
-
 // SequenceRequest asks the planner to reorder TrackIDs into the smoothest DJ set ("Smart DJ Order").
 // If CurrentID is non-empty and in TrackIDs, it stays pinned at index 0.
 type SequenceRequest struct {
@@ -377,7 +363,10 @@ func Sequence(lib map[string]*Analysis, req SequenceRequest) (*SequenceResult, e
 			p := planFor(a, analysed[j], b, Request{Current: analysed[i], Rate: 1}, sim, eDiff)
 			artistPen := 0.0
 			if normText(a.Source.Artist) != "" && normText(a.Source.Artist) == normText(b.Source.Artist) {
-				artistPen = 0.14
+				artistPen += 0.22
+			}
+			if normText(a.Source.Album) != "" && normText(a.Source.Album) == normText(b.Source.Album) {
+				artistPen += 0.25
 			}
 			pairScore[i][j] = 0.35*p.Score.Similarity + 0.30*p.Score.Tempo + 0.23*p.Score.Key + 0.12*eFlow - artistPen
 		}

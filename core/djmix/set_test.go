@@ -3,6 +3,7 @@ package djmix
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -176,5 +177,88 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(res.Plans).To(HaveLen(3))
 		Expect(res.Plans[0].Transition.Type).To(Equal(Blend))
 		Expect(res.Plans[2].Transition.Type).To(Equal(Blend))
+	})
+
+	It("regression (Flume -> Trentemøller): never clusters 3 tracks from the same listened album and weaves unheard discoveries with familiar tracks", func() {
+		now := time.Date(2026, 11, 30, 22, 0, 0, 0, time.UTC)
+		makeTrack := func(id, artist, album, title string, bpm float64, emb []float64) *Analysis {
+			a := songWithEnergy(title, bpm, 64, cMajor, 0, -16, -12)
+			a.Source.Artist = artist
+			a.Source.Album = album
+			a.Source.Title = title
+			a.Embedding = emb
+			return a
+		}
+
+		// Seed song: Flume - Never Be Like You (familiar, 122 BPM).
+		lib := map[string]*Analysis{
+			"flume": makeTrack("flume", "Flume", "Skin", "Never Be Like You", 122, []float64{1.0, 0.0, 0.0, 0.0}),
+			// 4 tracks from the exact same Trentemøller album with near-identical sound/tempo/key, already listened to recently.
+			"trent1": makeTrack("trent1", "Trentemøller", "The Last Resort", "Chameleon", 122, []float64{0.99, 0.14, 0.0, 0.0}),
+			"trent2": makeTrack("trent2", "Trentemøller", "The Last Resort", "Vamp", 122, []float64{0.99, 0.13, 0.0, 0.0}),
+			"trent3": makeTrack("trent3", "Trentemøller", "The Last Resort", "Moan", 122, []float64{0.99, 0.12, 0.0, 0.0}),
+			"trent4": makeTrack("trent4", "Trentemøller", "The Last Resort", "Miss You", 122, []float64{0.99, 0.11, 0.0, 0.0}),
+			// Diverse artists/albums: mix of unheard discoveries (PlayCount = 0) and familiar tracks (not played recently).
+			"unheard1":  makeTrack("unheard1", "Moderat", "II", "Bad Kingdom", 123, []float64{0.92, 0.38, 0.0, 0.0}),
+			"unheard2":  makeTrack("unheard2", "Four Tet", "There Is Love In You", "Love Cry", 124, []float64{0.91, 0.40, 0.0, 0.0}),
+			"unheard3":  makeTrack("unheard3", "Jon Hopkins", "Immunity", "Open Eye Signal", 123, []float64{0.90, 0.42, 0.0, 0.0}),
+			"familiar1": makeTrack("familiar1", "Bonobo", "Black Sands", "Kiara", 122, []float64{0.93, 0.35, 0.0, 0.0}),
+			"familiar2": makeTrack("familiar2", "Bicep", "Isles", "Apricots", 124, []float64{0.92, 0.37, 0.0, 0.0}),
+		}
+
+		yesterday := now.Add(-18 * time.Hour)
+		monthAgo := now.Add(-30 * 24 * time.Hour)
+		stats := map[string]TrackStats{
+			"flume":     {PlayCount: 12, LastPlayed: monthAgo},
+			"trent1":    {PlayCount: 5, LastPlayed: yesterday},
+			"trent2":    {PlayCount: 4, LastPlayed: yesterday},
+			"trent3":    {PlayCount: 6, LastPlayed: yesterday},
+			"trent4":    {PlayCount: 3, LastPlayed: yesterday},
+			"unheard1":  {PlayCount: 0},
+			"unheard2":  {PlayCount: 0},
+			"unheard3":  {PlayCount: 0},
+			"familiar1": {PlayCount: 8, LastPlayed: monthAgo},
+			"familiar2": {PlayCount: 5, LastPlayed: monthAgo},
+		}
+
+		// 1. Multi-track rolling set (PlanSet, 5 tracks ahead):
+		set, err := PlanSet(lib, SetRequest{
+			Current: "flume",
+			Count:   5,
+			Stats:   stats,
+			Now:     now,
+		}, rand.New(rand.NewPCG(7, 13)), nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(set.Tracks).To(HaveLen(5))
+
+		trentCount := 0
+		unheardCount := 0
+		familiarCount := 0
+		for _, p := range set.Tracks {
+			if lib[p.SongID].Source.Album == "The Last Resort" {
+				trentCount++
+			}
+			if stats[p.SongID].PlayCount == 0 {
+				unheardCount++
+			} else {
+				familiarCount++
+			}
+		}
+		Expect(trentCount).To(BeNumerically("<=", 1), "must not cluster tracks from the same listened album")
+		Expect(unheardCount).To(BeNumerically(">=", 1), "must weave in unheard discoveries")
+		Expect(familiarCount).To(BeNumerically(">=", 1), "must keep familiar tracks alongside discoveries")
+
+		// 2. Single-step Rank (/api/dj/next) after playing one Trentemøller track:
+		//    the next top pick must NOT be another track from The Last Resort, and unheard tracks should rank near the top.
+		ranked, err := Rank(lib, Request{
+			Current: "trent1",
+			History: []string{"flume"},
+			Exclude: []string{"flume", "trent1"},
+			Stats:   stats,
+			Now:     now,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(lib[ranked[0].SongID].Source.Album).ToNot(Equal("The Last Resort"))
+		Expect(stats[ranked[0].SongID].PlayCount).To(Equal(int64(0)))
 	})
 })

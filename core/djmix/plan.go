@@ -6,7 +6,15 @@ import (
 	"math/rand/v2"
 	"sort"
 	"strings"
+	"time"
 )
+
+// TrackStats carries per-user listening history for one track, used to balance novelty (unheard songs)
+// and familiarity while avoiding recently played tracks.
+type TrackStats struct {
+	PlayCount  int64
+	LastPlayed time.Time
+}
 
 // Transition types (smooth & musical palette).
 const (
@@ -80,6 +88,7 @@ type Score struct {
 	Tempo      float64 `json:"tempo"`
 	Key        float64 `json:"key"`
 	Energy     float64 `json:"energy,omitempty"`
+	Novelty    float64 `json:"novelty,omitempty"`
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -91,12 +100,14 @@ type Plan struct {
 
 // Request describes the mix so far.
 type Request struct {
-	Current        string   // the song playing
-	Rate           float64  // its playback rate (1 = as recorded)
-	Semitones      int      // its transposition
-	Exclude        []string // songs not to choose: everything already played or queued
-	History        []string // the songs played before Current, latest last, to keep the set's sound coherent
-	LastTransition string   // previous transition type, used to encourage variety
+	Current        string                // the song playing
+	Rate           float64               // its playback rate (1 = as recorded)
+	Semitones      int                   // its transposition
+	Exclude        []string              // songs not to choose: everything already played or queued
+	History        []string              // the songs played before Current, latest last, to keep the set's sound coherent
+	LastTransition string                // previous transition type, used to encourage variety
+	Stats          map[string]TrackStats // optional per-user play counts & last-played times
+	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 }
 
 var ErrNotAnalysed = errors.New("the current song has not been analysed")
@@ -180,6 +191,11 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	}
 	sort.Float64s(sims)
 
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
 	plans := make([]Plan, len(cands))
 	for i, c := range cands {
 		// Similarity as a rank (ties share one), so it is comparable with the other scores whatever the
@@ -193,7 +209,12 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		if len(c.b.Embedding) == 0 || len(centroid) == 0 {
 			rank = 0
 		}
-		plans[i] = planFor(a, c.id, c.b, req, rank, 0)
+		p := planFor(a, c.id, c.b, req, rank, 0)
+		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
+		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
+		p.Score.Novelty = novAdj
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen)
+		plans[i] = p
 	}
 	sort.Slice(plans, func(i, j int) bool {
 		if plans[i].Score.Total != plans[j].Score.Total {
@@ -672,4 +693,135 @@ func songName(a *Analysis) string {
 
 func normText(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// diversityPenalty strongly discourages clustering multiple tracks from the same artist or album within a set,
+// both in the immediate recent window (last 6 tracks) and cumulatively across the whole session.
+func diversityPenalty(lib map[string]*Analysis, curID string, history, exclude []string, cand *Analysis) float64 {
+	artist := normText(cand.Source.Artist)
+	album := normText(cand.Source.Album)
+	if artist == "" && album == "" {
+		return 0
+	}
+
+	// Recent sequence (ordered oldest -> newest, ending with curID).
+	seq := make([]string, 0, len(history)+1)
+	seq = append(seq, history...)
+	if curID != "" {
+		seq = append(seq, curID)
+	}
+	recentStart := max(0, len(seq)-6)
+	recent := seq[recentStart:]
+
+	pen := 0.0
+	for i, id := range recent {
+		p := lib[id]
+		if p == nil {
+			continue
+		}
+		// 1.0 for immediately previous track, tapering to ~0.55 six tracks back.
+		w := 0.5 + 0.5*float64(i+1)/float64(len(recent))
+		if album != "" && normText(p.Source.Album) == album {
+			pen += 0.45 * w
+		}
+		if artist != "" && normText(p.Source.Artist) == artist {
+			pen += 0.40 * w
+		}
+	}
+
+	// Cumulative session counts across history, current, and excluded (already played or queued).
+	seen := map[string]bool{}
+	albumCount, artistCount := 0, 0
+	for _, id := range append(seq, exclude...) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		p := lib[id]
+		if p == nil {
+			continue
+		}
+		if album != "" && normText(p.Source.Album) == album {
+			albumCount++
+		}
+		if artist != "" && normText(p.Source.Artist) == artist {
+			artistCount++
+		}
+	}
+	if albumCount > 0 {
+		pen += 0.25 * float64(albumCount)
+	}
+	if artistCount > 0 {
+		pen += 0.18 * float64(artistCount)
+	}
+	return pen
+}
+
+// noveltyAdjustment balances unheard discoveries with familiar tracks and penalizes songs played very recently.
+// Returns 0 when no per-user stats are provided.
+func noveltyAdjustment(stats map[string]TrackStats, now time.Time, curID string, history []string, candID string) float64 {
+	if len(stats) == 0 {
+		return 0
+	}
+	st := stats[candID]
+	unheard := st.PlayCount == 0
+	lightlyPlayed := st.PlayCount > 0 && st.PlayCount <= 2
+
+	// Inspect the recent 3 tracks (ending with curID) to see if the mix needs novelty or a familiar anchor.
+	recent := make([]string, 0, 4)
+	if len(history) > 2 {
+		recent = append(recent, history[len(history)-2:]...)
+	} else {
+		recent = append(recent, history...)
+	}
+	if curID != "" {
+		recent = append(recent, curID)
+	}
+	recentUnheard := 0
+	recentFamiliar := 0
+	for _, id := range recent {
+		if stats[id].PlayCount == 0 {
+			recentUnheard++
+		} else {
+			recentFamiliar++
+		}
+	}
+	lastWasUnheard := curID != "" && stats[curID].PlayCount == 0
+
+	adj := 0.0
+	switch {
+	case recentFamiliar >= 2 && recentUnheard == 0:
+		// Several familiar tracks in a row: actively introduce an unheard discovery.
+		if unheard {
+			adj += 0.20
+		} else if lightlyPlayed {
+			adj += 0.08
+		}
+	case lastWasUnheard:
+		// Just played a discovery: anchor with a familiar track (or keep light novelty).
+		if !unheard {
+			adj += 0.10
+		} else {
+			adj += 0.02
+		}
+	default:
+		// Starting from a familiar seed or balanced set: gently favor unheard/lightly-played tracks.
+		if unheard {
+			adj += 0.12
+		} else if lightlyPlayed {
+			adj += 0.05
+		}
+	}
+
+	// Recent-play cooldown: avoid spinning tracks the user already heard in the last few days.
+	if !st.LastPlayed.IsZero() && !now.IsZero() {
+		age := now.Sub(st.LastPlayed)
+		switch {
+		case age < 24*time.Hour:
+			adj -= 0.22
+		case age < 7*24*time.Hour:
+			adj -= 0.12
+		}
+	}
+	return adj
 }

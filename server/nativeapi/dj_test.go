@@ -248,4 +248,54 @@ var _ = Describe("DJ analysis endpoints", func() {
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/outro_inst", &bytes.Buffer{}, userToken))
 		Expect(w.Code).To(Equal(http.StatusNotFound))
 	})
+
+	It("uses per-user PlayCount and PlayDate from MediaFiles when ranking /dj/next and /dj/set", func() {
+		recent := time.Now().Add(-6 * time.Hour)
+		mf := ds.MockedMediaFile.(*tests.MockMediaFileRepo)
+		mf.SetData(model.MediaFiles{
+			{ID: "seed", Title: "Seed", Annotations: model.Annotations{PlayCount: 10}},
+			{ID: "heard", Title: "Heard", Annotations: model.Annotations{PlayCount: 6, PlayDate: &recent}},
+			{ID: "fresh", Title: "Fresh", Annotations: model.Annotations{PlayCount: 0}},
+		})
+		makeDoc := func(artist, album, title string) []byte {
+			beat := 60.0 / 124.0
+			var beats, downbeats []float64
+			for i := range 256 {
+				beats = append(beats, 0.5+float64(i)*beat)
+				if i%4 == 0 {
+					downbeats = append(downbeats, 0.5+float64(i)*beat)
+				}
+			}
+			doc, _ := json.Marshal(map[string]any{
+				"schema": 1, "duration": 256*beat + 2, "bpm": 124.0, "beats": beats, "downbeats": downbeats,
+				"phrases": []int{0, 16, 32, 48}, "key": map[string]any{"pitch_class": 0, "confidence": "high"},
+				"embedding": []float64{1, 0.1}, "source": map[string]any{"artist": artist, "album": album, "title": title},
+			})
+			return doc
+		}
+		repo := ds.DJAnalysis(nil)
+		Expect(repo.Put("seed", makeDoc("Flume", "Skin", "Seed"))).To(Succeed())
+		Expect(repo.Put("heard", makeDoc("Artist A", "Album A", "Heard"))).To(Succeed())
+		Expect(repo.Put("fresh", makeDoc("Artist B", "Album B", "Fresh"))).To(Succeed())
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/set?current=seed&count=1", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var resp struct {
+			Tracks []struct {
+				SongID string `json:"songId"`
+				Score  struct {
+					Novelty float64 `json:"novelty"`
+				} `json:"score"`
+			} `json:"tracks"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &resp)).To(Succeed())
+		Expect(resp.Tracks).To(HaveLen(1))
+		// Fresh (PlayCount=0) receives positive novelty boost vs recently played Heard (PlayCount=6, 6h ago).
+		if resp.Tracks[0].SongID == "fresh" {
+			Expect(resp.Tracks[0].Score.Novelty).To(BeNumerically(">", 0))
+		} else {
+			Expect(resp.Tracks[0].Score.Novelty).To(BeNumerically("<", 0))
+		}
+	})
 })

@@ -1,6 +1,7 @@
 package nativeapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/navidrome/navidrome/conf"
@@ -105,12 +107,9 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	// Only songs this user can see, that are still on disk.
-	mf := api.ds.MediaFile(ctx)
-	allowed := func(id string) bool {
-		m, err := mf.Get(id)
-		return err == nil && !m.Missing
-	}
+	allowed, stats := api.djUserLibrary(ctx, songs)
+	req.Stats = stats
+	req.Now = time.Now()
 	var plan *djmix.Plan
 	if next := q.Get("next"); next != "" {
 		if !allowed(next) {
@@ -122,6 +121,36 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		plan, err = djmix.Choose(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
 	}
 	writePlanErrorOrJSON(w, r, plan, err)
+}
+
+// djUserLibrary loads the user's visible non-missing tracks once to answer visibility checks and supply
+// per-user listening stats (play counts & last-played dates) for novelty/familiarity balancing.
+func (api *Router) djUserLibrary(ctx context.Context, songs map[string]*djmix.Analysis) (func(string) bool, map[string]djmix.TrackStats) {
+	mf := api.ds.MediaFile(ctx)
+	all, err := mf.GetAll()
+	if err != nil {
+		// Fall back to per-ID Get if GetAll is unavailable.
+		return func(id string) bool {
+			m, err := mf.Get(id)
+			return err == nil && !m.Missing
+		}, nil
+	}
+	visible := make(map[string]bool, len(all))
+	stats := make(map[string]djmix.TrackStats, len(all))
+	for _, m := range all {
+		if m.Missing {
+			continue
+		}
+		visible[m.ID] = true
+		if _, ok := songs[m.ID]; ok {
+			st := djmix.TrackStats{PlayCount: m.PlayCount}
+			if m.PlayDate != nil {
+				st.LastPlayed = *m.PlayDate
+			}
+			stats[m.ID] = st
+		}
+	}
+	return func(id string) bool { return visible[id] }, stats
 }
 
 func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
@@ -177,11 +206,9 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	mf := api.ds.MediaFile(ctx)
-	allowed := func(id string) bool {
-		m, err := mf.Get(id)
-		return err == nil && !m.Missing
-	}
+	allowed, stats := api.djUserLibrary(ctx, songs)
+	req.Stats = stats
+	req.Now = time.Now()
 	set, err := djmix.PlanSet(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
 	writePlanErrorOrJSON(w, r, set, err)
 }
