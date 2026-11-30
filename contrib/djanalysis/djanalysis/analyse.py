@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,9 +197,12 @@ def vocal_ratios(
 
 
 def find_demucs() -> str | None:
-    """Locates the demucs CLI if installed (via DJANALYSIS_DEMUCS, PATH, or ~/code/demucs/bin/demucs)."""
+    """Locates the demucs CLI (via DJANALYSIS_DEMUCS, current venv, PATH, or ~/code/demucs/bin/demucs)."""
     if env := os.environ.get("DJANALYSIS_DEMUCS"):
         return env if Path(env).exists() else None
+    sibling = Path(sys.executable).with_name("demucs")
+    if sibling.exists():
+        return str(sibling)
     if found := shutil.which("demucs"):
         return found
     local = Path.home() / "code" / "demucs" / "bin" / "demucs"
@@ -223,11 +227,14 @@ def extract_intro_outro_stems(
     intro_end = round(min(window_sec, duration), 3)
     outro_start = round(max(0.0, duration - window_sec), 3)
 
+    env = dict(os.environ)
+    env.setdefault("TORCH_HOME", str(HOME / "torch"))
+
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         subprocess.run(
             [demucs_bin, "--two-stems", "vocals", "-n", "htdemucs", "-o", str(tmp_path), str(path)],
-            check=True, capture_output=True,
+            check=True, capture_output=True, env=env,
         )
         stem_dir = tmp_path / "htdemucs" / path.stem
         vocals_wav = stem_dir / "vocals.wav"
@@ -341,7 +348,9 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     if stems_dir is not None and not beatless:
         try:
             stems_meta, vocal_audio = extract_intro_outro_stems(path, duration, stems_dir)
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as e:
+            err = (e.stderr or b"").decode(errors="replace").strip().splitlines()
+            print(f"  stems failed: {err[-1] if err else e}", flush=True)
             stems_meta, vocal_audio = None, None
 
     vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
