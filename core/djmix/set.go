@@ -179,6 +179,8 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				eFit := clamp01(1 - math.Abs(c.b.trackEnergy()-targetE)/0.45)
 				// Strong artist & album diversity across recent window and whole session.
 				spacingPen := diversityPenalty(lib, bm.curID, bm.history, req.Exclude, c.b)
+				// Prevent emotional/intensity whiplash (sharp single-step jumps, yo-yos, and short interludes).
+				moodPen := moodWhiplashPenalty(lib, bm.curID, bm.history, c.b) + shortTrackPenalty(c.b)
 				// Novelty vs familiarity balance + recent-play cooldown.
 				novAdj := noveltyAdjustment(req.Stats, now, bm.curID, bm.history, c.id)
 				// Avoid repeating non-blend exits back-to-back.
@@ -195,6 +197,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 						0.15*eFit +
 						novAdj -
 						spacingPen -
+						moodPen -
 						varPen,
 				)
 				stepPlans = append(stepPlans, p)

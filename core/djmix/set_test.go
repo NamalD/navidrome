@@ -278,4 +278,53 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(lib[ranked[0].SongID].Source.Album).ToNot(Equal("The Last Resort"))
 		Expect(stats[ranked[0].SongID].PlayCount).To(Equal(int64(0)))
 	})
+
+	It("regression (Put That Away -> MOTOMAMI -> So I): avoids emotional whiplash jumps and short high-intensity interludes", func() {
+		lufs := func(v float64) *float64 { return &v }
+		makeMoodTrack := func(artist, title string, bpm, dur, lufsVal, lowDB, highDB, fullDB float64, key Key, emb []float64) *Analysis {
+			bars := max(24, int(dur/2.0))
+			a := song(title, bpm, bars, key, 0)
+			a.Duration = dur
+			a.Source.Artist = artist
+			a.Source.Album = title + " Album"
+			a.LoudnessLUFS = lufs(lufsVal)
+			a.BarEnergy = make([][4]float64, bars)
+			for i := range bars {
+				a.BarEnergy[i] = [4]float64{lowDB, fullDB, highDB, fullDB}
+			}
+			a.Embedding = emb
+			return a
+		}
+
+		// Melancholy James Blake ballad (-14.9 LUFS, airy low-high tilt 16.7 dB, 237 s).
+		putAway := makeMoodTrack("James Blake", "Put That Away and Talk to Me", 117, 237, -14.9, 17, 0, -14.9, Key{PitchClass: 1, Minor: true, Confidence: "high"}, []float64{1, 0, 0})
+		// Aggressive 61 s ROSALÍA interlude (-7.7 LUFS, heavy bass tilt 36.4 dB, Dm -> -1 st matches C#m!).
+		motomami := makeMoodTrack("ROSALÍA", "MOTOMAMI", 120, 61, -7.7, 36, 0, -6.1, Key{PitchClass: 2, Minor: true, Confidence: "high"}, []float64{0.96, 0.28, 0})
+		// Mood-consistent atmospheric track (similarly restrained intensity, full length).
+		moodMatch := makeMoodTrack("Sampha", "No One Knows Me", 118, 220, -14.2, 18, 1, -14.0, Key{PitchClass: 1, Minor: true, Confidence: "high"}, []float64{0.93, 0.36, 0})
+		// Another melancholy track for yo-yo check.
+		soI := makeMoodTrack("Charli xcx", "So I", 116, 211, -13.5, 19, 2, -13.2, Key{PitchClass: 2, Minor: false, Confidence: "low"}, []float64{0.92, 0.39, 0})
+		// Higher-energy track that continues MOTOMAMI smoothly instead of snapping straight back to melancholy.
+		upbeatFollow := makeMoodTrack("Arca", "Prada", 121, 195, -7.9, 34, 0, -7.0, Key{PitchClass: 2, Minor: true, Confidence: "high"}, []float64{0.90, 0.43, 0})
+
+		lib := map[string]*Analysis{
+			"putaway":  putAway,
+			"motomami": motomami,
+			"match":    moodMatch,
+			"soi":      soI,
+			"upbeat":   upbeatFollow,
+		}
+
+		// 1. Leaving Put That Away must pick mood-consistent tracks ahead of both aggressive tracks,
+		//    even though MOTOMAMI has the highest raw embedding similarity.
+		ranked, err := Rank(lib, Request{Current: "putaway", Rate: 1})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ranked[0].SongID).To(Equal("match"))
+		Expect(ranked[1].SongID).To(Equal("soi"))
+
+		// 2. If a set did step up from melancholy -> upbeat, it penalizes immediately snapping back to melancholy.
+		yoyoPen := moodWhiplashPenalty(lib, "motomami", []string{"putaway"}, soI)
+		smoothPen := moodWhiplashPenalty(lib, "motomami", []string{"putaway"}, upbeatFollow)
+		Expect(yoyoPen).To(BeNumerically(">", smoothPen+0.3))
+	})
 })

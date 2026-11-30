@@ -211,9 +211,10 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		}
 		p := planFor(a, c.id, c.b, req, rank, 0)
 		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
+		moodPen := moodWhiplashPenalty(lib, req.Current, req.History, c.b) + shortTrackPenalty(c.b)
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
 		p.Score.Novelty = novAdj
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen)
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - moodPen)
 		plans[i] = p
 	}
 	sort.Slice(plans, func(i, j int) bool {
@@ -825,4 +826,50 @@ func noveltyAdjustment(stats map[string]TrackStats, now time.Time, curID string,
 		}
 	}
 	return adj
+}
+
+// moodWhiplashPenalty discourages abrupt single-step energy shocks (e.g. a quiet melancholic track jumping
+// straight into a brickwalled club banger) and 3-track emotional yo-yos (down -> up -> down or up -> down -> up).
+func moodWhiplashPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
+	cur := lib[curID]
+	if cur == nil || cand == nil {
+		return 0
+	}
+	eCur := cur.trackEnergy()
+	eCand := cand.trackEnergy()
+	step := eCand - eCur
+	absStep := math.Abs(step)
+
+	pen := 0.0
+	// Allow smooth 0.20 energy steps; penalize sharper shocks steeply so sets build/ease rather than whiplash.
+	if absStep > 0.20 {
+		pen += (absStep - 0.20) * 0.90
+	}
+
+	// Penalize sharp 3-track direction reversals (e.g. melancholy -> upbeat -> melancholy).
+	if len(history) > 0 {
+		if prev := lib[history[len(history)-1]]; prev != nil {
+			prevStep := eCur - prev.trackEnergy()
+			if (prevStep > 0.14 && step < -0.14) || (prevStep < -0.14 && step > 0.14) {
+				pen += 0.22
+			}
+		}
+	}
+	return pen
+}
+
+// shortTrackPenalty discourages auto-selecting brief album interludes/skits (< 95 s) in the middle of a set,
+// while still allowing them if the user explicitly queues them via PlanTo.
+func shortTrackPenalty(cand *Analysis) float64 {
+	if cand == nil {
+		return 0
+	}
+	switch {
+	case cand.Duration < 75:
+		return 0.28
+	case cand.Duration < 95:
+		return 0.12
+	default:
+		return 0
+	}
 }

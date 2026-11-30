@@ -158,11 +158,17 @@ func (a *Analysis) trackEnergy() float64 {
 	medFull := a.medianBand(3)
 	medLow := a.medianBand(0)
 	medHigh := a.medianBand(2)
-	// Full-band RMS in dB typically spans ~-30 dB (quiet acoustic/ambient) to ~-8 dB (loud club master).
-	fullNorm := clamp01((medFull + 30.0) / 22.0)
-	// Low vs high FFT band ratio cancels FFT window length N and measures bass drive (~0 dB bright to +30 dB bass-heavy).
-	lowNorm := clamp01((medLow - medHigh) / 30.0)
+	// Full-band RMS in dB typically spans ~-28 dB (quiet acoustic/ambient) to ~-6 dB (loud club master).
+	fullNorm := clamp01((medFull + 26.0) / 20.0)
+	// Low vs high FFT band ratio cancels FFT window length N and measures bass drive (~5 dB airy to +35 dB bass-heavy).
+	lowNorm := clamp01((medLow - medHigh - 5.0) / 30.0)
 	bpmNorm := tempoEnergy(a.BPM)
+	if a.LoudnessLUFS != nil {
+		// Mastered integrated loudness (-20 LUFS delicate ballad -> -6 LUFS aggressive club track) captures
+		// production compression and intensity that survives trim leveling.
+		lufsNorm := clamp01((*a.LoudnessLUFS + 20.0) / 14.0)
+		return clamp01(0.35*fullNorm + 0.25*lufsNorm + 0.25*lowNorm + 0.15*bpmNorm)
+	}
 	return clamp01(0.50*fullNorm + 0.25*lowNorm + 0.25*bpmNorm)
 }
 
