@@ -50,14 +50,31 @@ var _ = Describe("Complex transitions & analysis schema v1-v3", func() {
 	It("skips a long quiet intro on B when bar_energy_db shows the groove starting later", func() {
 		a := songWithEnergy("A", 124, 80, cMajor, 0, -16, -12)
 		b := songWithEnergy("B", 124, 80, cMajor, 0, -16, -12)
-		// First 16 bars of B are a quiet ambient intro (-26 dB vs -12 dB median).
+		// First 16 bars of B are a near-silent ambient intro (-28 dB vs -12 dB median).
 		for i := range 16 {
-			b.BarEnergy[i] = [4]float64{-32, -28, -28, -26}
+			b.BarEnergy[i] = [4]float64{-32, -28, -28, -28}
 		}
 		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).To(Equal(Blend))
 		Expect(p.Transition.InStart).To(Equal(b.Downbeats[16]))
+	})
+
+	It("preserves musical sparse intros (Night Sky -> lyssof benchmark: 120 BPM, 1B -> 8A shifted -1 st to 1A)", func() {
+		nightSky := songWithEnergy("Night Sky", 119.99, 80, Key{PitchClass: 11, Minor: false, Confidence: "medium"}, 0, 28, -13)
+		lyssof := songWithEnergy("lyssof", 119.993, 160, Key{PitchClass: 9, Minor: true, Confidence: "high"}, 0, 22, -14)
+		lyssof.Phrases = []int{0, 28, 40, 48, 96, 112, 144, 156}
+		// Sparse airy intro (~6 dB below median, NOT dead silence) should be kept at bar 0 to layer over A.
+		for i := range 28 {
+			lyssof.BarEnergy[i] = [4]float64{10, 5, 0, -20}
+		}
+		lyssof.Sections = []Section{{StartBar: 0, EndBar: 28, Label: "intro"}}
+
+		p, err := PlanTo(map[string]*Analysis{"ns": nightSky, "ly": lyssof}, Request{Current: "ns", Rate: 1}, "ly")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Blend))
+		Expect(p.Transition.Semitones).To(Equal(-1))
+		Expect(p.Transition.InStart).To(Equal(lyssof.Downbeats[0]))
 	})
 
 	It("chooses filter sweep for marginal key compatibility, reverb wash for low-energy BPM jumps, and cut for breakdown->drop", func() {

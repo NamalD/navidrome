@@ -157,12 +157,13 @@ func (a *Analysis) trackEnergy() float64 {
 	}
 	medFull := a.medianBand(3)
 	medLow := a.medianBand(0)
-	// Full-band RMS in dB typically spans ~-32 dB (quiet acoustic/ambient) to ~-8 dB (loud club master).
+	medHigh := a.medianBand(2)
+	// Full-band RMS in dB typically spans ~-30 dB (quiet acoustic/ambient) to ~-8 dB (loud club master).
 	fullNorm := clamp01((medFull + 30.0) / 22.0)
-	// Low-band energy reflects kick/bass drive; typically ~-38 dB to -10 dB.
-	lowNorm := clamp01((medLow + 36.0) / 26.0)
+	// Low vs high FFT band ratio cancels FFT window length N and measures bass drive (~0 dB bright to +30 dB bass-heavy).
+	lowNorm := clamp01((medLow - medHigh) / 30.0)
 	bpmNorm := tempoEnergy(a.BPM)
-	return clamp01(0.45*fullNorm + 0.35*lowNorm + 0.20*bpmNorm)
+	return clamp01(0.50*fullNorm + 0.25*lowNorm + 0.25*bpmNorm)
 }
 
 func tempoEnergy(bpm float64) float64 {

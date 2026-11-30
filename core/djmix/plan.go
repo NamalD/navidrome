@@ -445,9 +445,10 @@ func adaptiveFadeSeconds(a *Analysis) float64 {
 	return fadeSeconds
 }
 
-// inPhrase chooses where to enter B. By default it starts on B's first downbeat (bar 0), but when bar_energy_db
-// shows a long quiet intro (>= 4 bars at least 8 dB below the track's median) followed by a full-energy phrase
-// inside the first 35% of the track, it skips forward to that phrase boundary.
+// inPhrase chooses where to enter B. By default it starts on B's first downbeat (bar 0) so musical sparse
+// intros (such as airy vocal or synth intros ~6 dB below the chorus) can layer cleanly over A's outro.
+// Only genuinely dead/near-silent intros (>= 4 bars at least 12 dB below median, or under -30 dB) followed by
+// a full-energy phrase inside the first 35% of B are skipped.
 func inPhrase(b *Analysis) int {
 	if len(b.BarEnergy) < 16 || len(b.Downbeats) < 16 {
 		return 0
@@ -460,8 +461,8 @@ func inPhrase(b *Analysis) int {
 		}
 		introAvg := meanBandRange(b, 0, p, 3)
 		entryAvg := meanBandRange(b, p, min(p+4, len(b.BarEnergy)), 3)
-		isQuietIntro := introAvg < medFull-8.0 || (b.sectionAt(0) == "intro" && introAvg < medFull-5.5)
-		if isQuietIntro && entryAvg >= medFull-4.0 {
+		isDeadIntro := introAvg < medFull-12.0 || introAvg < -30.0
+		if isDeadIntro && entryAvg >= medFull-4.0 {
 			return p
 		}
 	}
