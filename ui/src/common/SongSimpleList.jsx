@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useCallback, useRef } from 'react'
 import PropTypes from 'prop-types'
 import List from '@material-ui/core/List'
 import ListItem from '@material-ui/core/ListItem'
@@ -8,6 +8,7 @@ import ListItemText from '@material-ui/core/ListItemText'
 import { makeStyles } from '@material-ui/core/styles'
 import { sanitizeListRestProps } from 'react-admin'
 import { DurationField, SongContextMenu, RatingField } from './index'
+import { SongRowMenuContext } from './SongRowMenuContext'
 import { setTrack } from '../actions'
 import { useDispatch } from 'react-redux'
 import config from '../config'
@@ -50,6 +51,56 @@ const useStyles = makeStyles(
   { name: 'RaSongSimpleList' },
 )
 
+const SongSimpleListItem = ({ record, classes, onPlay }) => {
+  const openMenuRef = useRef(null)
+  const handleContextMenu = useCallback(
+    (e) => {
+      if (e.shiftKey || record?.missing || !openMenuRef.current) {
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      openMenuRef.current(e.clientX, e.clientY)
+    },
+    [record?.missing],
+  )
+
+  return (
+    <SongRowMenuContext.Provider value={openMenuRef}>
+      <span onClick={() => onPlay(record)} onContextMenu={handleContextMenu}>
+        <ListItem className={classes.listItem} button={true}>
+          <ListItemText
+            primary={<div className={classes.title}>{record.title}</div>}
+            secondary={
+              <>
+                <span className={classes.secondary}>
+                  <span className={classes.artist}>{record.artist}</span>
+                  <span className={classes.timeStamp}>
+                    <DurationField record={record} source={'duration'} />
+                  </span>
+                </span>
+                {config.enableStarRating && (
+                  <RatingField
+                    record={record}
+                    source={'rating'}
+                    resource={'song'}
+                    size={'small'}
+                  />
+                )}
+              </>
+            }
+          />
+          <ListItemSecondaryAction className={classes.rightIcon}>
+            <ListItemIcon>
+              <SongContextMenu record={record} visible={true} />
+            </ListItemIcon>
+          </ListItemSecondaryAction>
+        </ListItem>
+      </span>
+    </SongRowMenuContext.Provider>
+  )
+}
+
 export const SongSimpleList = ({
   basePath,
   className,
@@ -65,49 +116,22 @@ export const SongSimpleList = ({
 }) => {
   const dispatch = useDispatch()
   const classes = useStyles({ classes: classesOverride })
+  const handlePlay = useCallback(
+    (record) => dispatch(setTrack(record)),
+    [dispatch],
+  )
   return (
     (loading || total > 0) && (
       <List className={className} {...sanitizeListRestProps(rest)}>
         {ids.map(
           (id) =>
             data[id] && (
-              <span key={id} onClick={() => dispatch(setTrack(data[id]))}>
-                <ListItem className={classes.listItem} button={true}>
-                  <ListItemText
-                    primary={
-                      <div className={classes.title}>{data[id].title}</div>
-                    }
-                    secondary={
-                      <>
-                        <span className={classes.secondary}>
-                          <span className={classes.artist}>
-                            {data[id].artist}
-                          </span>
-                          <span className={classes.timeStamp}>
-                            <DurationField
-                              record={data[id]}
-                              source={'duration'}
-                            />
-                          </span>
-                        </span>
-                        {config.enableStarRating && (
-                          <RatingField
-                            record={data[id]}
-                            source={'rating'}
-                            resource={'song'}
-                            size={'small'}
-                          />
-                        )}
-                      </>
-                    }
-                  />
-                  <ListItemSecondaryAction className={classes.rightIcon}>
-                    <ListItemIcon>
-                      <SongContextMenu record={data[id]} visible={true} />
-                    </ListItemIcon>
-                  </ListItemSecondaryAction>
-                </ListItem>
-              </span>
+              <SongSimpleListItem
+                key={id}
+                record={data[id]}
+                classes={classes}
+                onPlay={handlePlay}
+              />
             ),
         )}
       </List>

@@ -2,6 +2,7 @@ import React, {
   isValidElement,
   useMemo,
   useCallback,
+  useRef,
   useState,
   forwardRef,
 } from 'react'
@@ -28,6 +29,7 @@ import 'react-image-lightbox/style.css'
 import { playTracks } from '../actions'
 import subsonic from '../subsonic'
 import { AlbumContextMenu } from '../common'
+import { SongRowMenuContext } from './SongRowMenuContext'
 import { DraggableTypes } from '../consts'
 import { formatFullDate } from '../utils'
 
@@ -223,6 +225,19 @@ export const SongDatagridRow = ({
     [record],
   )
 
+  const openMenuRef = useRef(null)
+  const handleContextMenu = useCallback(
+    (e) => {
+      if (e.shiftKey || record?.missing || !openMenuRef.current) {
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      openMenuRef.current(e.clientX, e.clientY)
+    },
+    [record?.missing],
+  )
+
   if (!record || !record.title) {
     return null
   }
@@ -246,15 +261,18 @@ export const SongDatagridRow = ({
           colSpan={childCount + (rest.expand ? 1 : 0)}
         />
       )}
-      <PureDatagridRow
-        ref={dragSongRef}
-        record={record}
-        {...rest}
-        rowClick={rowClick}
-        className={computedClasses}
-      >
-        {fields}
-      </PureDatagridRow>
+      <SongRowMenuContext.Provider value={openMenuRef}>
+        <PureDatagridRow
+          ref={dragSongRef}
+          record={record}
+          {...rest}
+          rowClick={rowClick}
+          onContextMenu={handleContextMenu}
+          className={computedClasses}
+        >
+          {fields}
+        </PureDatagridRow>
+      </SongRowMenuContext.Provider>
     </>
   )
 }

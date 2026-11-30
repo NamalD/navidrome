@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useContext, useEffect, useState } from 'react'
 import PropTypes from 'prop-types'
 import { useDispatch } from 'react-redux'
 import {
@@ -23,6 +23,7 @@ import {
   openShareMenu,
 } from '../actions'
 import { LoveButton } from './LoveButton'
+import { SongRowMenuContext } from './SongRowMenuContext'
 import config from '../config'
 import { playSimilar } from './playbackActions.js'
 import { isDjSupported, startDjMix } from '../audioplayer/dj'
@@ -66,11 +67,13 @@ export const SongContextMenu = ({
   const notify = useNotify()
   const dataProvider = useDataProvider()
   const [anchorEl, setAnchorEl] = useState(null)
+  const [anchorPosition, setAnchorPosition] = useState(null)
   const [playlistAnchorEl, setPlaylistAnchorEl] = useState(null)
   const [playlists, setPlaylists] = useState([])
   const [playlistsLoaded, setPlaylistsLoaded] = useState(false)
   const { permissions } = usePermissions()
   const redirect = useRedirect()
+  const rowMenuRef = useContext(SongRowMenuContext)
 
   const options = {
     playNow: {
@@ -176,9 +179,8 @@ export const SongContextMenu = ({
     },
   }
 
-  const handleClick = (e) => {
-    setAnchorEl(e.currentTarget)
-    if (!playlistsLoaded) {
+  const loadPlaylists = useCallback(() => {
+    if (!playlistsLoaded && record) {
       const id = record.mediaFileId || record.id
       dataProvider
         .getPlaylists(id)
@@ -193,11 +195,36 @@ export const SongContextMenu = ({
           setPlaylistsLoaded(true)
         })
     }
-    e.stopPropagation()
-  }
+  }, [dataProvider, playlistsLoaded, record])
 
-  const handleClose = (e) => {
-    setAnchorEl(null)
+  const openAtPosition = useCallback(
+    (left, top) => {
+      if (!record || record.missing) {
+        return
+      }
+      setAnchorEl(null)
+      setAnchorPosition({ left, top })
+      loadPlaylists()
+    },
+    [loadPlaylists, record],
+  )
+
+  useEffect(() => {
+    if (!rowMenuRef) {
+      return undefined
+    }
+    rowMenuRef.current = openAtPosition
+    return () => {
+      if (rowMenuRef.current === openAtPosition) {
+        rowMenuRef.current = null
+      }
+    }
+  }, [rowMenuRef, openAtPosition])
+
+  const handleClick = (e) => {
+    setAnchorPosition(null)
+    setAnchorEl(e.currentTarget)
+    loadPlaylists()
     e.stopPropagation()
   }
 
@@ -212,6 +239,7 @@ export const SongContextMenu = ({
     } else {
       // For other actions, close the main menu
       setAnchorEl(null)
+      setAnchorPosition(null)
       action(record)
     }
     e.stopPropagation()
@@ -226,8 +254,9 @@ export const SongContextMenu = ({
 
   const handleMainMenuClose = (e) => {
     setAnchorEl(null)
+    setAnchorPosition(null)
     setPlaylistAnchorEl(null) // Close both menus
-    e.stopPropagation()
+    e?.stopPropagation?.()
   }
 
   const handlePlaylistClick = (id, e) => {
@@ -236,7 +265,7 @@ export const SongContextMenu = ({
     handlePlaylistClose()
   }
 
-  const open = Boolean(anchorEl)
+  const open = Boolean(anchorEl || anchorPosition)
 
   if (!record) {
     return null
@@ -254,9 +283,15 @@ export const SongContextMenu = ({
       <MoreButton record={record} onClick={handleClick} info={options.info} />
       <Menu
         id={'menu' + record.id}
+        anchorReference={anchorPosition ? 'anchorPosition' : 'anchorEl'}
         anchorEl={anchorEl}
+        anchorPosition={anchorPosition || undefined}
         open={open}
         onClose={handleMainMenuClose}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          handleMainMenuClose(e)
+        }}
       >
         {Object.keys(options).map((key) => {
           const showInPlaylistDisabled =

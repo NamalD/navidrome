@@ -1,8 +1,9 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import { render, fireEvent, screen, waitFor } from '@testing-library/react'
 import { TestContext } from 'ra-test'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SongContextMenu } from './SongContextMenu'
+import { SongRowMenuContext } from './SongRowMenuContext'
 import subsonic from '../subsonic'
 
 vi.mock('../dataProvider', () => ({
@@ -241,6 +242,63 @@ describe('SongContextMenu', () => {
       expect(id).toBe('actualSongId')
       // Verify seed song data is included
       expect(data['actualSongId']).toBeDefined()
+    })
+  })
+
+  describe('row right-click integration', () => {
+    const RowHarness = ({ record }) => {
+      const openMenuRef = useRef(null)
+      return (
+        <SongRowMenuContext.Provider value={openMenuRef}>
+          <div
+            data-testid="song-row"
+            onContextMenu={(e) => {
+              if (e.shiftKey || record.missing || !openMenuRef.current) return
+              e.preventDefault()
+              openMenuRef.current(e.clientX, e.clientY)
+            }}
+          >
+            <span>{record.title}</span>
+            <SongContextMenu record={record} resource="song" />
+          </div>
+        </SongRowMenuContext.Provider>
+      )
+    }
+
+    it('opens the song menu at cursor coordinates on right-click and runs actions', async () => {
+      render(
+        <TestContext>
+          <RowHarness record={{ id: 'song1', title: 'Track 1', size: 1 }} />
+        </TestContext>,
+      )
+
+      const row = screen.getByTestId('song-row')
+      fireEvent.contextMenu(row, { clientX: 120, clientY: 240 })
+
+      const playNow = await screen.findByText('resources.song.actions.playNow')
+      expect(playNow).toBeInTheDocument()
+      expect(getPlaylistsMock).toHaveBeenCalledWith('song1')
+
+      fireEvent.click(playNow)
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'PLAYER_SET_TRACK' }),
+      )
+    })
+
+    it('does not open the menu on right-click for missing tracks', () => {
+      render(
+        <TestContext>
+          <RowHarness
+            record={{ id: 'song1', title: 'Missing', size: 1, missing: true }}
+          />
+        </TestContext>,
+      )
+
+      fireEvent.contextMenu(screen.getByTestId('song-row'), {
+        clientX: 100,
+        clientY: 100,
+      })
+      expect(screen.queryByText('resources.song.actions.playNow')).toBeNull()
     })
   })
 })

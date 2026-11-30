@@ -1,8 +1,10 @@
-import React from 'react'
+import React, { useContext, useEffect } from 'react'
 import { render, fireEvent, screen } from '@testing-library/react'
+import { TestContext } from 'ra-test'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createTheme, ThemeProvider } from '@material-ui/core/styles'
-import { DiscSubtitleRow } from './SongDatagrid'
+import { DiscSubtitleRow, SongDatagridRow } from './SongDatagrid'
+import { SongRowMenuContext } from './SongRowMenuContext'
 
 vi.mock('../subsonic', () => ({
   default: { getDiscCoverArtUrl: () => 'http://localhost/cover.jpg' },
@@ -70,5 +72,94 @@ describe('DiscSubtitleRow', () => {
     openLightbox()
     fireEvent.click(document.querySelector('.ril__inner'))
     expect(onClick).not.toHaveBeenCalled()
+  })
+})
+
+describe('SongDatagridRow right-click menu', () => {
+  const FakeMenu = ({ onOpen }) => {
+    const openMenuRef = useContext(SongRowMenuContext)
+    useEffect(() => {
+      if (!openMenuRef) return undefined
+      openMenuRef.current = onOpen
+      return () => {
+        openMenuRef.current = null
+      }
+    }, [openMenuRef, onOpen])
+    return <span>Menu</span>
+  }
+
+  const TitleCell = ({ record: r }) => <span>{r?.title}</span>
+
+  const renderSongRow = (songRecord, onOpen) =>
+    render(
+      <TestContext>
+        <ThemeProvider theme={createTheme()}>
+          <table>
+            <tbody>
+              <SongDatagridRow
+                id={songRecord.id}
+                record={songRecord}
+                resource="song"
+                firstTracksOfDiscs={new Set()}
+              >
+                <TitleCell source="title" />
+                <FakeMenu source="menu" onOpen={onOpen} />
+              </SongDatagridRow>
+            </tbody>
+          </table>
+        </ThemeProvider>
+      </TestContext>,
+    )
+
+  it('opens the song menu at pointer position and prevents default browser menu', () => {
+    const onOpen = vi.fn()
+    renderSongRow({ id: 's1', title: 'Track 1' }, onOpen)
+
+    const cell = screen.getByText('Track 1')
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 150,
+      clientY: 220,
+    })
+    cell.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(onOpen).toHaveBeenCalledWith(150, 220)
+  })
+
+  it('allows the native browser menu on Shift+right-click', () => {
+    const onOpen = vi.fn()
+    renderSongRow({ id: 's1', title: 'Track 1' }, onOpen)
+
+    const cell = screen.getByText('Track 1')
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 150,
+      clientY: 220,
+      shiftKey: true,
+    })
+    cell.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('does not open the song menu when right-clicking a missing track', () => {
+    const onOpen = vi.fn()
+    renderSongRow({ id: 's1', title: 'Missing Track', missing: true }, onOpen)
+
+    const cell = screen.getByText('Missing Track')
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 150,
+      clientY: 220,
+    })
+    cell.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })
