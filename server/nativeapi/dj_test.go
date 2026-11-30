@@ -166,4 +166,86 @@ var _ = Describe("DJ analysis endpoints", func() {
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/analysis/song-1", &bytes.Buffer{}, userToken))
 		Expect(w.Code).To(Equal(http.StatusNotFound))
 	})
+
+	It("plans a multi-track rolling set via /dj/set and sequences tracks via POST /dj/sequence", func() {
+		mf := ds.MockedMediaFile.(*tests.MockMediaFileRepo)
+		mf.SetData(model.MediaFiles{
+			{ID: "s1", Title: "One"},
+			{ID: "s2", Title: "Two"},
+			{ID: "s3", Title: "Three"},
+			{ID: "s4", Title: "Four"},
+		})
+		steady := func(title string, bpm float64) []byte {
+			beat := 60 / bpm
+			var beats, downbeats []float64
+			for i := range 256 {
+				beats = append(beats, 0.5+float64(i)*beat)
+				if i%4 == 0 {
+					downbeats = append(downbeats, 0.5+float64(i)*beat)
+				}
+			}
+			doc, _ := json.Marshal(map[string]any{
+				"schema": 1, "duration": 256*beat + 2, "bpm": bpm, "beats": beats, "downbeats": downbeats,
+				"phrases": []int{0, 16, 32, 48}, "key": map[string]any{"pitch_class": 0, "confidence": "high"},
+				"embedding": []float64{1, 0.1}, "source": map[string]any{"artist": "Artist " + title, "title": title},
+			})
+			return doc
+		}
+		repo := ds.DJAnalysis(nil)
+		Expect(repo.Put("s1", steady("One", 120))).To(Succeed())
+		Expect(repo.Put("s2", steady("Two", 122))).To(Succeed())
+		Expect(repo.Put("s3", steady("Three", 92))).To(Succeed())
+		Expect(repo.Put("s4", steady("Four", 94))).To(Succeed())
+
+		// Rolling set lookahead
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/set?current=s1&count=3", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var setResp struct {
+			Tracks []struct {
+				SongID string `json:"songId"`
+			} `json:"tracks"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &setResp)).To(Succeed())
+		Expect(setResp.Tracks).To(HaveLen(3))
+
+		// Smart DJ Order sequence
+		body := bytes.NewBufferString(`{"trackIds":["s1","s3","s2","s4"],"currentId":"s1"}`)
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPost, "/dj/sequence", body, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var seqResp struct {
+			TrackIDs []string `json:"trackIds"`
+			Plans    []struct {
+				From string `json:"from"`
+				To   string `json:"to"`
+			} `json:"plans"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &seqResp)).To(Succeed())
+		Expect(seqResp.TrackIDs).To(Equal([]string{"s1", "s2", "s3", "s4"}))
+		Expect(seqResp.Plans).To(HaveLen(3))
+	})
+
+	It("uploads and serves intro/outro stem clips while rejecting invalid parts", func() {
+		conf.Server.DataFolder = conf.NewDir(GinkgoT().TempDir())
+		payload := "fLaC-fake-stem-bytes"
+		w := upload(http.MethodPut, "/dj/upload/song-1/stems/intro_vocals", payload, "s3cret")
+		Expect(w.Code).To(Equal(http.StatusNoContent), w.Body.String())
+
+		// Reject invalid stem part names.
+		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/evil", payload, "s3cret").Code).To(Equal(http.StatusBadRequest))
+		// Reject unauthorized upload.
+		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/intro_vocals", payload, "wrong").Code).To(Equal(http.StatusUnauthorized))
+
+		// Serve to authenticated user.
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/intro_vocals", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(Equal(payload))
+
+		// Missing stem returns 404.
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/outro_inst", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusNotFound))
+	})
 })

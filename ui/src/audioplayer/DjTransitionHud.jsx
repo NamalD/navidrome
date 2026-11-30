@@ -272,12 +272,15 @@ const DjTransitionHud = ({
             className={classes.crossfadeFill}
             style={{ width: `${Math.round(progress * 100)}%` }}
           />
-          {transition?.type === 'blend' && transition.bassSwapAt > 0 && (
-            <span
-              className={classes.bassTick}
-              style={{ left: `${Math.round(transition.bassSwapAt * 100)}%` }}
-            />
-          )}
+          {(transition?.type === 'blend' ||
+            transition?.type === 'filter' ||
+            transition?.type === 'stem_blend') &&
+            transition.bassSwapAt > 0 && (
+              <span
+                className={classes.bassTick}
+                style={{ left: `${Math.round(transition.bassSwapAt * 100)}%` }}
+              />
+            )}
         </div>
       )}
 

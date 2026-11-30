@@ -1,14 +1,18 @@
 """Analyses one audio file for the DJ mixer.
 
 Beats and downbeats come from beat_this (GPU), key from Essentia's KeyExtractor and libkeyfinder (agreement is the
-confidence), loudness from pyloudnorm (EBU R128), per-bar band energy and phrase boundaries from the downbeats, and
-a sound-similarity embedding from Essentia's Discogs-EffNet model (CPU).
+confidence), loudness from pyloudnorm (EBU R128), per-bar band energy, vocal prominence, meter and named sections
+from the downbeats, and a sound-similarity embedding from Essentia's Discogs-EffNet model (CPU).
+
+Optional Phase 3 support (`stems_dir`) extracts intro/outro 2-stem clips (vocals + accompaniment) via Demucs.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,12 +20,14 @@ import numpy as np
 
 from . import music
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+STEM_SCHEMA_VERSION = 3
 SR = 44100
 HOME = Path(os.environ.get("DJANALYSIS_HOME", Path.home() / "hdd" / "djanalysis"))
 KEYFINDER = HOME / "keyfinder-pcm"
 EFFNET = HOME / "models" / "discogs-effnet-bs64-1.pb"
 BANDS = [(20, 150), (150, 2500), (2500, 16000)]  # low, mid, high
+STEM_WINDOW_SECONDS = 45.0
 
 
 def decode(path: Path, sr: int = SR) -> np.ndarray:
@@ -110,6 +116,119 @@ def band_energies(audio: np.ndarray, bars: list[tuple[float, float]]) -> np.ndar
     return out
 
 
+def vocal_ratios(
+    audio: np.ndarray,
+    bars: list[tuple[float, float]],
+    vocal_audio: np.ndarray | None = None,
+) -> list[float]:
+    """Per-bar 0..1 vocal prominence.
+
+    Uses exact Demucs vocal-stem RMS ratio when `vocal_audio` is provided; otherwise falls back to a fast
+    spectral vocal-band (300-3400 Hz) tonal-energy estimator with zero extra dependencies.
+    """
+    if not bars:
+        return []
+    out: list[float] = []
+    for a, b in bars:
+        i0, i1 = int(a * SR), int(b * SR)
+        seg = audio[i0:i1]
+        if len(seg) < 256:
+            out.append(0.0)
+            continue
+        full_rms = float(np.sqrt(np.mean(seg ** 2) + 1e-12))
+        if full_rms < 1e-4:
+            out.append(0.0)
+            continue
+        if vocal_audio is not None and i1 <= len(vocal_audio):
+            vseg = vocal_audio[i0:i1]
+            v_rms = float(np.sqrt(np.mean(vseg ** 2) + 1e-12))
+            ratio = min(1.0, max(0.0, v_rms / (full_rms + 1e-9)))
+            out.append(round(ratio, 3))
+            continue
+
+        # Spectral vocal-band (300-3400 Hz) prominence weighted by tonality (1 - spectral flatness),
+        # which separates pitched singing/melody from broadband percussion or noise.
+        spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)))) ** 2 + 1e-15
+        freqs = np.fft.rfftfreq(len(seg), 1 / SR)
+        vband = spec[(freqs >= 300) & (freqs <= 3400)]
+        total = float(np.sum(spec))
+        if len(vband) == 0 or total <= 0:
+            out.append(0.0)
+            continue
+        band_share = float(np.sum(vband)) / total
+        geom = float(np.exp(np.mean(np.log(vband))))
+        arith = float(np.mean(vband))
+        flatness = min(1.0, max(0.0, geom / (arith + 1e-15)))
+        tonality = 1.0 - flatness
+        score = min(1.0, max(0.0, band_share * tonality * 1.4))
+        out.append(round(score, 3))
+    return out
+
+
+def find_demucs() -> str | None:
+    """Locates the demucs CLI if installed (via DJANALYSIS_DEMUCS, PATH, or ~/code/demucs/bin/demucs)."""
+    if env := os.environ.get("DJANALYSIS_DEMUCS"):
+        return env if Path(env).exists() else None
+    if found := shutil.which("demucs"):
+        return found
+    local = Path.home() / "code" / "demucs" / "bin" / "demucs"
+    return str(local) if local.exists() else None
+
+
+def extract_intro_outro_stems(
+    path: Path,
+    duration: float,
+    dest_dir: Path,
+    window_sec: float = STEM_WINDOW_SECONDS,
+) -> tuple[dict | None, np.ndarray | None]:
+    """Extracts 44.1 kHz / 16-bit FLAC intro and outro 2-stem clips (vocals + accompaniment) using Demucs.
+
+    Returns (stem_metadata_dict, full_vocal_mono_array_or_None). Only intro (0..window) and outro
+    (duration-window..duration) windows are stored, keeping server disk usage ~1-2 MB per track.
+    """
+    demucs_bin = find_demucs()
+    if not demucs_bin or duration < 10:
+        return None, None
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    intro_end = round(min(window_sec, duration), 3)
+    outro_start = round(max(0.0, duration - window_sec), 3)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        subprocess.run(
+            [demucs_bin, "--two-stems", "vocals", "-n", "htdemucs", "-o", str(tmp_path), str(path)],
+            check=True, capture_output=True,
+        )
+        stem_dir = tmp_path / "htdemucs" / path.stem
+        vocals_wav = stem_dir / "vocals.wav"
+        inst_wav = stem_dir / "no_vocals.wav"
+        if not vocals_wav.exists() or not inst_wav.exists():
+            return None, None
+
+        parts: list[str] = []
+        clips = [
+            ("intro_vocals", vocals_wav, 0.0, intro_end),
+            ("intro_inst", inst_wav, 0.0, intro_end),
+            ("outro_vocals", vocals_wav, outro_start, duration - outro_start),
+            ("outro_inst", inst_wav, outro_start, duration - outro_start),
+        ]
+        for part, src, ss, dur in clips:
+            out_flac = dest_dir / f"{part}.flac"
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(src),
+                    "-ar", str(SR), "-sample_fmt", "s16", "-ac", "2",
+                    str(out_flac),
+                ],
+                check=True, capture_output=True,
+            )
+            parts.append(part)
+
+        vocal_mono = decode(vocals_wav, SR)
+        return {"intro_end": intro_end, "outro_start": outro_start, "parts": parts}, vocal_mono
+
+
 def loudness(audio: np.ndarray) -> float | None:
     import pyloudnorm
 
@@ -131,7 +250,7 @@ def embedding(models: Models, path: Path) -> list[float] | None:
     return [round(float(x), 5) for x in v]
 
 
-def analyse(models: Models, path: Path) -> dict:
+def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     audio = decode(path)
     duration = len(audio) / SR
     beats, downbeats = models.beats(audio, SR)
@@ -140,14 +259,27 @@ def analyse(models: Models, path: Path) -> dict:
     # Beatless: under one beat every four seconds, or beats that don't sit on a steady grid even over a few bars
     # (ambient, rubato). Those get long crossfades, never a beatmatched blend.
     beatless = grid is None or len(beats) < duration / 4 or grid["local_jitter"] > 0.025 or len(downbeats) < 4
+    bpb = music.beats_per_bar(beats, downbeats) if not beatless else 4
     bars = music.bars_from_downbeats(downbeats, duration) if not beatless else []
     energy = band_energies(audio, bars) if bars else np.zeros((0, len(BANDS) + 1))
     phrases = music.phrase_boundaries(energy) if len(bars) else []
 
-    return {
-        "schema": SCHEMA_VERSION,
+    stems_meta = None
+    vocal_audio = None
+    if stems_dir is not None and not beatless:
+        try:
+            stems_meta, vocal_audio = extract_intro_outro_stems(path, duration, stems_dir)
+        except subprocess.CalledProcessError:
+            stems_meta, vocal_audio = None, None
+
+    vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
+    sections = music.classify_sections(energy, phrases, vocals) if len(bars) else []
+
+    doc = {
+        "schema": STEM_SCHEMA_VERSION if stems_meta else SCHEMA_VERSION,
         "duration": round(duration, 3),
         "bpm": grid["bpm"] if grid else 0.0,
+        "beats_per_bar": bpb,
         # first_beat, local_jitter (s off a straight line over 32 beats), drift (s off one line for the whole
         # track), octave_switch_share (how often the tracker hopped between half and double time).
         "grid": grid,
@@ -158,7 +290,12 @@ def analyse(models: Models, path: Path) -> dict:
         "loudness_lufs": loudness(audio),
         "bar_energy_db": [[round(float(x), 2) for x in row] for row in energy],
         "bar_energy_bands": ["low", "mid", "high", "full"],
+        "bar_vocal_ratio": vocals,
         # Bar indices (into downbeats) where a section starts.
         "phrases": phrases,
+        "sections": sections,
         "embedding": embedding(models, path),
     }
+    if stems_meta:
+        doc["stems"] = stems_meta
+    return doc

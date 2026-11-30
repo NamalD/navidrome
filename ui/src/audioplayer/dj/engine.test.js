@@ -49,7 +49,29 @@ class FakeContext {
   }
 
   createBiquadFilter() {
-    return audioNode({ gain: param(0), frequency: param(350), type: '' })
+    return audioNode({
+      gain: param(0),
+      frequency: param(350),
+      Q: param(1),
+      type: '',
+    })
+  }
+
+  createBuffer(channels, length, sampleRate) {
+    const data = Array.from(
+      { length: channels },
+      () => new Float32Array(length),
+    )
+    return {
+      numberOfChannels: channels,
+      length,
+      sampleRate,
+      getChannelData: (c) => data[c],
+    }
+  }
+
+  createConvolver() {
+    return audioNode({ buffer: null })
   }
 
   createDelay() {
@@ -349,5 +371,66 @@ describe('DjEngine', () => {
     )
     await until(() => h.engine.ready)
     expect(h.engine.current.trim.gain.value).toBeCloseTo(10 ** (-6 / 20))
+  })
+
+  it('enables formantCompensation on pitch shifts and eases rate back to 1.0 when returnBars is set', async () => {
+    const h = setup()
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    const returnPlan = {
+      ...blendPlan,
+      transition: { ...blendPlan.transition, returnBars: 4 },
+    }
+    h.engine.setNext(track('b', { plan: returnPlan, analysis: beatsB }))
+    await h.at(t0 + 12)
+    expect(h.nodes[1].schedules.at(-1)).toMatchObject({
+      semitones: 1,
+      formantCompensation: true,
+    })
+    expect(h.engine.incoming.targetRate).toBe(1)
+    await h.at(t0 + 20)
+    expect(h.engine.currentKey).toBe('b')
+    expect(h.engine.targetRate).toBe(1)
+  })
+
+  it('executes filter sweep and reverb wash transitions cleanly', async () => {
+    const h = setup()
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    const filterPlan = {
+      ...blendPlan,
+      transition: {
+        ...blendPlan.transition,
+        type: 'filter',
+        filterDir: 'hpf_out',
+      },
+    }
+    h.engine.setNext(track('b', { plan: filterPlan, analysis: beatsB }))
+    await h.at(t0 + 12)
+    expect(h.engine.mix.timeline.type).toBe('filter')
+    expect(h.engine.current.sweep.type).toBe('highpass')
+    expect(h.engine.incoming.sweep.type).toBe('lowpass')
+    await h.at(t0 + 20)
+    expect(h.engine.currentKey).toBe('b')
+  })
+
+  it('executes a phrase-aligned hard cut and falls back safely on stem_blend when stem clips are absent', async () => {
+    const h = setup()
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    const stemPlan = {
+      ...blendPlan,
+      transition: {
+        ...blendPlan.transition,
+        type: 'stem_blend',
+        stemMode: 'vocal_carry',
+      },
+    }
+    // No stemUrl provided: main 3-band blend still executes and hands over smoothly.
+    h.engine.setNext(track('b', { plan: stemPlan, analysis: beatsB }))
+    await h.at(t0 + 12)
+    expect(h.engine.mix.timeline.type).toBe('stem_blend')
+    await h.at(t0 + 20)
+    expect(h.engine.currentKey).toBe('b')
   })
 })

@@ -8,12 +8,12 @@
 //
 // A programmed song keeps one tempo for a minute or more, so for each song a straight grid is fitted through
 // the beats around the blend, by the phase most of them agree on; beats off it (strays, a stretch on the
-// off-beat) are left out. Most downbeats then say which grid beats start bars. The incoming deck plays at the
-// rate that makes its grid's period match the playing song's, from its bar start nearest the plan's start, at
-// the playing song's bar start nearest the plan's.
+// off-beat) are left out. Most downbeats then say which grid beats start bars (supporting 4/4, 3/4, 6/8 via
+// `beatsPerBar`). The incoming deck plays at the rate that makes its grid's period match the playing song's,
+// from its bar start nearest the plan's start, at the playing song's bar start nearest the plan's.
 //
-// Beats are placed on the grid by their distance in periods, not counted, since the tracker now and then
-// misses one or adds one.
+// After the handover (`endAt`), when `returnBars > 0`, stepped bar-spaced segments ease B's rate smoothly back
+// towards 1.0 so the song plays at its recorded tempo once A is gone.
 
 const SNAP = 0.2 // of a beat: how far off the grid a detected beat may be and still count
 const MAX_SNAP = 0.08 // seconds a transition point may be from a detected beat
@@ -83,9 +83,6 @@ export const fitGrid = (beats, from, to) => {
   const sel = beats.filter((b) => b >= from && b <= to)
   if (sel.length < 8) return null
   const period0 = median(sel.slice(1).map((b, i) => b - sel[i]))
-  // The gaps are whole frames (20 ms), so the first period can be a few percent off: fit near the anchor first
-  // and widen, so the grid never strays far enough to lose the beats. Anchors are spread through the stretch
-  // and the grid most beats sit on wins, so a stretch on the off-beat is outvoted.
   let best = null
   for (let a = 0; a < ANCHORS; a++) {
     const anchor = sel[Math.round((a * (sel.length - 1)) / (ANCHORS - 1))]
@@ -96,8 +93,6 @@ export const fitGrid = (beats, from, to) => {
     }
     if (g && (!best || g.n > best.n)) best = g
   }
-  // A third of the beats is enough: where the tracker sat on the off-beat, its beats are off this grid by half
-  // a beat, though the period is the same.
   if (!best || best.n < Math.max(12, sel.length / 3)) return null
   let sq = 0
   for (const b of sel) {
@@ -111,25 +106,28 @@ export const fitGrid = (beats, from, to) => {
 // The grid's beat nearest song time `t`.
 export const gridBeat = (g, t) => timeAt(g, indexOf(g, t))
 
-// Which grid indices (mod 4) start bars, by the downbeats between `from` and `to` that sit on the grid; null
-// when none do.
-export const barPhase = (g, downbeats, from, to) => {
-  const votes = [0, 0, 0, 0]
+// Which grid indices (mod beatsPerBar) start bars, by the downbeats between `from` and `to` that sit on the grid;
+// null when none do.
+export const barPhase = (g, downbeats, from, to, beatsPerBar = 4) => {
+  const m = Math.max(2, Math.round(beatsPerBar || 4))
+  const votes = new Array(m).fill(0)
   for (const d of downbeats ?? []) {
     if (d < from || d > to || offGrid(g, d) > SNAP * g.period) continue
-    votes[((indexOf(g, d) % 4) + 4) % 4]++
+    votes[((indexOf(g, d) % m) + m) % m]++
   }
   const most = Math.max(...votes)
   return most > 0 ? votes.indexOf(most) : null
 }
 
 // The grid's bar start nearest song time `t` (its beat nearest `t` when the bars aren't known).
-export const barStart = (g, phase, t) => {
+export const barStart = (g, phase, t, beatsPerBar = 4) => {
+  const m = Math.max(2, Math.round(beatsPerBar || 4))
   const k = indexOf(g, t)
   if (phase === null) return timeAt(g, k)
+  const half = Math.ceil(m / 2)
   let best = null
-  for (let j = k - 2; j <= k + 2; j++) {
-    if (((j % 4) + 4) % 4 !== phase) continue
+  for (let j = k - half; j <= k + half; j++) {
+    if (((j % m) + m) % m !== phase) continue
     if (
       best === null ||
       Math.abs(timeAt(g, j) - t) < Math.abs(timeAt(g, best) - t)
@@ -139,14 +137,35 @@ export const barStart = (g, phase, t) => {
   return timeAt(g, best)
 }
 
+// Builds stepped bar-spaced segments easing B's playback rate from `startRate` smoothly back to `1.0`
+// over `returnBars` bars starting at context time `tStart` and song time `inStart`.
+export const tempoReturnSegments = ({
+  tStart,
+  inStart,
+  startRate,
+  barPeriod,
+  returnBars,
+}) => {
+  const steps = Math.max(1, Math.round(returnBars))
+  const segs = []
+  let t = tStart
+  let input = inStart
+  for (let i = 1; i <= steps; i++) {
+    const frac = i / steps
+    const r = i === steps ? 1 : startRate + (1 - startRate) * frac
+    segs.push({ t, input, rate: r })
+    if (i < steps) {
+      const dur = barPeriod / r
+      t += dur
+      input += barPeriod
+    }
+  }
+  return segs
+}
+
 // Returns [{ t, input, rate }]: from context time t the incoming deck plays from song time `input` at `rate`;
-// the last entry, at `endAt`, carries on at `rateB`; and `lock` ({ a, b }: each grid, the beats on it, its
-// indices (mod 4) that start bars, and how far each start point moved from the plan's). Or null when the beats don't allow it (the transition points not on
-// beats, no steady grid in either song, or tempos that don't pair up), and the plan stands.
-//
-// aBeats/bBeats, aDownbeats/bDownbeats: from the analyses (song seconds); outStart/inStart: the plan's
-// downbeats in each; endAt: context time the blend ends; aTimeOf: song time in A -> context time;
-// rateA/rateB: the decks' planned rates.
+// after `endAt`, either carries on at `rateB` (when returnBars === 0) or eases back to `1.0` over `returnBars`
+// bars; plus `lock` ({ a, b }) and optional `loopA` ({ start, end }) snapped onto A's grid.
 export const beatWarp = ({
   aBeats,
   bBeats,
@@ -158,6 +177,9 @@ export const beatWarp = ({
   aTimeOf,
   rateA,
   rateB,
+  beatsPerBar = 4,
+  returnBars = 0,
+  loopOut = null,
 }) => {
   if (!(aBeats?.length >= 8) || !(bBeats?.length >= 8)) return null
   if (Math.abs(aBeats[nearestIndex(aBeats, outStart)] - outStart) > MAX_SNAP) {
@@ -166,6 +188,7 @@ export const beatWarp = ({
   if (Math.abs(bBeats[nearestIndex(bBeats, inStart)] - inStart) > MAX_SNAP) {
     return null
   }
+  const bpb = Math.max(2, Math.round(beatsPerBar || 4))
   const span = endAt - aTimeOf(outStart) // context seconds of blend
   const roughA = periodNear(aBeats, outStart)
   const roughB = periodNear(bBeats, inStart)
@@ -188,18 +211,38 @@ export const beatWarp = ({
   const rate = (gb.period * ratio) / heardA
   if (!(Math.abs(rate / rateB - 1) <= MAX_BEND)) return null
 
-  const barA = barPhase(ga, aDownbeats, aFrom, aTo)
-  const barB = barPhase(gb, bDownbeats, bFrom, bTo)
-  const beatA = barStart(ga, barA, outStart)
-  const beatB = barStart(gb, barB, inStart)
+  const barA = barPhase(ga, aDownbeats, aFrom, aTo, bpb)
+  const barB = barPhase(gb, bDownbeats, bFrom, bTo, bpb)
+  const beatA = barStart(ga, barA, outStart, bpb)
+  const beatB = barStart(gb, barB, inStart, bpb)
   const t = aTimeOf(beatA)
-  const out = [
-    { t, input: beatB, rate },
-    { t: endAt, input: beatB + (endAt - t) * rate, rate: rateB },
-  ]
+  const inAtEnd = beatB + (endAt - t) * rate
+
+  const out = [{ t, input: beatB, rate }]
+  if (returnBars > 0 && Math.abs(rate - 1) > 0.005) {
+    out.push(
+      ...tempoReturnSegments({
+        tStart: endAt,
+        inStart: inAtEnd,
+        startRate: rate,
+        barPeriod: gb.period * bpb,
+        returnBars,
+      }),
+    )
+  } else {
+    out.push({ t: endAt, input: inAtEnd, rate: rateB })
+  }
+
   out.lock = {
     a: { n: ga.n, moved: beatA - outStart, grid: ga, bar: barA },
     b: { n: gb.n, moved: beatB - inStart, grid: gb, bar: barB },
+  }
+  if (loopOut && loopOut.end > loopOut.start) {
+    const ls = barStart(ga, barA, loopOut.start, bpb)
+    const le = barStart(ga, barA, loopOut.end, bpb)
+    if (le > ls + ga.period) {
+      out.loopA = { start: ls, end: le, at: aTimeOf(ls) }
+    }
   }
   return out
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import { DjEngine } from './engine'
 import { attachGaplessFacade } from '../gapless/mediaFacade'
@@ -14,9 +14,11 @@ import { fetchTranscodeDecision } from '../../transcode/fetchDecision'
 import { httpClient } from '../../dataProvider'
 import { REST_URL } from '../../consts'
 import subsonic from '../../subsonic'
-import { addTracks, setDjMode, setTrack } from '../../actions'
+import { addTracks, setDjMode, setTrack, syncQueue } from '../../actions'
 import { processSongsForPlayback } from '../../common/playbackActions'
 import { fetchContinuation } from '../useEndlessPlay'
+
+const LOOKAHEAD_TARGET = 3 // keep 3 planned tracks ahead in endless DJ mode
 
 export const isDjSupported = () =>
   isGaplessSupported() && typeof window.AudioWorkletNode === 'function'
@@ -70,6 +72,9 @@ export const fetchAnalysis = (id) => {
   return analyses.get(id)
 }
 
+export const djStemUrl = (id, part) =>
+  `${REST_URL}/dj/stems/${encodeURIComponent(id)}/${encodeURIComponent(part)}`
+
 // Asks the planner how to leave `current`: into a song of its choosing, or into `next` when given. Resolves to
 // the plan (with `from` set to `current`), or null when there is none (a song not analysed, nothing left).
 export const fetchPlan = async ({
@@ -79,6 +84,7 @@ export const fetchPlan = async ({
   semitones = 0,
   exclude = [],
   history = [],
+  lastTransition = '',
 }) => {
   const params = new URLSearchParams({
     current,
@@ -88,9 +94,57 @@ export const fetchPlan = async ({
   if (next) params.set('next', next)
   if (exclude.length) params.set('exclude', exclude.join(','))
   if (history.length) params.set('history', history.slice(-5).join(','))
+  if (lastTransition) params.set('lastTransition', lastTransition)
   try {
     const { json } = await httpClient(`${REST_URL}/dj/next?${params}`)
     return { ...json, from: current }
+  } catch {
+    return null
+  }
+}
+
+// Plans `count` upcoming tracks via multi-step beam search along the energy wave.
+export const fetchSet = async ({
+  current,
+  count = LOOKAHEAD_TARGET,
+  rate = 1,
+  semitones = 0,
+  step = 0,
+  exclude = [],
+  history = [],
+  lastTransition = '',
+}) => {
+  const params = new URLSearchParams({
+    current,
+    count: String(count),
+    rate: String(rate),
+    semitones: String(semitones),
+    step: String(step),
+  })
+  if (exclude.length) params.set('exclude', exclude.join(','))
+  if (history.length) params.set('history', history.slice(-6).join(','))
+  if (lastTransition) params.set('lastTransition', lastTransition)
+  try {
+    const { json } = await httpClient(`${REST_URL}/dj/set?${params}`)
+    return Array.isArray(json?.tracks) ? json.tracks : null
+  } catch {
+    return null
+  }
+}
+
+// Reorders `trackIds` into the smoothest DJ set ("Smart DJ Order"), pinning `currentId` at index 0 if given.
+export const fetchSequence = async ({
+  trackIds,
+  currentId = '',
+  rate = 1,
+  semitones = 0,
+}) => {
+  try {
+    const { json } = await httpClient(`${REST_URL}/dj/sequence`, {
+      method: 'POST',
+      body: JSON.stringify({ trackIds, currentId, rate, semitones }),
+    })
+    return json
   } catch {
     return null
   }
@@ -108,6 +162,7 @@ const planKey = (from, to) => `${from}>${to}`
 const trackFor = (item, plan) => ({
   key: item.trackId,
   url: () => djDecisions.resolveStreamUrl(item.trackId),
+  stemUrl: (part) => djStemUrl(item.trackId, part),
   gain: 1,
   duration: item.duration,
   analysis: () => fetchAnalysis(item.trackId),
@@ -115,15 +170,15 @@ const trackFor = (item, plan) => ({
 })
 
 // "Start DJ mix" on a song (a song list record): a new queue of just that song, played in DJ mode, so the mixer
-// picks every next one.
+// plans a rolling multi-track set from it.
 export const startDjMix = (dispatch, record) => {
   dispatch(setDjMode(true))
   dispatch(setTrack(record))
 }
 
-// While `enabled`, songs play through the DJ mixer (engine.js) behind the player's <audio> element, and the
-// session keeps the queue one song ahead: when the playing song is the last, it asks the planner for the next
-// and adds it; when the user queued one, it asks for the transition into that. Returns whether it is on.
+// While `enabled`, songs play through the DJ mixer (engine.js) behind the player's <audio> element.
+// In endless mode it keeps a rolling 3-track lookahead via GET /api/dj/set; for user-queued tracks it plans
+// transitions cleanly and exposes `smartOrderQueue` (POST /api/dj/sequence) for one-click Smart DJ Order.
 export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const dispatch = useDispatch()
   const engineRef = useRef(null)
@@ -131,7 +186,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   latest.current = playerState
   const plans = useRef(new Map())
   const picking = useRef(new Set())
+  const autoExtended = useRef(false)
+  const lastTransition = useRef('')
   const [plansVersion, setPlansVersion] = useState(0)
+  const [sequencing, setSequencing] = useState(false)
   const mounted = useRef(true)
   useEffect(
     () => () => {
@@ -144,9 +202,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const active = wanted && decodes === true
 
   // Where playback was before the engines swap (read during render, before the old one detaches), so the new
-  // one carries on from there. Wanting the mixer and having it can be renders apart (the FLAC check above), and
-  // the player lets go of the gapless engine on the first, so it's read on the first change and kept until
-  // the swap.
+  // one carries on from there.
   const snapshot = useRef(null)
   const wasActive = useRef(active)
   const seen = useRef({ wanted, active })
@@ -200,7 +256,6 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   // After switching engines, carry on where the last one was.
   useEffect(() => {
     if (wasActive.current === active) {
-      // Turned off again before the mixer came on: nothing swapped.
       if (!wanted) snapshot.current = null
       return
     }
@@ -218,8 +273,9 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       audioInstance.addEventListener('loadedmetadata', resume, { once: true })
   }, [active, wanted, audioInstance])
 
-  // Keep the next song lined up, with its transition.
+  // Keep the next song(s) lined up with transitions.
   const current = playerState.current
+  const queueLen = playerState.queue?.length || 0
   const next = active ? nextQueueItem(playerState) : null
   const currentId = current?.isRadio ? null : current?.trackId
   const nextId = next?.trackId
@@ -253,50 +309,104 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     const ps = latest.current
     const index = ps.queue.findIndex((i) => i.uuid === ps.current?.uuid)
     const history = ps.queue.slice(0, Math.max(0, index)).map((i) => i.trackId)
+    const remainingAhead = index >= 0 ? ps.queue.length - 1 - index : 0
+    const settledRate = engine.currentKey === currentId ? engine.targetRate : 1
+    const curSemis =
+      engine.currentKey === currentId ? engine.currentSemitones : 0
+
     const request = {
       current: currentId,
-      rate: engine.currentKey === currentId ? engine.currentRate : 1,
-      semitones: engine.currentKey === currentId ? engine.currentSemitones : 0,
+      rate: settledRate,
+      semitones: curSemis,
       exclude: ps.queue.map((i) => i.trackId),
       history,
+      lastTransition: lastTransition.current,
     }
+
     if (nextId) {
       const key = planKey(currentId, nextId)
       const known = plans.current.has(key)
-      engine.setNext(trackFor(next, plans.current.get(key)))
-      if (known) return
-      plans.current.set(key, null)
-      setPlanningKey(key)
-      fetchPlan({ ...request, next: nextId }).then((plan) => {
-        plans.current.set(key, plan)
-        if (mounted.current) {
-          setPlanningKey((cur) => (cur === key ? null : cur))
-          setPlansVersion((v) => v + 1)
-        }
-      })
-      return
+      const existingPlan = plans.current.get(key)
+      engine.setNext(trackFor(next, existingPlan))
+      if (existingPlan?.transition?.type) {
+        lastTransition.current = existingPlan.transition.type
+      }
+      if (!known) {
+        plans.current.set(key, null)
+        setPlanningKey(key)
+        fetchPlan({ ...request, next: nextId }).then((plan) => {
+          plans.current.set(key, plan)
+          if (plan?.transition?.type) {
+            lastTransition.current = plan.transition.type
+          }
+          if (mounted.current) {
+            setPlanningKey((cur) => (cur === key ? null : cur))
+            setPlansVersion((v) => v + 1)
+          }
+        })
+      }
+    } else {
+      engine.setNext(null)
     }
 
-    engine.setNext(null)
+    // Endless DJ rolling lookahead: when queue reaches the end (or an auto-extended queue drops below
+    // LOOKAHEAD_TARGET upcoming songs), plan the next batch via GET /api/dj/set.
     const { mode } = ps
     if (mode === 'singleLoop' || mode === 'shufflePlay') return
-    const currentUuid = ps.current?.uuid
-    if (!currentUuid || picking.current.has(currentUuid)) return
-    picking.current.add(currentUuid)
-    setPickingUuid(currentUuid)
-    fetchPlan(request)
-      .then(async (plan) => {
-        let song
-        if (plan) {
-          song = await fetchSong(plan.songId)
-          plans.current.set(planKey(currentId, plan.songId), plan)
-        } else {
-          // The playing song isn't analysed (or nothing fits): carry on with a similar song, played after it.
-          ;[song] = await fetchContinuation(currentId, request.exclude, 1)
+    const needsBatch =
+      !nextId || (autoExtended.current && remainingAhead < LOOKAHEAD_TARGET)
+    if (!needsBatch) return
+
+    const anchorItem = ps.queue[ps.queue.length - 1]
+    const anchorKey = `${anchorItem?.uuid || current?.uuid}:${remainingAhead}`
+    if (!anchorItem?.trackId || picking.current.has(anchorKey)) return
+    picking.current.add(anchorKey)
+    if (!nextId) setPickingUuid(ps.current?.uuid || null)
+
+    const countNeeded = Math.max(1, LOOKAHEAD_TARGET - remainingAhead)
+    const tailHistory = ps.queue
+      .slice(0, Math.max(0, ps.queue.length - 1))
+      .map((i) => i.trackId)
+
+    fetchSet({
+      current: anchorItem.trackId,
+      count: countNeeded,
+      rate: anchorItem.trackId === currentId ? settledRate : 1,
+      semitones: anchorItem.trackId === currentId ? curSemis : 0,
+      step: Math.max(0, ps.queue.length - 1),
+      exclude: ps.queue.map((i) => i.trackId),
+      history: tailHistory,
+      lastTransition: lastTransition.current,
+    })
+      .then(async (tracks) => {
+        if (tracks && tracks.length > 0) {
+          const songs = await Promise.all(
+            tracks.map((p) => fetchSong(p.songId).catch(() => null)),
+          )
+          const validSongs = []
+          let prevId = anchorItem.trackId
+          for (let i = 0; i < tracks.length; i++) {
+            if (!songs[i]) break
+            validSongs.push(songs[i])
+            const p = { ...tracks[i], from: prevId }
+            plans.current.set(planKey(prevId, p.songId), p)
+            prevId = p.songId
+          }
+          if (validSongs.length > 0 && mounted.current) {
+            autoExtended.current = true
+            const { songData, ids } = processSongsForPlayback(validSongs)
+            dispatch(addTracks(songData, ids))
+            setPlansVersion((v) => v + 1)
+            return
+          }
         }
-        if (!song || !mounted.current) return
-        const { songData, ids } = processSongsForPlayback([song])
-        dispatch(addTracks(songData, ids))
+        // Fallback when playing song isn't analysed (or nothing fits): pick 1 similar song.
+        if (!nextId) {
+          const [song] = await fetchContinuation(currentId, request.exclude, 1)
+          if (!song || !mounted.current) return
+          const { songData, ids } = processSongsForPlayback([song])
+          dispatch(addTracks(songData, ids))
+        }
       })
       .catch((e) => {
         // eslint-disable-next-line no-console
@@ -304,12 +414,86 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       })
       .finally(() => {
         if (mounted.current) {
-          setPickingUuid((cur) => (cur === currentUuid ? null : cur))
+          setPickingUuid((cur) => (cur === ps.current?.uuid ? null : cur))
         }
       })
-    // `next` is read through nextId; plansVersion re-runs it when a plan arrives.
+    // `next` is read through nextId; queueLen and plansVersion re-run when tracks or plans arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId, nextId, plansVersion, active, dispatch])
+  }, [currentId, nextId, queueLen, plansVersion, active, dispatch])
+
+  // Smart DJ Order: reorders upcoming queue items for optimal harmonic/tempo/energy flow while keeping
+  // the currently playing song uninterrupted.
+  const smartOrderQueue = useCallback(async () => {
+    const ps = latest.current
+    const queue = Array.isArray(ps?.queue) ? ps.queue : []
+    if (queue.length < 3 || sequencing) return false
+    const idx = queue.findIndex((i) => i.uuid === ps.current?.uuid)
+    const activeIdx = idx >= 0 ? idx : 0
+    const past = queue.slice(0, activeIdx)
+    const tail = queue.slice(activeIdx)
+    if (tail.length < 3) return false
+
+    const engine = engineRef.current
+    const currentTrack = tail[0]
+    setSequencing(true)
+    try {
+      const res = await fetchSequence({
+        trackIds: tail.map((i) => i.trackId),
+        currentId: currentTrack?.trackId || '',
+        rate:
+          engine && engine.currentKey === currentTrack?.trackId
+            ? engine.targetRate
+            : 1,
+        semitones:
+          engine && engine.currentKey === currentTrack?.trackId
+            ? engine.currentSemitones
+            : 0,
+      })
+      if (!res || !Array.isArray(res.trackIds) || !mounted.current) return false
+
+      // Reconstruct ordered queue items matching res.trackIds (preserving uuids and metadata).
+      const buckets = new Map()
+      for (const item of tail) {
+        if (!buckets.has(item.trackId)) buckets.set(item.trackId, [])
+        buckets.get(item.trackId).push(item)
+      }
+      const reorderedTail = []
+      for (const id of res.trackIds) {
+        const list = buckets.get(id)
+        if (list && list.length > 0) {
+          reorderedTail.push(list.shift())
+        }
+      }
+      for (const leftover of buckets.values()) {
+        reorderedTail.push(...leftover)
+      }
+
+      if (Array.isArray(res.plans)) {
+        for (const pair of res.plans) {
+          plans.current.set(planKey(pair.from, pair.to), {
+            from: pair.from,
+            songId: pair.to,
+            transition: pair.transition,
+            score: pair.score,
+          })
+        }
+      }
+      const nextQueue = [...past, ...reorderedTail]
+      dispatch(syncQueue(ps.current || reorderedTail[0] || {}, nextQueue))
+      setPlansVersion((v) => v + 1)
+      return true
+    } finally {
+      if (mounted.current) setSequencing(false)
+    }
+  }, [dispatch, sequencing])
+
+  const planForPair = useCallback(
+    (fromId, toId) => {
+      if (!fromId || !toId || plansVersion < 0) return null
+      return plans.current.get(planKey(fromId, toId)) || null
+    },
+    [plansVersion],
+  )
 
   const activePlanKey = currentId && nextId ? planKey(currentId, nextId) : null
   const planKnown = Boolean(
@@ -353,7 +537,20 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       nextItem: next,
       transition,
       currentBpm,
+      sequencing,
+      planForPair,
+      smartOrderQueue,
     }),
-    [enabled, active, status, next, transition, currentBpm],
+    [
+      enabled,
+      active,
+      status,
+      next,
+      transition,
+      currentBpm,
+      sequencing,
+      planForPair,
+      smartOrderQueue,
+    ],
   )
 }

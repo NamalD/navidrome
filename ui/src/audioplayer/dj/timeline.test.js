@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   BASS_CUT_DB,
+  FILTER_BYPASS_HPF,
+  FILTER_BYPASS_LPF,
+  HIGH_CUT_DB,
+  MID_CARVE_DB,
   TARGET_LUFS,
+  applyExpLane,
   applyLane,
   levelFor,
   transitionTimeline,
@@ -91,6 +96,97 @@ describe('transitionTimeline', () => {
     expect(tl.b.startAt).toBe(22)
     expect(valueAt(tl.b.fader, 22.1)).toBe(1)
     expect(valueAt(tl.a.feedback, 24)).toBe(0)
+  })
+
+  it('includes 3-band EQ mid carve and high-shelf handoff on blends', () => {
+    const tl = transitionTimeline(blend, { outStartAt: 50, rateA: 1 })
+    expect(valueAt(tl.a.mid, 50)).toBe(0)
+    expect(valueAt(tl.a.mid, 66)).toBe(MID_CARVE_DB)
+    expect(valueAt(tl.b.mid, 50)).toBe(MID_CARVE_DB)
+    expect(valueAt(tl.b.mid, 74)).toBe(0)
+    expect(valueAt(tl.a.high, 82)).toBe(HIGH_CUT_DB)
+    expect(valueAt(tl.b.high, 50)).toBe(HIGH_CUT_DB)
+    expect(valueAt(tl.b.high, 66)).toBe(0)
+  })
+
+  it('sweeps HPF out on A and opens LPF on B for filter transitions', () => {
+    const tl = transitionTimeline(
+      { ...blend, type: 'filter', filterDir: 'hpf_out' },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(tl.a.sweepType).toBe('highpass')
+    expect(tl.a.sweepFreq[0][1]).toBe(FILTER_BYPASS_HPF)
+    expect(tl.a.sweepFreq.at(-1)[1]).toBeGreaterThan(2000)
+    expect(tl.b.sweepType).toBe('lowpass')
+    expect(tl.b.sweepFreq.at(-1)[1]).toBe(FILTER_BYPASS_LPF)
+  })
+
+  it('washes A into reverb and enters B cleanly at native rate/key for reverb transitions', () => {
+    const tl = transitionTimeline(
+      {
+        type: 'reverb',
+        outStart: 100,
+        outEnd: 104,
+        inStart: 0.5,
+        bars: 2,
+        beatsPerBar: 4,
+        rate: 1.05,
+        semitones: 1,
+        reverbSeconds: 3.5,
+      },
+      { outStartAt: 20, rateA: 1 },
+    )
+    expect(tl.b.rate).toBe(1)
+    expect(tl.b.semitones).toBe(0)
+    expect(tl.a.reverbSend.some(([, v]) => v > 0.5)).toBe(true)
+    expect(valueAt(tl.a.fader, 22)).toBe(0)
+    expect(tl.b.startAt).toBe(22)
+  })
+
+  it('executes phrase-aligned hard cuts with a short de-click swap', () => {
+    const tl = transitionTimeline(
+      { type: 'cut', outStart: 100, outEnd: 100, inStart: 8, rate: 1 },
+      { outStartAt: 40, rateA: 1 },
+    )
+    expect(tl.b.startAt).toBe(40)
+    expect(tl.endAt).toBeCloseTo(40.03)
+    expect(valueAt(tl.a.fader, 40.03)).toBe(0)
+    expect(valueAt(tl.b.fader, 40.03)).toBe(1)
+  })
+
+  it('generates vocal_carry and vocal_mute stem lanes for stem_blend', () => {
+    const carry = transitionTimeline(
+      { ...blend, type: 'stem_blend', stemMode: 'vocal_carry' },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(valueAt(carry.stems.aVocals, 70)).toBe(1)
+    expect(valueAt(carry.stems.aInst, 66)).toBeCloseTo(0)
+
+    const mute = transitionTimeline(
+      { ...blend, type: 'stem_blend', stemMode: 'vocal_mute' },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(valueAt(mute.stems.aVocals, 60)).toBe(0)
+  })
+})
+
+describe('applyExpLane', () => {
+  it('uses exponentialRampToValueAtTime clamped to >= 20 Hz', () => {
+    const calls = []
+    const param = {
+      cancelScheduledValues: (t) => calls.push(['cancel', t]),
+      setValueAtTime: (v, t) => calls.push(['set', v, t]),
+      exponentialRampToValueAtTime: (v, t) => calls.push(['exp', v, t]),
+    }
+    applyExpLane(param, [
+      [1, 10],
+      [5, 2400],
+    ])
+    expect(calls).toEqual([
+      ['cancel', 1],
+      ['set', 20, 1],
+      ['exp', 2400, 5],
+    ])
   })
 })
 

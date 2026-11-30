@@ -7,6 +7,8 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,12 +22,25 @@ import (
 // maxDJAnalysisSize bounds an uploaded analysis. A typical one is 30-60 KB (beats, bars, a 1280-number embedding).
 const maxDJAnalysisSize = 4 << 20
 
+// maxDJStemSize bounds one intro/outro stem clip (45 s of 44.1 kHz / 16-bit FLAC is typically 1-8 MB).
+const maxDJStemSize = 16 << 20
+
+const maxSequenceTracks = 500
+
+var validStemParts = map[string]bool{
+	"intro_vocals": true,
+	"intro_inst":   true,
+	"outro_vocals": true,
+	"outro_inst":   true,
+}
+
 // addDJUploadRoute adds the endpoints contrib/djanalysis uploads through. They sit outside the user login and
 // take conf.Server.DJ.UploadKey as a bearer token instead, so the desktop tool needs no admin account. Without
 // a key they don't exist.
 //
-//	GET /dj/upload       {"<song id>": "<sha256 of the stored analysis>", ...}
-//	PUT /dj/upload/{id}  the analysis JSON for song id
+//	GET /dj/upload                  {"<song id>": "<sha256 of the stored analysis>", ...}
+//	PUT /dj/upload/{id}             the analysis JSON for song id
+//	PUT /dj/upload/{id}/stems/{part} optional intro/outro FLAC stem clip (Phase 3)
 func (api *Router) addDJUploadRoute(r chi.Router) {
 	if conf.Server.DJ.UploadKey == "" {
 		return
@@ -33,29 +48,36 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 	r.With(djUploadKeyMiddleware).Route("/dj/upload", func(r chi.Router) {
 		r.Get("/", api.getDJChecksums)
 		r.Put("/{id}", api.putDJAnalysis)
+		r.Put("/{id}/stems/{part}", api.putDJStem)
 	})
 }
 
-// addDJAnalysisRoute adds the endpoints the web player mixes with: a song's analysis, without the embedding
-// (only the planner needs it), and the planner's choice of what to play next.
+// addDJAnalysisRoute adds the endpoints the web player mixes with: a song's analysis (without the embedding),
+// single-step and multi-track rolling set planning, Smart DJ Order playlist/queue sequencing, and optional
+// intro/outro stem streaming.
 //
-//	GET /dj/analysis/{id}
-//	GET /dj/next?current=<id>&rate=<playback rate>&semitones=<n>&exclude=<id>...&history=<id>...[&next=<id>]
-//
-// With `next` it plans the transition into that song (one the user queued) instead of choosing one.
+//	GET  /dj/analysis/{id}
+//	GET  /dj/next?current=<id>&rate=<rate>&semitones=<n>&exclude=<id>...&history=<id>...[&next=<id>][&lastTransition=<t>]
+//	GET  /dj/set?current=<id>&count=<n>&rate=<rate>&semitones=<n>&step=<n>&exclude=<id>...&history=<id>...
+//	POST /dj/sequence
+//	GET  /dj/stems/{id}/{part}
 func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Get("/dj/analysis/{id}", api.getDJAnalysis)
 	r.Get("/dj/next", api.getDJNext)
+	r.Get("/dj/set", api.getDJSet)
+	r.Post("/dj/sequence", api.postDJSequence)
+	r.Get("/dj/stems/{id}/{part}", api.getDJStem)
 }
 
 func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
 	req := djmix.Request{
-		Current: q.Get("current"),
-		Rate:    1,
-		Exclude: splitIDs(q["exclude"]),
-		History: splitIDs(q["history"]),
+		Current:        q.Get("current"),
+		Rate:           1,
+		Exclude:        splitIDs(q["exclude"]),
+		History:        splitIDs(q["history"]),
+		LastTransition: q.Get("lastTransition"),
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
@@ -99,6 +121,124 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 	} else {
 		plan, err = djmix.Choose(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
 	}
+	writePlanErrorOrJSON(w, r, plan, err)
+}
+
+func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	q := r.URL.Query()
+	req := djmix.SetRequest{
+		Current:        q.Get("current"),
+		Rate:           1,
+		Count:          4,
+		Exclude:        splitIDs(q["exclude"]),
+		History:        splitIDs(q["history"]),
+		LastTransition: q.Get("lastTransition"),
+	}
+	if req.Current == "" {
+		http.Error(w, "current is required", http.StatusBadRequest)
+		return
+	}
+	if v := q.Get("rate"); v != "" {
+		rate, err := strconv.ParseFloat(v, 64)
+		if err != nil || rate <= 0 || rate > 4 {
+			http.Error(w, "bad rate", http.StatusBadRequest)
+			return
+		}
+		req.Rate = rate
+	}
+	if v := q.Get("semitones"); v != "" {
+		semis, err := strconv.Atoi(v)
+		if err != nil || semis < -12 || semis > 12 {
+			http.Error(w, "bad semitones", http.StatusBadRequest)
+			return
+		}
+		req.Semitones = semis
+	}
+	if v := q.Get("count"); v != "" {
+		count, err := strconv.Atoi(v)
+		if err != nil || count < 1 || count > 10 {
+			http.Error(w, "bad count", http.StatusBadRequest)
+			return
+		}
+		req.Count = count
+	}
+	if v := q.Get("step"); v != "" {
+		step, err := strconv.Atoi(v)
+		if err != nil || step < 0 {
+			http.Error(w, "bad step", http.StatusBadRequest)
+			return
+		}
+		req.Step = step
+	}
+	songs, err := api.djLibrary.Songs(ctx)
+	if err != nil {
+		log.Error(ctx, "Error loading DJ analyses", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	mf := api.ds.MediaFile(ctx)
+	allowed := func(id string) bool {
+		m, err := mf.Get(id)
+		return err == nil && !m.Missing
+	}
+	set, err := djmix.PlanSet(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
+	writePlanErrorOrJSON(w, r, set, err)
+}
+
+func (api *Router) postDJSequence(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	body, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
+	if err != nil || len(body) > 1<<20 {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	var req djmix.SequenceRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if len(req.TrackIDs) == 0 {
+		http.Error(w, "trackIds is required", http.StatusBadRequest)
+		return
+	}
+	if len(req.TrackIDs) > maxSequenceTracks {
+		http.Error(w, "too many tracks", http.StatusBadRequest)
+		return
+	}
+	if req.Rate < 0 || req.Rate > 4 {
+		http.Error(w, "bad rate", http.StatusBadRequest)
+		return
+	}
+	if req.Semitones < -12 || req.Semitones > 12 {
+		http.Error(w, "bad semitones", http.StatusBadRequest)
+		return
+	}
+	songs, err := api.djLibrary.Songs(ctx)
+	if err != nil {
+		log.Error(ctx, "Error loading DJ analyses", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	// Filter to songs visible to this user.
+	mf := api.ds.MediaFile(ctx)
+	visible := make([]string, 0, len(req.TrackIDs))
+	for _, id := range req.TrackIDs {
+		if m, err := mf.Get(id); err == nil && !m.Missing {
+			visible = append(visible, id)
+		}
+	}
+	req.TrackIDs = visible
+	res, err := djmix.Sequence(songs, req)
+	if err != nil {
+		log.Error(ctx, "Error sequencing DJ tracks", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, r, res)
+}
+
+func writePlanErrorOrJSON(w http.ResponseWriter, r *http.Request, payload any, err error) {
 	switch {
 	case errors.Is(err, djmix.ErrNextNotAnalysed):
 		http.Error(w, "The next song has not been analysed", http.StatusNotFound)
@@ -110,11 +250,99 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "No song left to mix into", http.StatusNotFound)
 		return
 	case err != nil:
-		log.Error(ctx, "Error planning DJ transition", err)
+		log.Error(r.Context(), "Error planning DJ transition", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, r, plan)
+	writeJSON(w, r, payload)
+}
+
+func djStemPath(songID, part string) (string, bool) {
+	if !validStemParts[part] {
+		return "", false
+	}
+	if songID == "" || strings.ContainsAny(songID, "/\\") || strings.Contains(songID, "..") {
+		return "", false
+	}
+	base := filepath.Join(conf.Server.DataFolder.String(), "dj-stems")
+	target := filepath.Join(base, songID, part+".flac")
+	if !strings.HasPrefix(filepath.Clean(target), filepath.Clean(base)+string(filepath.Separator)) {
+		return "", false
+	}
+	return target, true
+}
+
+func (api *Router) putDJStem(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	part := chi.URLParam(r, "part")
+	target, ok := djStemPath(id, part)
+	if !ok {
+		http.Error(w, "Invalid stem part or song id", http.StatusBadRequest)
+		return
+	}
+	exists, err := api.ds.MediaFile(ctx).Exists(id)
+	if err != nil {
+		log.Error(ctx, "Error checking song for DJ stem upload", "id", id, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if !exists {
+		http.Error(w, "Song not found", http.StatusNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxDJStemSize+1))
+	if err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	if len(body) == 0 {
+		http.Error(w, "Empty stem payload", http.StatusBadRequest)
+		return
+	}
+	if len(body) > maxDJStemSize {
+		http.Error(w, "Stem clip too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		log.Error(ctx, "Error creating DJ stem directory", "id", id, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o640); err != nil {
+		log.Error(ctx, "Error writing DJ stem clip", "id", id, "part", part, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		log.Error(ctx, "Error committing DJ stem clip", "id", id, "part", part, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (api *Router) getDJStem(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := chi.URLParam(r, "id")
+	part := chi.URLParam(r, "part")
+	target, ok := djStemPath(id, part)
+	if !ok {
+		http.Error(w, "Invalid stem part", http.StatusBadRequest)
+		return
+	}
+	if exists, err := api.ds.MediaFile(ctx).Exists(id); err != nil || !exists {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	if _, err := os.Stat(target); err != nil {
+		http.Error(w, "Stem not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/flac")
+	http.ServeFile(w, r, target)
 }
 
 // splitIDs accepts both repeated parameters and comma-separated lists.

@@ -120,22 +120,26 @@ at startup like the lyrics index. `PUT /api/dj/upload/{id}` and `GET /api/dj/upl
 serves a song's analysis, minus its embedding, to logged-in users. Code: `db/dj_analysis.go`,
 `persistence/dj_analysis_repository.go`, `server/nativeapi/dj.go`.
 
-`GET /api/dj/next?current=<id>&rate=&semitones=&exclude=<ids>&history=<ids>` is the planner (`core/djmix`). It
-scores every analysed song the user can see on sound (cosine of Discogs-EffNet embeddings, as a rank), tempo (within
-±8% after folding half/double time) and key (Camelot wheel, transposing up to a semitone), picks at random among the
-best five, and returns the song with its transition: a phrase-aligned blend of 4–16 bars (at most 32 s) with a bass
-swap halfway, an echo-out when tempos are too far apart, or a 12 s fade when either song has no steady beat. Times
-are seconds into each song as recorded. Analyses stay in memory and reload every 10 minutes. `next=<id>` plans
-the transition into that song instead of choosing one.
+`GET /api/dj/next?current=<id>&rate=&semitones=&exclude=<ids>&history=<ids>` is the single-step planner (`core/djmix`),
+and `GET /api/dj/set?current=<id>&count=4...` runs a beam-search lookahead along an oscillating energy wave so DJ mode
+keeps 3 tracks planned ahead in the queue. `POST /api/dj/sequence` powers "Smart DJ Order" in the queue panel and
+playlist toolbar, reordering tracks via multi-start greedy + 2-opt search to optimize tempo, directional Camelot key,
+sound similarity, energy flow, and artist spacing while preserving unanalysed tracks. Transitions choose from a smooth
+musical palette: 3-band EQ blends (4–16 bars with energy-aware intro skipping, smart bass-swap timing, vocal-clash
+avoidance, optional instrumental outro loops, and 8-bar post-handover tempo return), resonant HPF/LPF filter sweeps,
+stereo reverb washes, echo-outs, phrase-aligned hard cuts, adaptive ambient crossfades, and optional intro/outro stem
+blends (`PUT /api/dj/upload/{id}/stems/{part}` / `GET /api/dj/stems/{id}/{part}`). Analyses (schema 1–3) stay in memory
+and reload every 10 minutes. `next=<id>` plans the transition into that song instead of choosing one.
 
 The mixer is `ui/src/audioplayer/dj`: `engine.js` has the gapless engine's interface, so the same `<audio>` facade
 puts it behind the player. Each song plays on a deck (`deck.js`): its FLAC stream is decoded piece by piece into a
-signalsmith-stretch node, which plays it at the planned rate and transposition, then through a trim (levelled to
--14 LUFS from the analysis), a low shelf for the bass swap, a fader and an echo send. `timeline.js` turns a plan into
-the automation on both decks. Streams are requested as 44.1 kHz/16-bit FLAC (a transcode profile limit), so the
-mixer's context runs at 44.1 kHz and never resamples. signalsmith-stretch is vendored in `dj/vendor/` with upstream
-PR #30 applied, because 1.3.2 goes silent on input added in several pieces (backlog #15). Songs without an analysis
-still play in DJ mode, one after the other with no mix.
+signalsmith-stretch node (with vocal formant compensation on pitch shifts and native loop segments), then through a trim
+(levelled to -14 LUFS), a 3-band EQ (low shelf, mid peaking, high shelf), a resonant sweep filter, a fader, an echo
+send, and a shared synthesized stereo hall reverb send. `timeline.js` turns a plan into the automation on both decks.
+Streams are requested as 44.1 kHz/16-bit FLAC (a transcode profile limit), so the mixer's context runs at 44.1 kHz and
+never resamples. signalsmith-stretch is vendored in `dj/vendor/` with upstream PR #30 applied, because 1.3.2 goes silent
+on input added in several pieces (backlog #15). Songs without an analysis still play in DJ mode, one after the other
+with no mix.
 
 A blend is locked onto the beats in the browser (`warp.js`), since the plan's single detected downbeats are a frame
 (20 ms) off and beat_this sits on the off-beat in some drumless intros. Each song gets a straight beat grid through

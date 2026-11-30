@@ -23,10 +23,11 @@ from pathlib import Path
 # TensorFlow (inside Essentia) logs its GPU probing to stderr unless told not to; set before it loads.
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
-from .analyse import HOME, SCHEMA_VERSION  # noqa: E402
+from .analyse import HOME, SCHEMA_VERSION, STEM_SCHEMA_VERSION  # noqa: E402
 from .subsonic import Client, Uploader  # noqa: E402
 
 CACHE = HOME / "cache"
+STEMS = HOME / "stems"
 TMP = HOME / "tmp"
 EX_TEMPFAIL = 75
 
@@ -49,12 +50,17 @@ def game_running() -> str | None:
     return None
 
 
-def is_current(path: Path, song: dict) -> bool:
+def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    return data.get("schema") == SCHEMA_VERSION and data.get("source", {}).get("size") == song.get("size")
+    want_schema = STEM_SCHEMA_VERSION if want_stems else SCHEMA_VERSION
+    return (
+        data.get("schema", 0) >= want_schema
+        and data.get("source", {}).get("size") == song.get("size")
+        and (not want_stems or bool(data.get("stems")))
+    )
 
 
 def run(args: argparse.Namespace) -> int:
@@ -64,7 +70,8 @@ def run(args: argparse.Namespace) -> int:
     songs = client.songs()
     if args.id:
         songs = [s for s in songs if s["id"] in set(args.id)]
-    todo = [s for s in songs if args.force or not is_current(CACHE / f"{s['id']}.json", s)]
+    want_stems = bool(getattr(args, "stems", False))
+    todo = [s for s in songs if args.force or not is_current(CACHE / f"{s['id']}.json", s, want_stems=want_stems)]
     if args.limit:
         todo = todo[: args.limit]
     print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
@@ -87,7 +94,8 @@ def run(args: argparse.Namespace) -> int:
         with tempfile.TemporaryDirectory(dir=TMP) as tmp:
             try:
                 f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
-                result = analyse(models, f)
+                stems_dir = STEMS / song["id"] if want_stems else None
+                result = analyse(models, f, stems_dir=stems_dir)
             except Exception as e:  # one bad file must not stop the run
                 failed += 1
                 print(f"[{n}/{len(todo)}] FAILED {label}: {e}", flush=True)
@@ -155,6 +163,11 @@ def upload(_: argparse.Namespace) -> int:
         try:
             up.put(f.stem, body)
             sent += 1
+            # Upload cached intro/outro stem clips alongside updated schema 3 analyses.
+            stem_dir = STEMS / f.stem
+            if stem_dir.is_dir():
+                for clip in sorted(stem_dir.glob("*.flac")):
+                    up.put_stem(f.stem, clip.stem, clip.read_bytes())
         except urllib.error.HTTPError as e:
             # 404: the song has gone from the library since it was analysed.
             failed += 1
@@ -170,6 +183,7 @@ def main() -> int:
     r.add_argument("--limit", type=int, default=0)
     r.add_argument("--id", action="append", default=[])
     r.add_argument("--force", action="store_true")
+    r.add_argument("--stems", action="store_true", help="also extract intro/outro vocal+instrumental stem clips via Demucs")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")

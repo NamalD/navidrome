@@ -1,20 +1,14 @@
 import { Deck } from './deck'
-import { applyLane, transitionTimeline } from './timeline'
+import { applyExpLane, applyLane, transitionTimeline } from './timeline'
 import { beatWarp } from './warp'
 
 // Mixes songs into one another like a DJ, through the Web Audio API: two decks (deck.js), each a
-// signalsmith-stretch node, so the incoming song can play at the tempo and in the key the planner asks for. It
-// has the GaplessEngine's interface, so the same <audio> facade (gapless/mediaFacade.js) puts it behind the
-// player: the player sees one song after another, and 'ended' with `continued` once a mix into the next one is
-// done.
+// signalsmith-stretch node with a 3-band EQ, sweep filter, echo send and shared stereo reverb send. It has the
+// GaplessEngine's interface, so the same <audio> facade (gapless/mediaFacade.js) puts it behind the player.
 //
-// The next song comes with a plan (track.plan, from GET /api/dj/next): a transition type and its times in each
-// song. When the playing song nears plan.outStart, the engine starts the next deck so that its plan.inStart lands
-// exactly then, and automates both channel strips (timeline.js). Without a plan, or if the next song isn't
-// decoded in time, it plays the next song straight after this one.
-//
-// Every stream is 44.1 kHz FLAC (the session asks the server for that), so the context runs at 44.1 kHz and
-// nothing is resampled.
+// Supports smooth musical transitions: 3-band EQ blend, resonant filter sweep, stereo reverb wash, echo-out,
+// phrase-aligned hard cut, adaptive ambient crossfade, intro/outro looping, tempo return after handover, and
+// optional intro/outro stem blends (Phase 3) with automatic fallback to 3-band blend.
 
 export const SAMPLE_RATE = 44100
 const LEAD = 0.1 // seconds between scheduling a start and hearing it
@@ -29,16 +23,51 @@ const echoInstead = (tr) => {
     bars: 2,
     rate: 1,
     semitones: 0,
+    returnBars: 0,
+    loopOut: null,
     echoBeat: bar / (tr.beatsPerBar || 4),
   }
 }
 
 const MIX_AHEAD = 6 // seconds before a transition at which it is scheduled
 const TICK_MS = 100
+const REVERB_SECONDS = 3.8
 
 const loadStretch = async () => {
   const mod = await import('./vendor/SignalsmithStretch.mjs')
   return mod.default
+}
+
+// Synthesizes a smooth stereo hall impulse response deterministically (zero network assets).
+const createReverbImpulse = (ctx, seconds = REVERB_SECONDS) => {
+  if (
+    typeof ctx.createBuffer !== 'function' ||
+    typeof ctx.createConvolver !== 'function'
+  ) {
+    return null
+  }
+  const length = Math.max(1, Math.round(ctx.sampleRate * seconds))
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
+  let seed = 0x12345678
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return (seed / 0xffffffff) * 2 - 1
+  }
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch)
+    let lp = 0
+    for (let i = 0; i < length; i++) {
+      const t = i / length
+      // Gentle attack (15 ms) + smooth exponential decay with subtle high-frequency damping.
+      const attack = Math.min(1, i / (ctx.sampleRate * 0.015))
+      const decay = Math.pow(1 - t, 3.2)
+      lp = lp * 0.65 + rand() * 0.35
+      data[i] = lp * attack * decay * 0.45
+    }
+  }
+  const convolver = ctx.createConvolver()
+  convolver.buffer = buffer
+  return convolver
 }
 
 export class DjEngine {
@@ -60,6 +89,7 @@ export class DjEngine {
     this.timers = timers
     this.ctx = null
     this.master = null
+    this.reverb = null
     this.volume = 1
     this.current = null
     this.incoming = null
@@ -109,16 +139,23 @@ export class DjEngine {
     return !!deck && (deck.segment !== null || deck.readyAt(deck.target))
   }
 
-  // The playing song's tempo change and transposition, for planning the next transition from it.
+  // The playing song's current (or settled post-return) tempo change and transposition.
   get currentRate() {
-    return this.current?.rate ?? 1
+    if (!this.current) return 1
+    return this.ctx
+      ? this.current.rateAt(this.ctx.currentTime)
+      : this.current.rate
+  }
+
+  get targetRate() {
+    return this.current?.targetRate ?? 1
   }
 
   get currentSemitones() {
     return this.current?.semitones ?? 0
   }
 
-  // What the mixer is doing, for the UI: null, or { type, from, to, endAt } while a transition is scheduled.
+  // What the mixer is doing, for the UI: null, or { type, from, to, startsIn } while a transition is scheduled.
   get mixing() {
     if (!this.mix) return null
     const { deck, timeline } = this.mix
@@ -132,7 +169,7 @@ export class DjEngine {
 
   // --- control ---
 
-  // Loads `track` ({ key, url, gain, duration, analysis, plan }) paused at its start.
+  // Loads `track` ({ key, url, gain, duration, analysis, plan, stemUrl }) paused at its start.
   load(track) {
     this.continued = false
     this.ensureContext()
@@ -258,6 +295,8 @@ export class DjEngine {
     this.stop()
     if (this.interval) this.timers.clearInterval(this.interval)
     this.interval = null
+    this.reverb?.disconnect()
+    this.reverb = null
     if (this.ctx) this.ctx.close()
     this.ctx = null
     this.listeners.clear()
@@ -279,6 +318,11 @@ export class DjEngine {
     this.limiter.release.value = 0.25
     this.master.connect(this.limiter)
     this.limiter.connect(this.ctx.destination)
+
+    this.reverb = createReverbImpulse(this.ctx)
+    if (this.reverb) {
+      this.reverb.connect(this.master)
+    }
   }
 
   ensureTicking() {
@@ -360,19 +404,27 @@ export class DjEngine {
       const at = deck.timeOf(tr.outStart)
       if (at - now > MIX_AHEAD) return
       if (at - now >= LEAD * 2 && inc.readyAt(tr.inStart)) {
+        const rateA = deck.rateAt(at)
         let timeline = transitionTimeline(tr, {
           outStartAt: at,
-          rateA: deck.rate,
+          rateA,
         })
         let warp = null
-        if (timeline.type === 'blend') {
-          warp = this.lockBeats(deck, inc, timeline)
+        if (
+          timeline.type === 'blend' ||
+          timeline.type === 'filter' ||
+          timeline.type === 'stem_blend'
+        ) {
+          warp = this.lockBeats(deck, inc, timeline, rateA)
           // Beats that can't be locked would blend at an unknown phase for the whole overlap: echo out instead.
           if (!warp) {
             timeline = transitionTimeline(echoInstead(tr), {
               outStartAt: at,
-              rateA: deck.rate,
+              rateA,
             })
+          } else if (timeline.type === 'stem_blend') {
+            // Attempt to arm Phase 3 stem clips in the background; main blend runs as seamless fallback if unavailable.
+            this.tryArmStemBlend(deck, inc, timeline, warp)
           }
         }
         this.startMix(deck, inc, timeline, warp)
@@ -396,8 +448,120 @@ export class DjEngine {
     })
   }
 
+  // Phase 3: opportunistically fetches intro/outro 2-stem clips for `stem_blend` if URLs are provided.
+  // If any clip fails or misses the start window, the standard 3-band blend on the main decks continues uninterrupted.
+  tryArmStemBlend(deck, inc, timeline, warp) {
+    const aStemUrl = deck.track?.stemUrl
+    const bStemUrl = inc.track?.stemUrl
+    if (!aStemUrl || !bStemUrl || !timeline.stems || !this.fetchFn) return
+    const loadClip = async (url) => {
+      const res = await this.fetchFn(url)
+      if (!res.ok) return null
+      const buf = await res.arrayBuffer()
+      return this.ctx.decodeAudioData(buf)
+    }
+    Promise.all([
+      loadClip(aStemUrl('outro_vocals')),
+      loadClip(aStemUrl('outro_inst')),
+      loadClip(bStemUrl('intro_vocals')),
+      loadClip(bStemUrl('intro_inst')),
+    ])
+      .then(async ([aVoc, aInst, bVoc, bInst]) => {
+        if (!aVoc || !aInst || !bVoc || !bInst) return
+        if (!this.mix || this.mix.timeline !== timeline) return
+        const startT = warp[0].t
+        if (this.ctx.currentTime >= startT - 0.05) return
+
+        const attachBus = async (
+          targetDeck,
+          audioBuf,
+          lane,
+          startInput,
+          rate,
+          semis,
+        ) => {
+          const node = await this.createStretch(this.ctx)
+          const channels = []
+          for (let c = 0; c < audioBuf.numberOfChannels; c++) {
+            channels.push(audioBuf.getChannelData(c).slice())
+          }
+          await node.addBuffers(
+            channels,
+            channels.map((ch) => ch.buffer),
+          )
+          const gain = this.ctx.createGain()
+          gain.gain.value = 0
+          node.connect(gain)
+          gain.connect(this.master)
+          const level = targetDeck.level ?? 1
+          const scaled = lane.map(([t, v]) => [t, v * level])
+          applyLane(gain.gain, scaled)
+          node.schedule({
+            output: startT,
+            input: Math.max(0, startInput),
+            rate,
+            semitones: semis,
+            formantCompensation: semis !== 0,
+            active: true,
+          })
+          targetDeck.stemBuses.push({ node, gain })
+        }
+
+        const aOutroOffset = deck.analysis?.stems?.outro_start ?? 0
+        const aIn = Math.max(0, timeline.outStart - aOutroOffset)
+        const bIn = Math.max(0, warp[0].input)
+        await Promise.all([
+          attachBus(
+            deck,
+            aVoc,
+            timeline.stems.aVocals,
+            aIn,
+            deck.rateAt(startT),
+            deck.semitones,
+          ),
+          attachBus(
+            deck,
+            aInst,
+            timeline.stems.aInst,
+            aIn,
+            deck.rateAt(startT),
+            deck.semitones,
+          ),
+          attachBus(
+            inc,
+            bVoc,
+            timeline.stems.bVocals,
+            bIn,
+            warp[0].rate,
+            timeline.b.semitones,
+          ),
+          attachBus(
+            inc,
+            bInst,
+            timeline.stems.bInst,
+            bIn,
+            warp[0].rate,
+            timeline.b.semitones,
+          ),
+        ])
+        // Mute main stereo strips during the stem overlap and hand back to inc's main strip at endAt.
+        applyLane(deck.fader.gain, [
+          [startT, 1],
+          [startT + 0.02, 0],
+        ])
+        applyLane(inc.fader.gain, [
+          [startT, 0],
+          [timeline.endAt - 0.02, 0],
+          [timeline.endAt, 1],
+        ])
+      })
+      .catch(() => {
+        // Fallback: main 3-band blend lanes are already scheduled and unaffected.
+      })
+  }
+
   // The incoming deck's schedule that locks a blend onto the beats (warp.js), or null.
-  lockBeats(deck, inc, timeline) {
+  lockBeats(deck, inc, timeline, rateA) {
     return beatWarp({
       aBeats: deck.analysis?.beats,
       bBeats: inc.analysis?.beats,
@@ -407,9 +571,33 @@ export class DjEngine {
       inStart: timeline.b.input,
       endAt: timeline.endAt,
       aTimeOf: (x) => deck.timeOf(x),
-      rateA: deck.rate,
+      rateA,
       rateB: timeline.b.rate,
+      beatsPerBar: timeline.beatsPerBar || deck.analysis?.beats_per_bar || 4,
+      returnBars: timeline.b.returnBars || 0,
+      loopOut: timeline.loopOut || null,
     })
+  }
+
+  applyDeckStrip(targetDeck, lanes) {
+    if (!lanes) return
+    if (lanes.sweepType && targetDeck.sweep) {
+      targetDeck.sweep.type = lanes.sweepType
+    }
+    if (lanes.sweepQ !== undefined && targetDeck.sweep?.Q) {
+      targetDeck.sweep.Q.setValueAtTime(
+        lanes.sweepQ,
+        lanes.sweepFreq?.[0]?.[0] ?? this.ctx.currentTime,
+      )
+    }
+    applyExpLane(targetDeck.sweep?.frequency, lanes.sweepFreq)
+    applyLane(targetDeck.fader.gain, lanes.fader)
+    applyLane(targetDeck.bass.gain, lanes.bass)
+    applyLane(targetDeck.mid?.gain, lanes.mid)
+    applyLane(targetDeck.high?.gain, lanes.high)
+    applyLane(targetDeck.send?.gain, lanes.send)
+    applyLane(targetDeck.feedback?.gain, lanes.feedback)
+    applyLane(targetDeck.reverbSend?.gain, lanes.reverbSend)
   }
 
   startMix(deck, inc, timeline, warp = null) {
@@ -417,6 +605,12 @@ export class DjEngine {
     if (warp) {
       inc.startAt(warp[0].t, warp[0].input, warp[0].rate, b.semitones)
       for (const w of warp.slice(1)) inc.then(w.t, w.input, w.rate)
+      if (warp.loopA) {
+        deck.then(warp.loopA.at, warp.loopA.start, deck.rateAt(warp.loopA.at), {
+          start: warp.loopA.start,
+          end: warp.loopA.end,
+        })
+      }
     } else {
       inc.startAt(b.startAt, b.input, b.rate, b.semitones)
     }
@@ -431,18 +625,14 @@ export class DjEngine {
           : '',
       )
     }
-    applyLane(inc.fader.gain, b.fader)
-    applyLane(inc.bass.gain, b.bass)
     if (timeline.echoDelay) {
       // An echo of one beat; a DelayNode holds at most 2 s, so very slow songs echo every half beat.
       let delay = timeline.echoDelay
       while (delay > 2) delay /= 2
       deck.delay.delayTime.setValueAtTime(delay, this.ctx.currentTime)
     }
-    applyLane(deck.fader.gain, a.fader)
-    applyLane(deck.bass.gain, a.bass)
-    applyLane(deck.send.gain, a.send)
-    applyLane(deck.feedback.gain, a.feedback)
+    this.applyDeckStrip(inc, b)
+    this.applyDeckStrip(deck, a)
     this.mix = { deck: inc, timeline }
   }
 
@@ -453,7 +643,10 @@ export class DjEngine {
     const now = this.ctx.currentTime
     mix.deck.halt(now)
     mix.deck.resetStrip(now, 0)
-    if (this.current) this.current.resetStrip(now, 1)
+    if (this.current) {
+      this.current.releaseStems()
+      this.current.resetStrip(now, 1)
+    }
     mix.deck.cue(mix.deck.plan ? mix.deck.plan.transition.inStart : 0)
   }
 
@@ -463,6 +656,7 @@ export class DjEngine {
     this.mix = null
     this.incoming = null
     from.release()
+    deck.releaseStems()
     deck.resetStrip(this.ctx.currentTime, 1)
     this.current = deck
     deck.metadataSent = true

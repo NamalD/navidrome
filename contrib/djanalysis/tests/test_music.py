@@ -83,3 +83,36 @@ def test_fit_grid_flags_free_time():
     rng = np.random.default_rng(3)
     g = fit_grid(np.cumsum(rng.uniform(0.3, 1.4, 120)))
     assert g["local_jitter"] > 0.03
+
+
+def test_beats_per_bar_detects_waltz_and_four_four():
+    from djanalysis.music import beats_per_bar
+
+    beats4 = np.arange(0, 32, 0.5)
+    down4 = beats4[::4]
+    assert beats_per_bar(beats4, down4) == 4
+
+    beats3 = np.arange(0, 24, 0.5)
+    down3 = beats3[::3]
+    assert beats_per_bar(beats3, down3) == 3
+
+
+def test_classify_sections_labels_intro_drop_breakdown_and_outro():
+    from djanalysis.music import classify_sections
+
+    # 64 bars: quiet intro (0-8), verse (8-24), breakdown (24-32), drop/chorus (32-48), outro (48-64).
+    intro = [[-32, -26, -26, -24]] * 8
+    verse = [[-16, -14, -16, -13]] * 16
+    brk = [[-30, -16, -16, -18]] * 8
+    drop = [[-10, -10, -12, -9]] * 16
+    outro = [[-30, -24, -24, -22]] * 16
+    energy = np.array(intro + verse + brk + drop + outro, dtype=float)
+    phrases = [0, 8, 24, 32, 48]
+    vocals = [0.05] * 8 + [0.4] * 16 + [0.2] * 8 + [0.7] * 16 + [0.05] * 16
+
+    secs = classify_sections(energy, phrases, vocals)
+    labels = [s["label"] for s in secs]
+    assert labels[0] == "intro"
+    assert labels[2] == "breakdown"
+    assert labels[3] == "drop"
+    assert labels[-1] == "outro"

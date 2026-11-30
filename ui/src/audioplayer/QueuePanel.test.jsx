@@ -97,6 +97,42 @@ describe('<QueuePanel />', () => {
     expect(onClearQueue).toHaveBeenCalledTimes(1)
   })
 
+  it('shows Smart DJ Order action and multi-track upcoming transition badges', () => {
+    const smartOrderQueue = vi.fn()
+    const threeTracks = [
+      ...sampleQueue,
+      {
+        uuid: 'u-3',
+        trackId: 't-3',
+        name: 'Third Track',
+        singer: 'Artist C',
+        duration: 200,
+        cover: '/cover-3.jpg',
+        song: { title: 'Third Track', artist: 'Artist C', duration: 200 },
+      },
+    ]
+    const plans = {
+      't-1>t-2': { transition: { type: 'filter', bars: 8 } },
+      't-2>t-3': { transition: { type: 'reverb' } },
+    }
+
+    renderQueue({
+      queue: threeTracks,
+      activeIndex: 0,
+      djStatus: {
+        active: true,
+        smartOrderQueue,
+        planForPair: (a, b) => plans[`${a}>${b}`] || null,
+      },
+    })
+
+    expect(screen.getByText('DJ · Filter sweep · 8 bars')).toBeInTheDocument()
+    expect(screen.getByText('DJ · Reverb wash')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('queue-smart-dj-order-button'))
+    expect(smartOrderQueue).toHaveBeenCalledTimes(1)
+  })
+
   it('shows empty state when queue has no items', () => {
     renderQueue({ queue: [], labels: { empty: 'Queue is empty' } })
     expect(screen.getByText('Queue is empty')).toBeInTheDocument()

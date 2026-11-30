@@ -84,6 +84,74 @@ def phrase_boundaries(bar_features: np.ndarray, min_bars: int = 8, grid: int = 4
     return sorted(out)
 
 
+def beats_per_bar(beats: np.ndarray, downbeats: np.ndarray) -> int:
+    """Infers meter (beats per bar) from median beats between consecutive downbeats, snapped to 3, 4 or 6."""
+    if len(downbeats) < 4 or len(beats) < 8:
+        return 4
+    counts = []
+    for d0, d1 in zip(downbeats[:-1], downbeats[1:]):
+        if d1 <= d0:
+            continue
+        n = int(np.sum((beats >= d0 - 0.05) & (beats < d1 - 0.05)))
+        if 2 <= n <= 12:
+            counts.append(n)
+    if len(counts) < 3:
+        return 4
+    med = int(round(float(np.median(counts))))
+    return med if med in (3, 4, 6) else 4
+
+
+def classify_sections(
+    bar_energy_db: np.ndarray,
+    phrases: list[int],
+    bar_vocal_ratio: list[float] | None = None,
+) -> list[dict]:
+    """Labels each phrase span as intro, verse, chorus, breakdown, drop or outro from per-bar energy & vocals."""
+    n = len(bar_energy_db)
+    if n == 0 or not phrases:
+        return []
+    full = np.asarray(bar_energy_db[:, -1], dtype=float)
+    low = np.asarray(bar_energy_db[:, 0], dtype=float)
+    valid_full = full[full > -110]
+    valid_low = low[low > -110]
+    med_full = float(np.median(valid_full)) if len(valid_full) else -20.0
+    med_low = float(np.median(valid_low)) if len(valid_low) else -26.0
+
+    bounds = sorted(set([b for b in phrases if 0 <= b < n]))
+    if not bounds or bounds[0] != 0:
+        bounds = [0] + bounds
+    bounds.append(n)
+
+    sections: list[dict] = []
+    prev_full = None
+    for idx in range(len(bounds) - 1):
+        s, e = bounds[idx], bounds[idx + 1]
+        if e <= s:
+            continue
+        seg_full = float(np.mean(full[s:e]))
+        seg_low = float(np.mean(low[s:e]))
+        seg_voc = float(np.mean(bar_vocal_ratio[s:e])) if bar_vocal_ratio and len(bar_vocal_ratio) >= e else 0.0
+        rel_start = s / n
+        rel_end = e / n
+
+        if idx == 0 and rel_end <= 0.30 and (seg_full < med_full - 3.0 or seg_low < med_low - 4.0):
+            label = "intro"
+        elif idx == len(bounds) - 2 and rel_start >= 0.70 and (seg_full < med_full - 2.5 or seg_low < med_low - 4.0):
+            label = "outro"
+        elif seg_low < med_low - 6.0 and seg_full < med_full - 1.5:
+            label = "breakdown"
+        elif prev_full is not None and seg_full >= prev_full + 4.5 and seg_low >= med_low - 1.0:
+            label = "drop"
+        elif seg_full >= med_full + 1.0 and (seg_voc >= 0.35 or seg_low >= med_low):
+            label = "chorus"
+        else:
+            label = "verse"
+
+        sections.append({"start_bar": int(s), "end_bar": int(e), "label": label})
+        prev_full = seg_full
+    return sections
+
+
 SNAP = 0.2  # of a beat: how far off the grid a detected beat may be and still count
 
 

@@ -68,10 +68,10 @@ var _ = Describe("Camelot keys", func() {
 
 	It("finds the semitone shift that fits", func() {
 		// C# major, a semitone up from C: shifting it down a semitone makes it C.
-		s, score := bestShift(cMajor, Key{PitchClass: 1, Confidence: "high"})
+		s, score := bestShift(cMajor, Key{PitchClass: 1, Confidence: "high"}, 0)
 		Expect(s).To(Equal(-1))
 		Expect(score).To(BeNumerically("~", 0.9, 1e-9))
-		s, _ = bestShift(cMajor, gMajor)
+		s, _ = bestShift(cMajor, gMajor, 0)
 		Expect(s).To(Equal(0))
 	})
 })

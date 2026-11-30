@@ -109,11 +109,13 @@ class Uploader:
             raise SubsonicError(f"no DJ_UPLOAD_KEY in {CONFIG_DIR}/*.env or the environment")
         return cls(s["NAVIDROME_URL"], key)
 
-    def _request(self, method: str, path: str, body: bytes | None = None) -> urllib.request.Request:
+    def _request(
+        self, method: str, path: str, body: bytes | None = None, content_type: str = "application/json"
+    ) -> urllib.request.Request:
         req = urllib.request.Request(f"{self.base_url}/api/dj/upload{path}", data=body, method=method)
         req.add_header("Authorization", f"Bearer {self.key}")
         if body is not None:
-            req.add_header("Content-Type", "application/json")
+            req.add_header("Content-Type", content_type)
         return req
 
     def checksums(self) -> dict[str, str]:
@@ -122,4 +124,9 @@ class Uploader:
 
     def put(self, song_id: str, body: bytes) -> None:
         with urllib.request.urlopen(self._request("PUT", "/" + urllib.parse.quote(song_id, safe=""), body), timeout=60):
+            pass
+
+    def put_stem(self, song_id: str, part: str, body: bytes) -> None:
+        path = f"/{urllib.parse.quote(song_id, safe='')}/stems/{urllib.parse.quote(part, safe='')}"
+        with urllib.request.urlopen(self._request("PUT", path, body, content_type="audio/flac"), timeout=120):
             pass

@@ -1,28 +1,64 @@
-// Package djmix plans DJ mixes from the per-song analyses contrib/djanalysis uploads: which song to play next
-// and how to move into it (a beatmatched blend, an echo-out or a long fade). The web player does the mixing.
+// Package djmix plans DJ mixes from the per-song analyses contrib/djanalysis uploads: single-step picks,
+// multi-track beam-search sets along an energy wave, playlist/queue Smart DJ Order sequencing, and smooth
+// musical transitions (3-band EQ blend, filter sweep, reverb wash, echo-out, phrase cut, adaptive fade, and
+// intro/outro stem blends). The web player performs the live mixing.
 package djmix
 
 import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
+	"slices"
 )
 
-// Analysis is the part of a song's analysis document (contrib/djanalysis, schema 1) the planner reads.
+// Section labels a phrase span of a song (populated by schema 2+ analyses).
+type Section struct {
+	StartBar int    `json:"start_bar"`
+	EndBar   int    `json:"end_bar"`
+	Label    string `json:"label"` // intro, verse, chorus, breakdown, drop, outro
+}
+
+// StemInfo describes optional intro/outro stem clips uploaded for a song (schema 3).
+type StemInfo struct {
+	IntroEnd   float64  `json:"intro_end"`
+	OutroStart float64  `json:"outro_start"`
+	Parts      []string `json:"parts"`
+}
+
+// Grid summarises the fitted beat grid quality from contrib/djanalysis.
+type Grid struct {
+	BPM               float64 `json:"bpm"`
+	FirstBeat         float64 `json:"first_beat"`
+	LocalJitter       float64 `json:"local_jitter"`
+	Drift             float64 `json:"drift"`
+	OnGrid            float64 `json:"on_grid"`
+	OctaveSwitchShare float64 `json:"octave_switch_share"`
+}
+
+// Analysis is the part of a song's analysis document (contrib/djanalysis, schema 1-3) the planner reads.
 // Times are seconds into the song as recorded, before any tempo change.
 type Analysis struct {
-	Schema    int       `json:"schema"`
-	Duration  float64   `json:"duration"`
-	BPM       float64   `json:"bpm"`
-	Beatless  bool      `json:"beatless"`
-	Beats     []float64 `json:"beats"`
-	Downbeats []float64 `json:"downbeats"`
-	Key       Key       `json:"key"`
-	Phrases   []int     `json:"phrases"` // indices into Downbeats where a section starts
-	Embedding []float64 `json:"embedding"`
-	Source    struct {
+	Schema        int          `json:"schema"`
+	Duration      float64      `json:"duration"`
+	BPM           float64      `json:"bpm"`
+	Grid          *Grid        `json:"grid,omitempty"`
+	Beatless      bool         `json:"beatless"`
+	Beats         []float64    `json:"beats"`
+	Downbeats     []float64    `json:"downbeats"`
+	BeatsPerBar   int          `json:"beats_per_bar,omitempty"`
+	Key           Key          `json:"key"`
+	LoudnessLUFS  *float64     `json:"loudness_lufs,omitempty"`
+	BarEnergy     [][4]float64 `json:"bar_energy_db,omitempty"`   // [low, mid, high, full] dB per bar
+	BarVocalRatio []float64    `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
+	Phrases       []int        `json:"phrases"`                   // indices into Downbeats where a section starts
+	Sections      []Section    `json:"sections,omitempty"`        // named sections (schema 2+)
+	Stems         *StemInfo    `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
+	Embedding     []float64    `json:"embedding"`
+	Source        struct {
 		Artist string `json:"artist"`
 		Title  string `json:"title"`
+		Album  string `json:"album"`
 	} `json:"source"`
 }
 
@@ -33,17 +69,21 @@ type Key struct {
 	Confidence string `json:"confidence"` // high, medium or low
 }
 
-// SupportedSchema is the analysis schema version this package reads.
-const SupportedSchema = 1
+// Supported schema range this package reads.
+const (
+	SupportedSchema    = 1
+	MinSupportedSchema = 1
+	MaxSupportedSchema = 3
+)
 
-// ParseAnalysis reads an analysis document, normalising the embedding to unit length.
+// ParseAnalysis reads an analysis document (schema 1, 2 or 3), normalising the embedding to unit length.
 func ParseAnalysis(doc []byte) (*Analysis, error) {
 	var a Analysis
 	if err := json.Unmarshal(doc, &a); err != nil {
 		return nil, err
 	}
-	if a.Schema != SupportedSchema {
-		return nil, fmt.Errorf("analysis schema %d, want %d", a.Schema, SupportedSchema)
+	if a.Schema < MinSupportedSchema || a.Schema > MaxSupportedSchema {
+		return nil, fmt.Errorf("analysis schema %d, want %d..%d", a.Schema, MinSupportedSchema, MaxSupportedSchema)
 	}
 	var norm float64
 	for _, v := range a.Embedding {
@@ -61,4 +101,150 @@ func ParseAnalysis(doc []byte) (*Analysis, error) {
 // beatmatchable reports whether a song has a beat grid steady enough to blend on.
 func (a *Analysis) beatmatchable() bool {
 	return !a.Beatless && a.BPM > 0 && len(a.Downbeats) >= 8
+}
+
+// beatsPerBar returns the track's meter (beats per bar): explicit BeatsPerBar if valid, otherwise inferred
+// from the median beat count between consecutive downbeats (snapped to 3, 4 or 6; default 4).
+func (a *Analysis) beatsPerBar() int {
+	if a.BeatsPerBar >= 2 && a.BeatsPerBar <= 12 {
+		return a.BeatsPerBar
+	}
+	if len(a.Downbeats) < 4 || len(a.Beats) < 8 {
+		return 4
+	}
+	counts := make([]int, 0, len(a.Downbeats)-1)
+	bi := 0
+	for i := 0; i < len(a.Downbeats)-1; i++ {
+		d0, d1 := a.Downbeats[i], a.Downbeats[i+1]
+		if d1 <= d0 {
+			continue
+		}
+		for bi < len(a.Beats) && a.Beats[bi] < d0-0.05 {
+			bi++
+		}
+		n := 0
+		for j := bi; j < len(a.Beats) && a.Beats[j] < d1-0.05; j++ {
+			n++
+		}
+		if n >= 2 && n <= 12 {
+			counts = append(counts, n)
+		}
+	}
+	if len(counts) < 3 {
+		return 4
+	}
+	sort.Ints(counts)
+	med := counts[len(counts)/2]
+	switch med {
+	case 3, 4, 6:
+		return med
+	default:
+		return 4
+	}
+}
+
+// trackEnergy returns a 0..1 perceived energy estimate derived from bar_energy_db (low/full bands) and tempo.
+// Returns 0.5 when no per-bar energy data is available.
+func (a *Analysis) trackEnergy() float64 {
+	if a.Beatless {
+		return 0.22
+	}
+	if len(a.BarEnergy) == 0 {
+		if a.BPM <= 0 {
+			return 0.5
+		}
+		return clamp01(0.35 + 0.35*tempoEnergy(a.BPM))
+	}
+	medFull := a.medianBand(3)
+	medLow := a.medianBand(0)
+	// Full-band RMS in dB typically spans ~-32 dB (quiet acoustic/ambient) to ~-8 dB (loud club master).
+	fullNorm := clamp01((medFull + 30.0) / 22.0)
+	// Low-band energy reflects kick/bass drive; typically ~-38 dB to -10 dB.
+	lowNorm := clamp01((medLow + 36.0) / 26.0)
+	bpmNorm := tempoEnergy(a.BPM)
+	return clamp01(0.45*fullNorm + 0.35*lowNorm + 0.20*bpmNorm)
+}
+
+func tempoEnergy(bpm float64) float64 {
+	if bpm <= 0 {
+		return 0.5
+	}
+	for bpm < 75 {
+		bpm *= 2
+	}
+	for bpm > 155 {
+		bpm /= 2
+	}
+	return clamp01((bpm - 75.0) / 75.0)
+}
+
+func (a *Analysis) medianBand(band int) float64 {
+	if len(a.BarEnergy) == 0 {
+		return -20
+	}
+	vals := make([]float64, 0, len(a.BarEnergy))
+	for _, row := range a.BarEnergy {
+		if row[band] > -110 {
+			vals = append(vals, row[band])
+		}
+	}
+	if len(vals) == 0 {
+		return -20
+	}
+	sort.Float64s(vals)
+	return vals[len(vals)/2]
+}
+
+func (a *Analysis) barBand(bar, band int) float64 {
+	if bar < 0 || bar >= len(a.BarEnergy) {
+		return -120
+	}
+	return a.BarEnergy[bar][band]
+}
+
+func (a *Analysis) barFull(bar int) float64 { return a.barBand(bar, 3) }
+func (a *Analysis) barLow(bar int) float64  { return a.barBand(bar, 0) }
+func (a *Analysis) medianFull() float64     { return a.medianBand(3) }
+func (a *Analysis) medianLow() float64      { return a.medianBand(0) }
+
+// barVocal returns the 0..1 vocal prominence for bar (0 when schema 1 has no vocal data).
+func (a *Analysis) barVocal(bar int) float64 {
+	if bar < 0 || bar >= len(a.BarVocalRatio) {
+		return 0
+	}
+	return clamp01(a.BarVocalRatio[bar])
+}
+
+// sectionAt returns the semantic section label covering bar, or "" if sections are absent.
+func (a *Analysis) sectionAt(bar int) string {
+	for _, s := range a.Sections {
+		if bar >= s.StartBar && bar < s.EndBar {
+			return s.Label
+		}
+	}
+	return ""
+}
+
+func (a *Analysis) hasIntroStems() bool {
+	if a.Stems == nil {
+		return false
+	}
+	return slices.Contains(a.Stems.Parts, "intro_vocals") && slices.Contains(a.Stems.Parts, "intro_inst")
+}
+
+func (a *Analysis) hasOutroStems() bool {
+	if a.Stems == nil {
+		return false
+	}
+	return slices.Contains(a.Stems.Parts, "outro_vocals") && slices.Contains(a.Stems.Parts, "outro_inst")
+}
+
+func clamp01(x float64) float64 {
+	if x < 0 {
+		return 0
+	}
+	if x > 1 {
+		return 1
+	}
+	return x
 }

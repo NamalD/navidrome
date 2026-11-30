@@ -12,7 +12,7 @@ import { useMediaQuery, makeStyles } from '@material-ui/core'
 import PlayArrowIcon from '@material-ui/icons/PlayArrow'
 import ShuffleIcon from '@material-ui/icons/Shuffle'
 import CloudDownloadOutlinedIcon from '@material-ui/icons/CloudDownloadOutlined'
-import { RiPlayListAddFill, RiPlayList2Fill } from 'react-icons/ri'
+import { RiDiscLine, RiPlayListAddFill, RiPlayList2Fill } from 'react-icons/ri'
 import QueueMusicIcon from '@material-ui/icons/QueueMusic'
 import ShareIcon from '@material-ui/icons/Share'
 import { httpClient } from '../dataProvider'
@@ -20,11 +20,13 @@ import {
   playNext,
   addTracks,
   playTracks,
+  setDjMode,
   shuffleTracks,
   openDownloadMenu,
   DOWNLOAD_MENU_PLAY,
   openShareMenu,
 } from '../actions'
+import { fetchSequence, isDjSupported } from '../audioplayer/dj'
 import { M3U_MIME_TYPE, REST_URL } from '../consts'
 import PropTypes from 'prop-types'
 import { formatBytes } from '../utils'
@@ -86,6 +88,59 @@ const PlaylistActions = ({ className, ids, data, record, ...rest }) => {
     getAllSongsAndDispatch(shuffleTracks)
   }, [getAllSongsAndDispatch])
 
+  const handleSmartDjMix = React.useCallback(async () => {
+    let songMap = data
+    let idList = ids
+    if (ids?.length !== record.songCount) {
+      try {
+        const res = await dataProvider.getList('playlistTrack', {
+          pagination: { page: 1, perPage: 0 },
+          sort: { field: 'id', order: 'ASC' },
+          filter: { playlist_id: record.id },
+        })
+        songMap = res.data.reduce(
+          (acc, curr) => ({ ...acc, [curr.id]: curr }),
+          {},
+        )
+        idList = res.data.map((curr) => curr.id)
+      } catch {
+        notify('ra.page.error', 'warning')
+        return
+      }
+    }
+    const entries = (idList || Object.keys(songMap || {}))
+      .map((id) => songMap?.[id])
+      .filter((s) => s && !s.missing)
+    if (entries.length === 0) return
+
+    const trackIds = entries.map((s) => s.mediaFileId || s.id)
+    const seq = await fetchSequence({ trackIds })
+    let orderedEntries = entries
+    if (seq?.trackIds?.length) {
+      const buckets = new Map()
+      for (const s of entries) {
+        const tid = s.mediaFileId || s.id
+        if (!buckets.has(tid)) buckets.set(tid, [])
+        buckets.get(tid).push(s)
+      }
+      const ordered = []
+      for (const tid of seq.trackIds) {
+        const list = buckets.get(tid)
+        if (list && list.length > 0) ordered.push(list.shift())
+      }
+      for (const leftover of buckets.values()) ordered.push(...leftover)
+      orderedEntries = ordered
+    }
+    const orderedData = {}
+    const orderedIds = []
+    for (const s of orderedEntries) {
+      orderedData[s.id] = s
+      orderedIds.push(s.id)
+    }
+    dispatch(setDjMode(true))
+    dispatch(playTracks(orderedData, orderedIds, orderedIds[0]))
+  }, [data, dataProvider, dispatch, ids, notify, record])
+
   const handleShare = React.useCallback(() => {
     dispatch(openShareMenu([record.id], 'playlist', record.name))
   }, [dispatch, record])
@@ -127,6 +182,14 @@ const PlaylistActions = ({ className, ids, data, record, ...rest }) => {
           >
             <ShuffleIcon />
           </Button>
+          {isDjSupported() && (
+            <Button
+              onClick={handleSmartDjMix}
+              label={translate('resources.playlist.actions.djMix')}
+            >
+              <RiDiscLine size={18} />
+            </Button>
+          )}
           <Button
             onClick={handlePlayNext}
             label={translate('resources.album.actions.playNext')}

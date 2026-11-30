@@ -6,11 +6,16 @@ const FIRST_PIECE = 2 // seconds in the first piece, so playback can start early
 const PIECE = 10 // seconds in each later piece
 const KEEP_BEHIND = 20 // seconds of played audio kept, so seeking back a little needs no new decode
 const BASS_HZ = 200
+const MID_HZ = 1000
+const HIGH_HZ = 3500
 const ECHO_TONE_HZ = 400
+const REVERB_TONE_HZ = 300
+const SWEEP_BYPASS_HPF = 20
 
 // One song on the mixer: its download (a TrackStream of FLAC), a signalsmith-stretch node that plays it at any
-// rate and transposition, and a channel strip: trim (loudness), a low shelf for the bass swap, a fader, and an
-// echo send.
+// rate and transposition (with formant compensation and native looping), and a channel strip:
+// trim (loudness) -> 3-band EQ (bass/mid/high) -> resonant sweep filter -> fader -> master,
+// plus pre-fader echo and stereo reverb sends.
 //
 // The stretch node holds decoded audio in a buffer of its own that only grows at the end, so the deck feeds it
 // in order from wherever playback starts. `base` is the song time at the node's input time 0, which moves when
@@ -32,7 +37,7 @@ export class Deck {
     this.feeding = false
     this.generation = 0
     this.target = 0 // where to start, in song seconds, while not scheduled
-    // Once scheduled to play: [{ t0, in0, rate }], each from context time t0 at song time in0, in order
+    // Once scheduled to play: [{ t0, in0, rate, loopStart?, loopEnd? }], in order
     this.segments = []
     this.unsent = []
     this.lastSent = null
@@ -44,6 +49,7 @@ export class Deck {
     this.metadataSent = false
     this.readySent = false
     this.released = false
+    this.stemBuses = []
     this.offStream = this.stream.subscribe(() => engine.poke())
     this.setup = this.connect().catch((e) => {
       this.error = e
@@ -52,14 +58,32 @@ export class Deck {
   }
 
   async connect() {
-    const { ctx, master } = this.engine
+    const { ctx, master, reverb } = this.engine
     this.trim = ctx.createGain()
     this.bass = ctx.createBiquadFilter()
     this.bass.type = 'lowshelf'
     this.bass.frequency.value = BASS_HZ
     this.bass.gain.value = 0
+
+    this.mid = ctx.createBiquadFilter()
+    this.mid.type = 'peaking'
+    this.mid.frequency.value = MID_HZ
+    if (this.mid.Q) this.mid.Q.value = 0.9
+    this.mid.gain.value = 0
+
+    this.high = ctx.createBiquadFilter()
+    this.high.type = 'highshelf'
+    this.high.frequency.value = HIGH_HZ
+    this.high.gain.value = 0
+
+    this.sweep = ctx.createBiquadFilter()
+    this.sweep.type = 'highpass'
+    this.sweep.frequency.value = SWEEP_BYPASS_HPF
+    if (this.sweep.Q) this.sweep.Q.value = 0.7
+
     this.fader = ctx.createGain()
     this.fader.gain.value = 1
+
     this.send = ctx.createGain()
     this.send.gain.value = 0
     this.delay = ctx.createDelay(2)
@@ -68,15 +92,35 @@ export class Deck {
     this.echoTone.frequency.value = ECHO_TONE_HZ
     this.feedback = ctx.createGain()
     this.feedback.gain.value = 0
+
+    this.reverbSend = ctx.createGain()
+    this.reverbSend.gain.value = 0
+    this.reverbTone = ctx.createBiquadFilter()
+    this.reverbTone.type = 'highpass'
+    this.reverbTone.frequency.value = REVERB_TONE_HZ
+
+    // Main strip: trim -> bass -> mid -> high -> sweep -> fader -> master
     this.trim.connect(this.bass)
-    this.bass.connect(this.fader)
+    this.bass.connect(this.mid)
+    this.mid.connect(this.high)
+    this.high.connect(this.sweep)
+    this.sweep.connect(this.fader)
     this.fader.connect(master)
-    this.bass.connect(this.send)
+
+    // Pre-fader echo branch
+    this.sweep.connect(this.send)
     this.send.connect(this.delay)
     this.delay.connect(this.echoTone)
     this.echoTone.connect(this.feedback)
     this.feedback.connect(this.delay)
     this.delay.connect(master)
+
+    // Pre-fader stereo reverb branch (into engine's shared ConvolverNode when available)
+    this.sweep.connect(this.reverbSend)
+    this.reverbSend.connect(this.reverbTone)
+    if (reverb) {
+      this.reverbTone.connect(reverb)
+    }
 
     const [node, analysis] = await Promise.all([
       this.engine.createStretch(ctx),
@@ -121,20 +165,43 @@ export class Deck {
     return this.segments[0] ?? null
   }
 
-  // Song time at context time `now`.
+  // The settled playback rate after any scheduled tempo-return segments complete.
+  get targetRate() {
+    return this.segments.length
+      ? this.segments[this.segments.length - 1].rate
+      : this.rate
+  }
+
+  // The live playback rate at context time `now`.
+  rateAt(now) {
+    const segs = this.segments
+    if (segs.length === 0) return this.rate
+    let s = segs[0]
+    for (const seg of segs) if (seg.t0 <= now) s = seg
+    return s.rate
+  }
+
+  // Song time at context time `now` (wrapping cleanly inside active loop segments).
   position(now) {
     const segs = this.segments
     if (segs.length === 0) return this.target
     let s = segs[0]
     for (const seg of segs) if (seg.t0 <= now) s = seg
-    return s.in0 + Math.max(0, now - s.t0) * s.rate
+    let pos = s.in0 + Math.max(0, now - s.t0) * s.rate
+    if (s.loopEnd > s.loopStart && pos >= s.loopEnd) {
+      const len = s.loopEnd - s.loopStart
+      pos = s.loopStart + ((pos - s.loopStart) % len)
+    }
+    return pos
   }
 
   // The context time at which the deck plays song time `songSeconds`.
   timeOf(songSeconds) {
     const segs = this.segments
     let s = segs[0]
-    for (const seg of segs) if (seg.in0 <= songSeconds) s = seg
+    for (const seg of segs) {
+      if (seg.in0 <= songSeconds) s = seg
+    }
     return s.t0 + (songSeconds - s.in0) / s.rate
   }
 
@@ -228,7 +295,13 @@ export class Deck {
   }
 
   async dropPlayed(pos) {
-    const keepFrom = pos - KEEP_BEHIND
+    let keepFrom = pos - KEEP_BEHIND
+    // Never drop audio that an active or pending loop segment still needs.
+    for (const seg of this.segments) {
+      if (seg.loopEnd > seg.loopStart && seg.loopStart < keepFrom) {
+        keepFrom = seg.loopStart - 1
+      }
+    }
     if (!this.segments.length || keepFrom - this.availableFrom < PIECE) return
     const range = await this.node.dropBuffers(keepFrom - this.base)
     if (range && Number.isFinite(range.start)) {
@@ -237,18 +310,30 @@ export class Deck {
   }
 
   // Plays song time `songSeconds` at context time `when`, at `rate`.
-  startAt(when, songSeconds, rate = this.rate, semitones = this.semitones) {
+  startAt(
+    when,
+    songSeconds,
+    rate = this.rate,
+    semitones = this.semitones,
+    loop = null,
+  ) {
     this.segments = []
     this.unsent = []
     this.lastSent = null
     this.semitones = semitones
-    this.then(when, songSeconds, rate)
+    this.then(when, songSeconds, rate, loop)
   }
 
   // From context time `when` (after the last segment), plays on from song time `songSeconds` at `rate`.
-  then(when, songSeconds, rate) {
+  then(when, songSeconds, rate, loop = null) {
     this.rate = rate
-    const seg = { t0: when, in0: songSeconds, rate }
+    const seg = {
+      t0: when,
+      in0: songSeconds,
+      rate,
+      loopStart: loop ? loop.start : 0,
+      loopEnd: loop ? loop.end : 0,
+    }
     this.segments.push(seg)
     this.unsent.push(seg)
     this.sendSchedule(this.engine.ctx.currentTime)
@@ -263,13 +348,24 @@ export class Deck {
     ) {
       const seg = this.unsent.shift()
       this.lastSent = seg
-      this.node.schedule({
+      const msg = {
         output: seg.t0,
         input: seg.in0 - this.base,
         rate: seg.rate,
         semitones: this.semitones,
         active: true,
-      })
+      }
+      if (this.semitones !== 0) {
+        msg.formantCompensation = true
+      }
+      if (seg.loopEnd > seg.loopStart) {
+        msg.loopStart = seg.loopStart - this.base
+        msg.loopEnd = seg.loopEnd - this.base
+      } else {
+        msg.loopStart = 0
+        msg.loopEnd = 0
+      }
+      this.node.schedule(msg)
     }
   }
 
@@ -281,19 +377,44 @@ export class Deck {
     this.unsent = []
     this.lastSent = null
     if (this.node) this.node.schedule({ output: at, active: false })
+    this.releaseStems()
   }
 
-  // Puts the channel strip back to neutral from `when` on: fader at `fader`, full bass, no echo.
+  // Puts the channel strip back to neutral from `when` on: fader at `fader`, flat 3-band EQ, bypassed filter, no FX.
   resetStrip(when, fader) {
-    for (const [param, value] of [
+    this.sweep.type = 'highpass'
+    const params = [
       [this.fader.gain, fader],
       [this.bass.gain, 0],
+      [this.mid.gain, 0],
+      [this.high.gain, 0],
+      [this.sweep.frequency, SWEEP_BYPASS_HPF],
       [this.send.gain, 0],
       [this.feedback.gain, 0],
-    ]) {
+      [this.reverbSend.gain, 0],
+    ]
+    if (this.sweep.Q) params.push([this.sweep.Q, 0.7])
+    for (const [param, value] of params) {
       param.cancelScheduledValues(when)
       param.setValueAtTime(value, when)
     }
+  }
+
+  releaseStems() {
+    for (const bus of this.stemBuses) {
+      try {
+        bus.node?.schedule?.({
+          output: this.engine.ctx.currentTime,
+          active: false,
+        })
+        bus.node?.dropBuffers?.()
+        bus.node?.disconnect?.()
+        bus.gain?.disconnect?.()
+      } catch {
+        // best-effort cleanup
+      }
+    }
+    this.stemBuses = []
   }
 
   release() {
@@ -302,6 +423,7 @@ export class Deck {
     this.generation++
     this.offStream()
     this.stream.abort()
+    this.releaseStems()
     if (this.node) {
       this.node.dropBuffers()
       this.node.disconnect()
@@ -309,11 +431,16 @@ export class Deck {
     for (const n of [
       this.trim,
       this.bass,
+      this.mid,
+      this.high,
+      this.sweep,
       this.fader,
       this.send,
       this.delay,
       this.echoTone,
       this.feedback,
+      this.reverbSend,
+      this.reverbTone,
     ]) {
       n?.disconnect()
     }

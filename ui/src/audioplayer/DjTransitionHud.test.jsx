@@ -27,6 +27,18 @@ describe('<DjTransitionHud />', () => {
     expect(formatTransitionSummary({ type: 'fade', semitones: -1 })).toBe(
       'Crossfade · -1 st',
     )
+    expect(
+      formatTransitionSummary({
+        type: 'filter',
+        bars: 16,
+        loopOut: { start: 180, end: 188, repeats: 1 },
+      }),
+    ).toBe('Filter sweep · 16 bars · Loop')
+    expect(formatTransitionSummary({ type: 'reverb' })).toBe('Reverb wash')
+    expect(formatTransitionSummary({ type: 'cut' })).toBe('Drop cut')
+    expect(formatTransitionSummary({ type: 'stem_blend', bars: 8 })).toBe(
+      'Stem blend · 8 bars',
+    )
   })
 
   it('computes countdown before mix and progress during active mix', () => {

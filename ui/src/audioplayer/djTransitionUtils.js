@@ -1,15 +1,24 @@
 const TRANSITION_LABELS = {
   blend: 'Blend',
+  filter: 'Filter sweep',
+  reverb: 'Reverb wash',
   echo: 'Echo out',
+  cut: 'Drop cut',
   fade: 'Crossfade',
+  stem_blend: 'Stem blend',
 }
+
+const BAR_TRANSITION_TYPES = new Set(['blend', 'filter', 'stem_blend'])
 
 export const formatTransitionSummary = (transition) => {
   if (!transition) return null
   const base = TRANSITION_LABELS[transition.type] || 'Mix'
   const parts = [base]
-  if (transition.type === 'blend' && transition.bars > 0) {
+  if (BAR_TRANSITION_TYPES.has(transition.type) && transition.bars > 0) {
     parts.push(`${transition.bars} bars`)
+  }
+  if (transition.loopOut || transition.loopIn) {
+    parts.push('Loop')
   }
   if (Number.isFinite(transition.semitones) && transition.semitones !== 0) {
     const sign = transition.semitones > 0 ? '+' : ''
@@ -23,7 +32,7 @@ export const getDjMixProgress = (transition, currentTime) => {
     !transition ||
     !Number.isFinite(transition.outStart) ||
     !Number.isFinite(transition.outEnd) ||
-    transition.outEnd <= transition.outStart
+    transition.outEnd < transition.outStart
   ) {
     return { isMixing: false, progress: 0, startsIn: null }
   }
@@ -35,9 +44,15 @@ export const getDjMixProgress = (transition, currentTime) => {
       startsIn: Math.ceil(transition.outStart - now),
     }
   }
+  const span = transition.outEnd - transition.outStart
+  if (span === 0) {
+    if (now <= transition.outStart + 0.25) {
+      return { isMixing: true, progress: 1, startsIn: 0 }
+    }
+    return { isMixing: false, progress: 1, startsIn: null }
+  }
   if (now <= transition.outEnd) {
-    const ratio =
-      (now - transition.outStart) / (transition.outEnd - transition.outStart)
+    const ratio = (now - transition.outStart) / span
     return {
       isMixing: true,
       progress: Math.min(1, Math.max(0, ratio)),

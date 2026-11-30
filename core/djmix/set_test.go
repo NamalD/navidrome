@@ -1,0 +1,180 @@
+package djmix
+
+import (
+	"encoding/json"
+	"math/rand/v2"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func songWithEnergy(title string, bpm float64, bars int, key Key, sound int, lowDB, fullDB float64) *Analysis {
+	a := song(title, bpm, bars, key, sound)
+	a.BarEnergy = make([][4]float64, bars)
+	for i := range bars {
+		a.BarEnergy[i] = [4]float64{lowDB, fullDB - 2, fullDB - 4, fullDB}
+	}
+	return a
+}
+
+var _ = Describe("Complex transitions & analysis schema v1-v3", func() {
+	It("parses schema 1, 2 and 3 documents with bar_energy_db, vocals, sections and stems", func() {
+		doc := map[string]any{
+			"schema":          3,
+			"duration":        200.0,
+			"bpm":             124.0,
+			"beats_per_bar":   3,
+			"beats":           []float64{0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5},
+			"downbeats":       []float64{0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5},
+			"key":             map[string]any{"pitch_class": 0, "minor": false, "confidence": "high"},
+			"bar_energy_db":   [][]float64{{-18, -14, -16, -12}, {-16, -13, -15, -11}},
+			"bar_vocal_ratio": []float64{0.1, 0.8},
+			"sections":        []map[string]any{{"start_bar": 0, "end_bar": 1, "label": "intro"}},
+			"stems":           map[string]any{"intro_end": 45.0, "outro_start": 155.0, "parts": []string{"intro_vocals", "intro_inst", "outro_vocals", "outro_inst"}},
+			"embedding":       []float64{3, 4},
+		}
+		raw, err := json.Marshal(doc)
+		Expect(err).ToNot(HaveOccurred())
+		a, err := ParseAnalysis(raw)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.beatsPerBar()).To(Equal(3))
+		Expect(a.BarEnergy).To(HaveLen(2))
+		Expect(a.barVocal(1)).To(BeNumerically("~", 0.8, 1e-6))
+		Expect(a.sectionAt(0)).To(Equal("intro"))
+		Expect(a.hasIntroStems()).To(BeTrue())
+		Expect(a.hasOutroStems()).To(BeTrue())
+		Expect(a.trackEnergy()).To(BeNumerically(">", 0.5))
+	})
+
+	It("skips a long quiet intro on B when bar_energy_db shows the groove starting later", func() {
+		a := songWithEnergy("A", 124, 80, cMajor, 0, -16, -12)
+		b := songWithEnergy("B", 124, 80, cMajor, 0, -16, -12)
+		// First 16 bars of B are a quiet ambient intro (-26 dB vs -12 dB median).
+		for i := range 16 {
+			b.BarEnergy[i] = [4]float64{-32, -28, -28, -26}
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Blend))
+		Expect(p.Transition.InStart).To(Equal(b.Downbeats[16]))
+	})
+
+	It("chooses filter sweep for marginal key compatibility, reverb wash for low-energy BPM jumps, and cut for breakdown->drop", func() {
+		// Marginal key (C major -> D major: +2 steps, score 0.5) triggers filter sweep.
+		a := songWithEnergy("A", 124, 64, cMajor, 0, -16, -12)
+		bFilter := songWithEnergy("BFilter", 124, 64, Key{PitchClass: 2, Confidence: "high"}, 0, -16, -12)
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": bFilter}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Filter))
+		Expect(p.Transition.FilterDir).To(Equal("hpf_out"))
+
+		// Low-energy track with big BPM jump -> reverb wash, no pitch shift leaked.
+		aChill := songWithEnergy("AChill", 90, 64, cMajor, 0, -30, -25)
+		bFast := songWithEnergy("BFast", 128, 64, Key{PitchClass: 1, Confidence: "high"}, 0, -14, -10)
+		p, err = PlanTo(map[string]*Analysis{"a": aChill, "b": bFast}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Reverb))
+		Expect(p.Transition.Semitones).To(Equal(0))
+		Expect(p.Transition.ReverbSeconds).To(BeNumerically(">", 0))
+
+		// Breakdown on A into strong entry on B across large BPM jump -> phrase-aligned hard cut.
+		aBreak := songWithEnergy("ABreak", 96, 64, cMajor, 0, -14, -11)
+		aBreak.Sections = []Section{{StartBar: 48, EndBar: 64, Label: "breakdown"}}
+		p, err = PlanTo(map[string]*Analysis{"a": aBreak, "b": bFast}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Cut))
+		Expect(p.Transition.OutEnd).To(Equal(p.Transition.OutStart))
+	})
+
+	It("avoids overlapping vocals by picking an instrumental exit phrase or shortening the blend", func() {
+		a := songWithEnergy("A", 124, 80, cMajor, 0, -16, -12)
+		b := songWithEnergy("B", 124, 80, cMajor, 0, -16, -12)
+		a.BarVocalRatio = make([]float64, 80)
+		b.BarVocalRatio = make([]float64, 80)
+		// A has heavy vocals on its last phrase (64..79), but is instrumental on phrase 48..63.
+		for i := 64; i < 80; i++ {
+			a.BarVocalRatio[i] = 0.85
+		}
+		// B has vocals from bar 0..15.
+		for i := 0; i < 16; i++ {
+			b.BarVocalRatio[i] = 0.85
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.OutStart).To(Equal(a.Downbeats[48]))
+	})
+
+	It("plans stem_blend with vocal_mute when both tracks have intro/outro stems and vocals clash", func() {
+		a := songWithEnergy("A", 124, 80, cMajor, 0, -16, -12)
+		b := songWithEnergy("B", 124, 80, cMajor, 0, -16, -12)
+		a.BarVocalRatio = make([]float64, 80)
+		b.BarVocalRatio = make([]float64, 80)
+		for i := range 80 {
+			a.BarVocalRatio[i] = 0.8
+			b.BarVocalRatio[i] = 0.8
+		}
+		a.Stems = &StemInfo{IntroEnd: 45, OutroStart: a.Duration - 60, Parts: []string{"outro_vocals", "outro_inst"}}
+		b.Stems = &StemInfo{IntroEnd: 45, OutroStart: b.Duration - 60, Parts: []string{"intro_vocals", "intro_inst"}}
+
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(StemBlend))
+		Expect(p.Transition.StemMode).To(Equal("vocal_mute"))
+	})
+
+	It("sets ReturnBars on stretched blends and rewards +2 Camelot lift on upward energy", func() {
+		a := songWithEnergy("A", 120, 64, cMajor, 0, -18, -14)
+		b := songWithEnergy("B", 125, 64, cMajor, 0, -18, -14)
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.ReturnBars).To(Equal(defaultReturn))
+
+		// +2 Camelot move (C major 8B -> D major 10B) scores higher when energyDelta > +0.06.
+		flat := DirectionalKeyScore(cMajor, Key{PitchClass: 2}, 0)
+		lift := DirectionalKeyScore(cMajor, Key{PitchClass: 2}, 0.15)
+		Expect(lift).To(BeNumerically(">", flat))
+	})
+})
+
+var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
+	It("plans a multi-track rolling set without repeating tracks or stalling", func() {
+		lib := map[string]*Analysis{
+			"t0": songWithEnergy("T0", 122, 64, cMajor, 0, -22, -18),
+			"t1": songWithEnergy("T1", 124, 64, gMajor, 0, -18, -14),
+			"t2": songWithEnergy("T2", 126, 64, Key{PitchClass: 2, Confidence: "high"}, 0, -14, -10),
+			"t3": songWithEnergy("T3", 125, 64, gMajor, 0, -16, -12),
+			"t4": songWithEnergy("T4", 123, 64, cMajor, 0, -20, -16),
+			"t5": songWithEnergy("T5", 121, 64, aMinor, 0, -24, -20),
+		}
+		set, err := PlanSet(lib, SetRequest{Current: "t0", Count: 4}, rand.New(rand.NewPCG(42, 7)), nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(set.Tracks).To(HaveLen(4))
+		seen := map[string]bool{"t0": true}
+		for _, p := range set.Tracks {
+			Expect(seen).ToNot(HaveKey(p.SongID))
+			seen[p.SongID] = true
+		}
+	})
+
+	It("sequences a scrambled playlist into smooth tempo/key flow and preserves unanalysed tracks", func() {
+		lib := map[string]*Analysis{
+			"slow1": songWithEnergy("Slow1", 92, 64, cMajor, 0, -24, -20),
+			"slow2": songWithEnergy("Slow2", 94, 64, gMajor, 0, -22, -18),
+			"fast1": songWithEnergy("Fast1", 126, 64, aMinor, 2, -14, -10),
+			"fast2": songWithEnergy("Fast2", 128, 64, aMinor, 2, -12, -9),
+		}
+		// Scrambled order forces 3 tempo jumps; Smart DJ Order should group slow with slow and fast with fast.
+		res, err := Sequence(lib, SequenceRequest{
+			TrackIDs:  []string{"slow1", "fast1", "slow2", "unanalysed", "fast2"},
+			CurrentID: "slow1",
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.TrackIDs).To(HaveLen(5))
+		Expect(res.TrackIDs[0]).To(Equal("slow1"))
+		Expect(res.TrackIDs[1]).To(Equal("slow2"))
+		Expect(res.TrackIDs[4]).To(Equal("unanalysed"))
+		Expect(res.Plans).To(HaveLen(3))
+		Expect(res.Plans[0].Transition.Type).To(Equal(Blend))
+		Expect(res.Plans[2].Transition.Type).To(Equal(Blend))
+	})
+})

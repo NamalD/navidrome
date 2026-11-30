@@ -135,6 +135,29 @@ describe('beatWarp', () => {
     expect(beatWarp(setup(a, grid(120, 10)))).toBeNull()
     expect(beatWarp({ ...setup(a, b), bBeats: [] })).toBeNull()
   })
+
+  it('eases B back to rate 1.0 over returnBars after handover', () => {
+    const a = grid(126, 200)
+    const b = grid(120, 200, 0.2)
+    const warp = beatWarp({
+      ...setup(a, b, { rateB: 126 / 120 }),
+      returnBars: 4,
+    })
+    expect(warp.length).toBe(5) // blend segment + 4 return steps
+    expect(warp[0].rate).toBeCloseTo(1.05, 4)
+    expect(warp.at(-1).rate).toBe(1)
+    for (let i = 1; i < warp.length; i++) {
+      expect(warp[i].rate).toBeLessThan(warp[i - 1].rate)
+    }
+  })
+
+  it('aligns 3/4 waltz bars when beatsPerBar is 3', () => {
+    const g = { t0: 0, period: 0.5 }
+    // Downbeats on indices 2, 5, 8, 11 (3/4 meter).
+    const downbeats = [1.0, 2.5, 4.0, 5.5]
+    expect(barPhase(g, downbeats, 0, 10, 3)).toBe(2)
+    expect(barStart(g, 2, 2.3, 3)).toBeCloseTo(2.5)
+  })
 })
 
 describe('bars', () => {

@@ -6,6 +6,7 @@ import clsx from 'clsx'
 import {
   RiCloseLine,
   RiDeleteBin6Line,
+  RiDiscLine,
   RiDraggable,
   RiMusic2Line,
   RiPlayFill,
@@ -394,6 +395,26 @@ const QueuePanel = ({
           {queue.length} {queue.length === 1 ? 'track' : 'tracks'}
         </span>
         <div className={classes.headerActions}>
+          {djStatus?.smartOrderQueue && (
+            <Tooltip title={labels.smartDjOrder || 'Smart DJ order'}>
+              <span>
+                <IconButton
+                  size="small"
+                  className={classes.headerButton}
+                  onClick={djStatus.smartOrderQueue}
+                  disabled={
+                    isRadio ||
+                    queue.length - Math.max(0, activeIndex) < 3 ||
+                    Boolean(djStatus.sequencing)
+                  }
+                  aria-label={labels.smartDjOrder || 'Smart DJ order'}
+                  data-testid="queue-smart-dj-order-button"
+                >
+                  <RiDiscLine size={16} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
           {onSaveQueue && (
             <Tooltip title={labels.saveQueue || 'Save queue'}>
               <span>
@@ -445,12 +466,18 @@ const QueuePanel = ({
             const isPast = activeIndex >= 0 && index < activeIndex
             const showUpNextLabel =
               activeIndex >= 0 && index === activeIndex + 1
-            const djTransitionBadge =
-              showUpNextLabel &&
-              djStatus?.active &&
-              djStatus?.nextItem?.uuid === item.uuid
-                ? formatTransitionSummary(djStatus.transition)
+            const prevItem = index > 0 ? queue[index - 1] : null
+            const plannedTransition =
+              djStatus?.active && activeIndex >= 0 && index > activeIndex
+                ? (djStatus.planForPair?.(prevItem?.trackId, item.trackId)
+                    ?.transition ??
+                  (showUpNextLabel && djStatus?.nextItem?.uuid === item.uuid
+                    ? djStatus.transition
+                    : null))
                 : null
+            const djTransitionBadge = plannedTransition
+              ? formatTransitionSummary(plannedTransition)
+              : null
             const title = item.song?.title || item.name || ''
             const artist = item.song?.artist || item.singer || ''
             const dur = item.duration ?? item.song?.duration
