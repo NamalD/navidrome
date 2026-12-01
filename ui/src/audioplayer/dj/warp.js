@@ -215,9 +215,10 @@ export const beatWarp = ({
   const barB = barPhase(gb, bDownbeats, bFrom, bTo, bpb)
   let beatA = barStart(ga, barA, outStart, bpb)
   let beatB = barStart(gb, barB, inStart, bpb)
-  // Never snap onto negative song time (e.g. when inStart is near 0 s and barPhase sits just before 0).
-  if (beatB < 0) beatB += bpb * gb.period
-  if (beatA < 0) beatA += bpb * ga.period
+  // Advance by a full bar when the fitted downbeat sits more than MAX_SNAP before 0 s.
+  // Sub-frame overshoots (-MAX_SNAP <= beat < 0) stay anchored at 0 s with exact phase offset below.
+  if (beatB < -MAX_SNAP) beatB += bpb * gb.period
+  if (beatA < -MAX_SNAP) beatA += bpb * ga.period
   // Reject huge unanchored jumps (> half a bar) so broken/mismatched bar grids never silently desync a blend.
   const maxBarShiftA = 0.55 * bpb * ga.period
   const maxBarShiftB = 0.55 * bpb * gb.period
@@ -227,10 +228,13 @@ export const beatWarp = ({
   ) {
     return null
   }
-  const t = aTimeOf(beatA)
-  const inAtEnd = beatB + (endAt - t) * rate
+  const tA = aTimeOf(Math.max(0, beatA))
+  const inputB = Math.max(0, beatB)
+  // When beatB sits slightly before 0 s, start B at 0 s shifted forward by -beatB/rate so all subsequent beats lock cleanly.
+  const t = beatB < 0 ? tA - beatB / rate : tA
+  const inAtEnd = inputB + (endAt - t) * rate
 
-  const out = [{ t, input: beatB, rate }]
+  const out = [{ t, input: inputB, rate }]
   if (returnBars > 0 && Math.abs(rate - 1) > 0.005) {
     out.push(
       ...tempoReturnSegments({

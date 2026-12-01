@@ -80,7 +80,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       b: {
         ...b,
         startAt: T,
-        fader: powerCurve(T, T + D / 2, 0, 1),
+        fader: powerCurve(T, T + D * (tr.softBassSwap ? 0.7 : 0.5), 0, 1),
         bass: [
           [T, BASS_CUT_DB],
           [swapAt, BASS_CUT_DB],
@@ -249,47 +249,64 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       loopOut: tr.loopOut || null,
       endAt: round(T + D),
       a: {
-        fader: [[T, 1], ...powerCurve(T + D * 0.55, T + D, 1, 0)],
+        fader: [
+          [T, 1],
+          ...powerCurve(T + D * (tr.softBassSwap ? 0.6 : 0.55), T + D, 1, 0),
+        ],
         bass: [
           [T, 0],
           [swapAt, 0],
           [swapEnd, BASS_CUT_DB],
         ],
         sweepType: 'highpass',
-        sweepQ: 1.2,
-        sweepFreq: [
-          [T, FILTER_BYPASS_HPF],
-          [T + D * 0.8, 2400],
-          [T + D, 4800],
-        ],
+        sweepQ: tr.softBassSwap ? 0.85 : 1.5,
+        sweepFreq: tr.softBassSwap
+          ? [
+              [T, FILTER_BYPASS_HPF],
+              [T + D * 0.75, 900],
+              [T + D, 1800],
+            ]
+          : [
+              [T, FILTER_BYPASS_HPF],
+              [T + D * 0.8, 2400],
+              [T + D, 4800],
+            ],
       },
       b: {
         ...b,
         startAt: T,
-        fader: powerCurve(T, T + D * 0.45, 0, 1),
+        // Quieter/ambient entries glide in gradually over 70% of the sweep; energetic club tracks open faster.
+        fader: powerCurve(T, T + D * (tr.softBassSwap ? 0.7 : 0.4), 0, 1),
         bass: [
           [T, BASS_CUT_DB],
           [swapAt, BASS_CUT_DB],
           [swapEnd, 0],
         ],
         sweepType: 'lowpass',
-        sweepQ: 0.9,
-        sweepFreq: [
-          [T, 900],
-          [swapAt, 12000],
-          [T + D, FILTER_BYPASS_LPF],
-        ],
+        sweepQ: tr.softBassSwap ? 0.7 : 1.1,
+        sweepFreq: tr.softBassSwap
+          ? [
+              [T, 1400],
+              [swapAt, 8000],
+              [T + D, FILTER_BYPASS_LPF],
+            ]
+          : [
+              [T, 900],
+              [swapAt, 12000],
+              [T + D, FILTER_BYPASS_LPF],
+            ],
       },
     }
   }
 
   if (tr.type === 'reverb') {
-    // Reverb wash exit: A sends its last phrase into the stereo hall reverb while fading dry out; B enters cleanly.
+    // Reverb wash exit: A sends its last phrase into the stereo hall reverb while fading dry out; B enters cleanly
+    // under the warm tail after ~2 beats so there is no dead-air gap.
     const bars = tr.bars || 2
     const bpb = tr.beatsPerBar || 4
     const beat = D > 0 ? D / (bars * bpb) : 0.5
     const dryFadeEnd = T + Math.min(D * 0.45, 2 * beat)
-    const startAt = T + D / 2
+    const startAt = T + Math.min(D * 0.38, 2 * beat)
     return {
       type: 'reverb',
       outStart: tr.outStart,
@@ -302,9 +319,9 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         bass: [[T, 0]],
         reverbSend: [
           [Math.max(0, T - beat), 0],
-          [T, 0.85],
-          [dryFadeEnd, 0.85],
-          [dryFadeEnd + 0.05, 0],
+          [T, 0.65],
+          [dryFadeEnd, 0.65],
+          [dryFadeEnd + 0.08, 0],
         ],
       },
       b: {
@@ -314,7 +331,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         startAt,
         fader: [
           [startAt, 0],
-          [startAt + CUT_SECONDS, 1],
+          [startAt + 0.06, 1],
         ],
         bass: [[startAt, 0]],
       },
@@ -322,10 +339,10 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
   }
 
   if (tr.type === 'echo') {
-    // The last beat before the cut goes into the echo; A is cut on the downbeat and its echo dies away while
-    // B comes in a bar later at full level.
+    // The last beat before the cut feeds a warm band-passed echo; A cuts on the downbeat and B enters 2 beats
+    // later while the echo tail decays smoothly over B's opening groove (zero empty-bar dead air).
     const beat = (tr.echoBeat || 0.5) / rateA
-    const startAt = T + D / 2
+    const startAt = T + Math.min(D / 2, 2 * beat)
     return {
       type: 'echo',
       outStart: tr.outStart,
@@ -334,18 +351,18 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       a: {
         fader: [
           [T, 1],
-          [T + CUT_SECONDS, 0],
+          [T + 0.04, 0],
         ],
         bass: [[T, 0]],
         send: [
           [T - beat, 0],
-          [T - beat + 0.005, 1],
-          [T + CUT_SECONDS, 1],
+          [T - beat + 0.01, 0.85],
+          [T + CUT_SECONDS, 0.85],
           [T + CUT_SECONDS * 2, 0],
         ],
         feedback: [
-          [T - beat, 0.55],
-          [startAt, 0.55],
+          [T - beat, 0.56],
+          [startAt, 0.56],
           [T + D, 0],
         ],
       },
@@ -356,7 +373,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         startAt,
         fader: [
           [startAt, 0],
-          [startAt + 0.01, 1],
+          [startAt + 0.04, 1],
         ],
         bass: [[startAt, 0]],
       },

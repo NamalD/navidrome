@@ -177,7 +177,7 @@ def rbj_biquad_sos(ftype: str, freq: float, q: float = 0.707, gain_db: float = 0
 
 
 def make_reverb_ir(seconds: float = 3.8, sr: int = SR) -> np.ndarray:
-    """Matches engine.js createReverbImpulse deterministically."""
+    """Matches engine.js createReverbImpulse deterministically, L2-normalized like Web Audio ConvolverNode.normalize."""
     length = max(1, int(round(sr * seconds)))
     ir = np.zeros((length, 2), dtype=np.float32)
     seed = 0x12345678
@@ -192,7 +192,10 @@ def make_reverb_ir(seconds: float = 3.8, sr: int = SR) -> np.ndarray:
             r = (seed / 0xFFFFFFFF) * 2.0 - 1.0
             lp = lp * 0.65 + r * 0.35
             out[i] = lp
-        ir[:, ch] = (out * attack * decay * 0.45).astype(np.float32)
+        shaped = out * attack * decay
+        # Normalize RMS convolution gain to 0.50 (-6 dB) matching browser ConvolverNode.normalize + 0.60 return gain.
+        norm = float(np.linalg.norm(shaped)) + 1e-9
+        ir[:, ch] = (shaped * (0.50 / norm)).astype(np.float32)
     return ir
 
 
@@ -281,8 +284,9 @@ def process_channel_strip(
             fb_curve[i0:i1] = lane_value(lanes.get("feedback"), tm, 0.0)
             if s > 1e-4:
                 send_sig[i0:i1] = post_sweep[i0:i1] * s
-        # High-pass echo tone at 400 Hz
+        # Warm band-passed echo tone (400 Hz HPF + 4500 Hz LPF) so repeats darken smoothly into the mix.
         hp = rbj_biquad_sos("highpass", 400.0, 0.707)
+        lp = rbj_biquad_sos("lowpass", 4500.0, 0.707)
         echo_buf = np.zeros((n + d_samp * 4, 2), dtype=np.float64)
         echo_buf[:n] = send_sig
         # Iterative delay taps (up to 6 repeats)
@@ -292,7 +296,7 @@ def process_channel_strip(
             if shift >= n:
                 break
             for c in range(2):
-                tap[:, c] = sosfilt(hp, tap[:, c])
+                tap[:, c] = sosfilt(lp, sosfilt(hp, tap[:, c]))
             fb = fb_curve[shift:n, None]
             tap_slice = tap[: n - shift] * fb
             echo_buf[shift:n] += tap_slice
@@ -550,24 +554,20 @@ def render_chain_mix(
     out_mp3: Path,
     client: Client | None = None,
     drum_duck_indices: set[int] | None = None,
+    lead_in: float = 22.0,
+    lead_out: float = 24.0,
 ) -> Path:
-    """Renders a continuous, un-spliced 3-track showcase mini-mix (Song 1 -> full Song 2 -> Song 3) as one MP3.
+    """Renders a continuous, un-spliced N-track showcase mini-mix (Song 1 -> ... -> Song N) as one MP3.
 
-    Track 2 plays continuously from its entry cue straight through to its exit transition with zero artificial
-    mid-song jump cuts, faithfully reproducing live Navidrome DJ playback.
+    Every intermediate track plays continuously from its entry cue straight through to its exit transition with
+    zero artificial mid-song jump cuts, faithfully reproducing live Navidrome DJ playback (including real cached
+    Demucs intro stems on `stem_blend` transitions when available locally).
     """
-    assert len(items) == 2, "chain mix expects 2 transitions (3 songs)"
-    t1, t2 = items[0], items[1]
-    wav1 = ensure_audio(t1["from"], client)
-    wav2 = ensure_audio(t1["to"], client)
-    wav3 = ensure_audio(t2["to"], client)
-
-    tr1, tr2 = t1["plan"]["transition"], t2["plan"]["transition"]
-    tl1, tl2 = t1["timeline"], t2["timeline"]
-    w1, w2 = t1.get("warp"), t2.get("warp")
-
-    T1 = 22.0
-    D1 = float(tl1["endAt"]) - 10.0  # original outStartAt was 10.0
+    assert len(items) >= 1, "chain mix expects at least 1 transition (2+ songs)"
+    m = len(items)
+    song_ids = [items[0]["from"]] + [it["to"] for it in items]
+    wavs = [ensure_audio(sid, client) for sid in song_ids]
+    lufs_list = [items[0].get("aLufs")] + [it.get("bLufs") for it in items]
 
     def shift_lanes(lanes: dict, delta: float) -> dict:
         out = {}
@@ -578,112 +578,202 @@ def render_chain_mix(
                 out[k] = v
         return out
 
-    b1_start = (float(w1["t"]) if w1 else float(tl1["b"]["startAt"])) + (T1 - 10.0)
-    b1_in = float(w1["input"]) if w1 else float(tl1["b"]["input"])
-    b1_rate = float(w1["rate"]) if w1 else float(tl1["b"].get("rate", 1.0))
-    b1_semis = int(tl1["b"].get("semitones", 0))
+    T: list[float] = []
+    D: list[float] = []
+    b_start: list[float] = []
+    b_in: list[float] = []
+    b_rate: list[float] = []
+    b_semis: list[int] = []
+    in_at_end: list[float] = []
 
-    # Play Song 2 continuously: during T1..T1+D1 at b1_rate, then after handover at native rate 1.0
-    # (matching ReturnBars settling to 1.0) all the way through tr2.outStart -> tr2.outEnd!
-    in_at_t1_end = b1_in + max(0.0, (T1 + D1) - b1_start) * b1_rate
-    t2_out_start = float(tr2["outStart"])
-    # Continuous context time where Song 2 reaches tr2.outStart at native rate 1.0:
-    T2 = (T1 + D1) + max(4.0, t2_out_start - in_at_t1_end)
-    D2 = float(tl2["endAt"]) - 10.0
-    total_dur = T2 + D2 + 24.0
+    for k, it in enumerate(items):
+        tr = it["plan"]["transition"]
+        tl = it["timeline"]
+        w = it.get("warp")
+        tk = float(lead_in) if k == 0 else (T[k - 1] + D[k - 1]) + max(4.0, float(tr["outStart"]) - in_at_end[k - 1])
+        dk = float(tl["endAt"]) - 10.0  # plan_and_timeline uses outStartAt = 10.0
+        bs = (float(w["t"]) if w else float(tl["b"]["startAt"])) + (tk - 10.0)
+        bi = float(w["input"]) if w else float(tl["b"]["input"])
+        br = float(w["rate"]) if w else float(tl["b"].get("rate", 1.0))
+        bsemi = int(tl["b"].get("semitones", 0))
+        end_in = bi + max(0.0, (tk + dk) - bs) * br
+        T.append(tk)
+        D.append(dk)
+        b_start.append(bs)
+        b_in.append(bi)
+        b_rate.append(br)
+        b_semis.append(bsemi)
+        in_at_end.append(end_in)
+
+    total_dur = T[-1] + D[-1] + float(lead_out)
     n_total = int(round(total_dur * SR))
-
-    # Track 1 buffer
-    a1_song_start = float(tr1["outStart"]) - T1
-    raw1 = read_slice(wav1, max(0.0, a1_song_start), T1 + D1 + 5.0)
-    buf1 = np.zeros((n_total, 2), dtype=np.float32)
-    off1 = int(round(max(0.0, -a1_song_start) * SR))
-    cl1 = min(len(raw1), n_total - off1)
-    buf1[off1 : off1 + cl1] = raw1[:cl1]
-    l1 = shift_lanes(tl1.get("a") or {}, T1 - 10.0)
-    mix1 = process_channel_strip(
-        buf1, 0.0, l1, level_for(t1.get("aLufs")),
-        echo_delay=tl1.get("echoDelay"),
-        reverb_ir=make_reverb_ir() if tl1["type"] == "reverb" else None,
-    )
-
-    # Track 2 continuous buffer:
-    # - Part A (overlap 1): [b1_in .. in_at_t1_end + 0.5s] stretched at b1_rate + b1_semis
-    # - Part B (rest of Song 2 through overlap 2): [in_at_t1_end .. t2_out_start + D2 + 6s] at native 1.0 + b1_semis
-    # Joined with a gentle 50 ms micro-crossfade right at T1+D1 so there is zero jump-cut or click.
-    seg2a_raw = read_slice(wav2, b1_in, (in_at_t1_end - b1_in) + 0.2)
-    seg2a = stretch_and_pitch(seg2a_raw, b1_rate, b1_semis)
-    seg2b_raw = read_slice(wav2, in_at_t1_end, (t2_out_start - in_at_t1_end) + D2 + 6.0)
-    seg2b = stretch_and_pitch(seg2b_raw, 1.0, b1_semis)
-
-    buf2 = np.zeros((n_total, 2), dtype=np.float32)
-    i2a = int(round(b1_start * SR))
-    i_join = int(round((T1 + D1) * SR))
     xf = int(round(0.05 * SR))
-    n2a = min(len(seg2a), i_join + xf - i2a, n_total - i2a)
-    if n2a > 0:
-        buf2[i2a : i2a + n2a] = seg2a[:n2a]
-    n2b = min(len(seg2b), n_total - i_join)
-    if n2b > 0:
-        fade_len = min(xf, n2b, max(0, (i2a + n2a) - i_join))
-        if fade_len > 0:
-            x_up = np.sin(np.linspace(0, math.pi / 2, fade_len))[:, None]
-            x_dn = np.cos(np.linspace(0, math.pi / 2, fade_len))[:, None]
-            buf2[i_join : i_join + fade_len] = buf2[i_join : i_join + fade_len] * x_dn + seg2b[:fade_len] * x_up
-        if n2b > fade_len:
-            buf2[i_join + fade_len : i_join + n2b] = seg2b[fade_len:n2b]
+    combined = np.zeros((n_total, 2), dtype=np.float64)
 
-    # Combine Track 2's entry lanes (tl1.b) and exit lanes (tl2.a)
-    l2_in = shift_lanes(tl1.get("b") or {}, T1 - 10.0)
-    l2_out = shift_lanes(tl2.get("a") or {}, T2 - 10.0)
-    # Process entry then exit cleanly (they are separated by >12s)
-    split_idx = int(round((T2 - 3.0) * SR))
-    drum_env2 = None
-    drum_depth2 = 0.0
+    # Pre-compute optional Demucs drum-stem sidechain envelopes for requested transitions.
+    drum_envs: dict[int, tuple[np.ndarray, float]] = {}
+    if drum_duck_indices:
+        for k in sorted(drum_duck_indices):
+            if 0 <= k < m and items[k]["timeline"]["type"] in ("duck", "blend", "filter"):
+                env_raw = extract_drum_envelope(wavs[k + 1], b_in[k], (D[k] + 4.0) * b_rate[k])
+                if env_raw is not None:
+                    if abs(b_rate[k] - 1.0) > 1e-4:
+                        new_len = int(round(len(env_raw) / b_rate[k]))
+                        env_raw = np.interp(
+                            np.linspace(0, len(env_raw) - 1, new_len), np.arange(len(env_raw)), env_raw
+                        )
+                    env_full = np.zeros(n_total, dtype=np.float64)
+                    i_bs = max(0, int(round(b_start[k] * SR)))
+                    clen = min(len(env_raw), n_total - i_bs)
+                    if clen > 0:
+                        ramp_len = max(1, int(round(D[k] * 0.55 * SR)))
+                        ramp = np.minimum(1.0, np.arange(clen, dtype=np.float64) / ramp_len) ** 1.5
+                        env_full[i_bs : i_bs + clen] = env_raw[:clen] * ramp
+                    drum_envs[k] = (env_full, 0.78)
 
-    # Track 3 buffer
-    b2_start = (float(w2["t"]) if w2 else float(tl2["b"]["startAt"])) + (T2 - 10.0)
-    b2_in = float(w2["input"]) if w2 else float(tl2["b"]["input"])
-    b2_rate = float(w2["rate"]) if w2 else float(tl2["b"].get("rate", 1.0))
-    b2_semis = int(tl2["b"].get("semitones", 0))
-    raw3 = read_slice(wav3, b2_in, (total_dur - b2_start + 1.0) * b2_rate)
-    proc3 = stretch_and_pitch(raw3, b2_rate, b2_semis)
-    buf3 = np.zeros((n_total, 2), dtype=np.float32)
-    i3 = int(round(b2_start * SR))
-    cl3 = min(len(proc3), n_total - i3)
-    if cl3 > 0:
-        buf3[i3 : i3 + cl3] = proc3[:cl3]
+    for s in range(m + 1):
+        lvl = level_for(lufs_list[s])
 
-    if drum_duck_indices and 1 in drum_duck_indices and tl2["type"] in ("duck", "blend", "filter"):
-        env_raw = extract_drum_envelope(wav3, b2_in, (total_dur - b2_start) * b2_rate)
-        if env_raw is not None:
-            if abs(b2_rate - 1.0) > 1e-4:
-                new_len = int(round(len(env_raw) / b2_rate))
-                env_raw = np.interp(np.linspace(0, len(env_raw) - 1, new_len), np.arange(len(env_raw)), env_raw)
-            drum_env2 = np.zeros(n_total, dtype=np.float64)
-            clen = min(len(env_raw), n_total - i3)
-            if clen > 0:
-                # Ramp drum-stem ducking depth gradually from 0 -> 1 over the first 55% of the transition.
-                ramp_len = max(1, int(round(D2 * 0.55 * SR)))
-                ramp = np.minimum(1.0, np.arange(clen, dtype=np.float64) / ramp_len) ** 1.5
-                drum_env2[i3 : i3 + clen] = env_raw[:clen] * ramp
-            drum_depth2 = 0.78
-            l2_out["fader"] = [[T2, 1.0], [T2 + D2 * 0.5, 1.0], [T2 + D2, 0.0]]
+        if s == 0:
+            # First song: plays from (tr[0].outStart - T[0]) through T[0] + D[0] + 6s
+            tr0 = items[0]["plan"]["transition"]
+            tl0 = items[0]["timeline"]
+            a0_song_start = float(tr0["outStart"]) - T[0]
+            raw0 = read_slice(wavs[0], max(0.0, a0_song_start), T[0] + D[0] + 6.0)
+            buf = np.zeros((n_total, 2), dtype=np.float32)
+            off = int(round(max(0.0, -a0_song_start) * SR))
+            cl = min(len(raw0), n_total - off)
+            if cl > 0:
+                buf[off : off + cl] = raw0[:cl]
+            l_out = shift_lanes(tl0.get("a") or {}, T[0] - 10.0)
+            denv, ddepth = drum_envs.get(0, (None, 0.0))
+            if denv is not None:
+                l_out["fader"] = [[T[0], 1.0], [T[0] + D[0] * 0.5, 1.0], [T[0] + D[0], 0.0]]
+            combined += process_channel_strip(
+                buf, 0.0, l_out, lvl,
+                echo_delay=tl0.get("echoDelay"),
+                reverb_ir=make_reverb_ir() if tl0["type"] == "reverb" else None,
+                drum_env=denv,
+                drum_duck_depth=ddepth,
+            )
+            continue
 
-    mix2_first = process_channel_strip(buf2[:split_idx], 0.0, l2_in, level_for(t1.get("bLufs")))
-    mix2_second = process_channel_strip(
-        buf2[split_idx:], split_idx / SR, l2_out, level_for(t1.get("bLufs")),
-        echo_delay=tl2.get("echoDelay"),
-        reverb_ir=make_reverb_ir() if tl2["type"] == "reverb" else None,
-        drum_env=drum_env2[split_idx:] if drum_env2 is not None else None,
-        drum_duck_depth=drum_depth2,
-    )
-    mix2 = np.vstack([mix2_first, mix2_second])
+        # Songs 1..m: enter on transition k = s - 1, and (if s < m) exit on transition s.
+        k = s - 1
+        tl_in = items[k]["timeline"]
+        i_start = max(0, int(round(b_start[k] * SR)))
+        i_join = min(n_total, int(round((T[k] + D[k]) * SR)))
+        tail_dur = (
+            (float(items[s]["plan"]["transition"]["outStart"]) - in_at_end[k]) + D[s] + 6.0
+            if s < m
+            else (total_dur - (T[k] + D[k])) + 2.0
+        )
+        seg_post_raw = read_slice(wavs[s], in_at_end[k], max(1.0, tail_dur))
+        seg_post = stretch_and_pitch(seg_post_raw, 1.0, b_semis[k])
 
-    l3 = shift_lanes(tl2.get("b") or {}, T2 - 10.0)
-    mix3 = process_channel_strip(buf3, 0.0, l3, level_for(t2.get("bLufs")))
+        # Check whether real local Demucs intro stems should drive this entry (stem_blend).
+        stem_dir = STEMS_DIR / song_ids[s]
+        b_voc_path = stem_dir / "intro_vocals.flac"
+        b_inst_path = stem_dir / "intro_inst.flac"
+        b_stems_meta = items[k].get("bStems") or {}
+        intro_end = float(b_stems_meta.get("intro_end", 45.0))
+        use_b_stems = (
+            tl_in["type"] == "stem_blend"
+            and bool(tl_in.get("stems"))
+            and b_voc_path.exists()
+            and b_inst_path.exists()
+            and in_at_end[k] <= intro_end + 1.0
+        )
 
-    combined = soft_limit(mix1 + mix2 + mix3)
+        split_idx = min(n_total, int(round((T[s] - 3.0) * SR))) if s < m else n_total
+
+        if use_b_stems:
+            stems = tl_in["stems"]
+            ov_dur = max(0.5, (in_at_end[k] - b_in[k]) + 0.25)
+            v_proc = stretch_and_pitch(read_slice(b_voc_path, b_in[k], ov_dur), b_rate[k], b_semis[k])
+            i_proc = stretch_and_pitch(read_slice(b_inst_path, b_in[k], ov_dur), b_rate[k], b_semis[k])
+
+            buf_v = np.zeros((split_idx, 2), dtype=np.float32)
+            buf_i = np.zeros((split_idx, 2), dtype=np.float32)
+            n_ov = min(len(v_proc), len(i_proc), max(0, min(i_join + xf, split_idx) - i_start))
+            if n_ov > 0:
+                buf_v[i_start : i_start + n_ov] = v_proc[:n_ov]
+                buf_i[i_start : i_start + n_ov] = i_proc[:n_ov]
+
+            l_voc = shift_lanes({"fader": stems["bVocals"]}, T[k] - 10.0)
+            l_inst = shift_lanes({"fader": stems["bInst"]}, T[k] - 10.0)
+            mix_first = process_channel_strip(buf_v, 0.0, l_voc, lvl) + process_channel_strip(buf_i, 0.0, l_inst, lvl)
+
+            # Seamlessly crossfade from stem overlap into full stereo post-handover track at i_join.
+            post_full = np.zeros((n_total, 2), dtype=np.float64)
+            n_post = min(len(seg_post), n_total - i_join)
+            if n_post > 0:
+                post_full[i_join : i_join + n_post] = seg_post[:n_post].astype(np.float64) * lvl
+            fade_len = min(xf, n_post, max(0, min(i_start + n_ov, split_idx) - i_join))
+            if fade_len > 0:
+                x_up = np.sin(np.linspace(0, math.pi / 2, fade_len))[:, None]
+                x_dn = np.cos(np.linspace(0, math.pi / 2, fade_len))[:, None]
+                mix_first[i_join : i_join + fade_len] = (
+                    mix_first[i_join : i_join + fade_len] * x_dn + post_full[i_join : i_join + fade_len] * x_up
+                )
+            if split_idx > i_join + fade_len:
+                mix_first[i_join + fade_len : split_idx] = post_full[i_join + fade_len : split_idx]
+
+            combined[:split_idx] += mix_first
+            if s < m:
+                buf_exit = np.zeros((n_total - split_idx, 2), dtype=np.float32)
+                off_post = max(0, split_idx - i_join)
+                rem_post = min(len(seg_post) - off_post, n_total - split_idx)
+                if rem_post > 0:
+                    buf_exit[:rem_post] = seg_post[off_post : off_post + rem_post]
+                tl_out = items[s]["timeline"]
+                l_out = shift_lanes(tl_out.get("a") or {}, T[s] - 10.0)
+                denv, ddepth = drum_envs.get(s, (None, 0.0))
+                if denv is not None:
+                    l_out["fader"] = [[T[s], 1.0], [T[s] + D[s] * 0.5, 1.0], [T[s] + D[s], 0.0]]
+                combined[split_idx:] += process_channel_strip(
+                    buf_exit, split_idx / SR, l_out, lvl,
+                    echo_delay=tl_out.get("echoDelay"),
+                    reverb_ir=make_reverb_ir() if tl_out["type"] == "reverb" else None,
+                    drum_env=denv[split_idx:] if denv is not None else None,
+                    drum_duck_depth=ddepth,
+                )
+        else:
+            seg_pre_raw = read_slice(wavs[s], b_in[k], max(0.5, (in_at_end[k] - b_in[k]) + 0.2))
+            seg_pre = stretch_and_pitch(seg_pre_raw, b_rate[k], b_semis[k])
+            buf = np.zeros((n_total, 2), dtype=np.float32)
+            n_pre = min(len(seg_pre), max(0, min(i_join + xf, n_total) - i_start))
+            if n_pre > 0:
+                buf[i_start : i_start + n_pre] = seg_pre[:n_pre]
+            n_post = min(len(seg_post), n_total - i_join)
+            if n_post > 0:
+                fade_len = min(xf, n_post, max(0, (i_start + n_pre) - i_join))
+                if fade_len > 0:
+                    x_up = np.sin(np.linspace(0, math.pi / 2, fade_len))[:, None]
+                    x_dn = np.cos(np.linspace(0, math.pi / 2, fade_len))[:, None]
+                    buf[i_join : i_join + fade_len] = (
+                        buf[i_join : i_join + fade_len] * x_dn + seg_post[:fade_len] * x_up
+                    )
+                if n_post > fade_len:
+                    buf[i_join + fade_len : i_join + n_post] = seg_post[fade_len:n_post]
+
+            l_in = shift_lanes(tl_in.get("b") or {}, T[k] - 10.0)
+            combined[:split_idx] += process_channel_strip(buf[:split_idx], 0.0, l_in, lvl)
+            if s < m:
+                tl_out = items[s]["timeline"]
+                l_out = shift_lanes(tl_out.get("a") or {}, T[s] - 10.0)
+                denv, ddepth = drum_envs.get(s, (None, 0.0))
+                if denv is not None:
+                    l_out["fader"] = [[T[s], 1.0], [T[s] + D[s] * 0.5, 1.0], [T[s] + D[s], 0.0]]
+                combined[split_idx:] += process_channel_strip(
+                    buf[split_idx:], split_idx / SR, l_out, lvl,
+                    echo_delay=tl_out.get("echoDelay"),
+                    reverb_ir=make_reverb_ir() if tl_out["type"] == "reverb" else None,
+                    drum_env=denv[split_idx:] if denv is not None else None,
+                    drum_duck_depth=ddepth,
+                )
+
+    combined = soft_limit(combined)
     fi = min(SR, len(combined))
     fo = min(int(2.0 * SR), len(combined))
     combined[:fi] *= np.linspace(0.0, 1.0, fi)[:, None]

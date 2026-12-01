@@ -75,7 +75,7 @@ describe('transitionTimeline', () => {
     expect(tl.endAt).toBe(10 + 32 / 0.8)
   })
 
-  it('echoes the last beat out and brings the next song in a bar later', () => {
+  it('echoes the last beat out and brings the next song in two beats later over the tail', () => {
     const tl = transitionTimeline(
       {
         type: 'echo',
@@ -90,11 +90,11 @@ describe('transitionTimeline', () => {
     )
     expect(tl.echoDelay).toBe(0.5)
     expect(valueAt(tl.a.send, 19.4)).toBe(0)
-    expect(valueAt(tl.a.send, 19.8)).toBe(1)
+    expect(valueAt(tl.a.send, 19.8)).toBeCloseTo(0.85)
     expect(valueAt(tl.a.send, 20.1)).toBe(0)
     expect(valueAt(tl.a.fader, 20.1)).toBe(0)
-    expect(tl.b.startAt).toBe(22)
-    expect(valueAt(tl.b.fader, 22.1)).toBe(1)
+    expect(tl.b.startAt).toBe(21)
+    expect(valueAt(tl.b.fader, 21.1)).toBe(1)
     expect(valueAt(tl.a.feedback, 24)).toBe(0)
   })
 
@@ -138,9 +138,9 @@ describe('transitionTimeline', () => {
     )
     expect(tl.b.rate).toBe(1)
     expect(tl.b.semitones).toBe(0)
-    expect(tl.a.reverbSend.some(([, v]) => v > 0.5)).toBe(true)
-    expect(valueAt(tl.a.fader, 22)).toBe(0)
-    expect(tl.b.startAt).toBe(22)
+    expect(tl.a.reverbSend.some(([, v]) => v > 0.5 && v <= 0.7)).toBe(true)
+    expect(valueAt(tl.a.fader, 21.5)).toBe(0)
+    expect(tl.b.startAt).toBeCloseTo(21)
   })
 
   it('executes phrase-aligned hard cuts with a short de-click swap', () => {
@@ -200,7 +200,7 @@ describe('transitionTimeline', () => {
     expect(valueAt(tl.a.fader, 66)).toBe(0)
   })
 
-  it('glides bass smoothly over 2 bars when softBassSwap is set', () => {
+  it('glides bass and incoming fader gradually when softBassSwap is set', () => {
     const tl = transitionTimeline(
       { ...blend, softBassSwap: true },
       { outStartAt: 50, rateA: 1 },
@@ -209,6 +209,22 @@ describe('transitionTimeline', () => {
     expect(valueAt(tl.a.bass, 66.05)).toBeGreaterThan(-5)
     expect(valueAt(tl.a.bass, 68.0)).toBeCloseTo(BASS_CUT_DB / 2, 0)
     expect(valueAt(tl.a.bass, 70.0)).toBe(BASS_CUT_DB)
+    // Incoming fader opens over 70% of the blend instead of 50%.
+    expect(valueAt(tl.b.fader, 66.0)).toBeLessThan(0.95)
+    expect(valueAt(tl.b.fader, 72.4)).toBeCloseTo(1, 2)
+
+    const softFilter = transitionTimeline(
+      { ...blend, type: 'filter', softBassSwap: true },
+      { outStartAt: 50, rateA: 1 },
+    )
+    const clubFilter = transitionTimeline(
+      { ...blend, type: 'filter', softBassSwap: false },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(softFilter.a.sweepQ).toBeLessThan(clubFilter.a.sweepQ)
+    expect(valueAt(softFilter.b.fader, 62.8)).toBeLessThan(
+      valueAt(clubFilter.b.fader, 62.8),
+    )
   })
 })
 

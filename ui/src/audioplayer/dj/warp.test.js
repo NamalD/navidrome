@@ -174,6 +174,26 @@ describe('beatWarp', () => {
       expect(warp[0].input).toBeGreaterThanOrEqual(0)
     }
   })
+
+  it('locks cleanly when fitted bar 1 sits slightly before 0 s due to frame rounding', () => {
+    const a = grid(130, 200)
+    // True beat grid starts at -0.022s, with beat 0 clamped to 0.0s in the tracker output.
+    const b = grid(136, 200, -0.022).map((x) => Math.max(0, x))
+    const bDownbeats = b.filter((_, i) => i % 4 === 0)
+    const args = {
+      ...setup(a, b, { rateB: 130 / 136 }),
+      inStart: 0,
+      aDownbeats: a.filter((_, i) => i % 4 === 0),
+      bDownbeats,
+    }
+    const warp = beatWarp(args)
+    expect(warp).not.toBeNull()
+    expect(warp[0].input).toBe(0)
+    // Subsequent bars of B stay phase-locked to A's downbeats within 2 ms.
+    const bar2B = -0.022 + (4 * 60) / 136
+    const bar2A = args.aTimeOf(args.outStart + (4 * 60) / 130)
+    expect(Math.abs(playAt(warp, bar2B) - bar2A)).toBeLessThan(0.002)
+  })
 })
 
 describe('bars', () => {

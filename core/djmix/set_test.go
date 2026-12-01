@@ -442,9 +442,9 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(p.Transition.Type).To(Equal(Reverb))
 
 		// Rhythmic Duck transition when groove tracks follow a Blend (or AllowedTypes requests duck),
-		// but NOT when B opens with a quiet drumless ambient intro.
-		d1 := songWithEnergy("Groove1", 124, 64, cMajor, 0, -8, -7)
-		d2 := songWithEnergy("Groove2", 124, 64, cMajor, 0, -8, -7)
+		// but NOT when B opens with a quiet drumless ambient intro or A has exposed vocals.
+		d1 := songWithEnergy("Groove1", 124, 64, cMajor, 0, 52, -7)
+		d2 := songWithEnergy("Groove2", 124, 64, cMajor, 0, 52, -7)
 		d1.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
 		d2.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
 		d2.Mood = &Mood{Danceable: 0.95, Party: 0.85}
@@ -452,6 +452,17 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).To(Equal(Duck))
 		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
+
+		// Exposed solo vocal on A must NOT trigger Duck (prevents vocal stuttering).
+		d1Voc := songWithEnergy("VocalA", 124, 64, cMajor, 0, 52, -7)
+		d1Voc.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d1Voc.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			d1Voc.BarVocalRatio[i] = 0.65
+		}
+		p, err = PlanTo(map[string]*Analysis{"a": d1Voc, "b": d2}, Request{Current: "a", Rate: 1, LastTransition: Blend}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).ToNot(Equal(Duck))
 
 		// Drumless sparse intro on B (-9 dB full, -12 dB bass, not dead silence) must NOT trigger Duck,
 		// and uses SoftBassSwap because bass stays sparse across the swap window.
@@ -478,6 +489,38 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		p, err = PlanTo(map[string]*Analysis{"a": jb, "b": d2}, Request{Current: "a", Rate: 1}, "b")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.OutStart).To(Equal(jb.Downbeats[128]))
+
+		// Dead-silent trailing bars on an ambient fade must be trimmed so the crossfade overlaps live audio.
+		iamx := songWithEnergy("SilentTail", 120, 64, cMajor, 0, 50, -8)
+		iamx.Duration = 148.0 // 20s of silence after the last bar at 126s
+		ambientB := songWithEnergy("AmbientB", 0, 64, cMajor, 0, 20, -14)
+		ambientB.Beatless = true
+		ambientB.BarEnergy[0] = [4]float64{10, 10, 0, -34} // leading dead silence skipped
+		p, err = PlanTo(map[string]*Analysis{"a": iamx, "b": ambientB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Fade))
+		Expect(p.Transition.OutEnd).To(BeNumerically("<", 132.0))
+		Expect(p.Transition.InStart).To(BeNumerically(">", 0))
+
+		// Dead-silent phrase dip (-34 dB) in A's outro must NOT be chosen over an earlier audible phrase.
+		silentDip := songWithEnergy("SilentDip", 124, 96, cMajor, 0, 54, -7)
+		silentDip.Phrases = []int{0, 32, 64, 80}
+		for i := 80; i < 96; i++ {
+			silentDip.BarEnergy[i] = [4]float64{20, 15, -5, -35}
+		}
+		p, err = PlanTo(map[string]*Analysis{"a": silentDip, "b": d2}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.OutStart).To(Equal(silentDip.Downbeats[64]))
+
+		// Exposed bright drumless hook intro (e.g. Run Away With Me horns) uses a crisp downbeat Cut instead of clashing.
+		horns := songWithEnergy("HornsIntro", 124, 80, cMajor, 0, 58, -6)
+		horns.Phrases = []int{0, 32, 48, 64}
+		for i := range 8 {
+			horns.BarEnergy[i] = [4]float64{46, 37, 18, -16}
+		}
+		p, err = PlanTo(map[string]*Analysis{"a": d1, "b": horns}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Cut))
 
 		// B-only vocal_tease stem blend when B has intro stems + vocal intro and A's outro is instrumental.
 		instA := songWithEnergy("InstA", 124, 64, cMajor, 0, -12, -9)

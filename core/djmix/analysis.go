@@ -370,6 +370,48 @@ func (a *Analysis) barLow(bar int) float64  { return a.barBand(bar, 0) }
 func (a *Analysis) medianFull() float64     { return a.medianBand(3) }
 func (a *Analysis) medianLow() float64      { return a.medianBand(0) }
 
+// audibleEnd returns the end of the track's last musically audible bar so fades and exits never
+// hang in trailing dead silence (e.g. a 15-second silent tail at the end of a file).
+func (a *Analysis) audibleEnd() float64 {
+	if len(a.BarEnergy) == 0 || len(a.Downbeats) == 0 {
+		return a.Duration
+	}
+	medFull := a.medianFull()
+	floor := math.Max(medFull-14.0, -28.0)
+	barSec := 2.0
+	if a.BPM > 0 {
+		barSec = float64(a.beatsPerBar()) * 60.0 / a.BPM
+	}
+	n := min(len(a.BarEnergy), len(a.Downbeats))
+	for i := n - 1; i >= 0; i-- {
+		if a.barFull(i) >= floor {
+			end := a.Downbeats[i] + barSec
+			if i+1 < len(a.Downbeats) && a.Downbeats[i+1] > a.Downbeats[i] && a.Downbeats[i+1]-a.Downbeats[i] <= barSec*1.5 {
+				end = a.Downbeats[i+1]
+			}
+			return math.Min(a.Duration, end)
+		}
+	}
+	return a.Duration
+}
+
+// audibleStart skips leading dead-silent bars (e.g. -30 dB ambient pre-roll) on non-beatmatched fades
+// so incoming tracks rise smoothly while the outgoing track is still audible.
+func (a *Analysis) audibleStart() float64 {
+	if len(a.BarEnergy) == 0 || len(a.Downbeats) == 0 {
+		return 0
+	}
+	medFull := a.medianFull()
+	floor := math.Min(-28.0, medFull-14.0)
+	limit := min(len(a.BarEnergy), len(a.Downbeats), max(1, len(a.BarEnergy)/4))
+	for i := 0; i < limit; i++ {
+		if a.barFull(i) >= floor {
+			return a.Downbeats[i]
+		}
+	}
+	return 0
+}
+
 // barVocal returns the 0..1 vocal prominence for bar (0 when schema 1 has no vocal data).
 func (a *Analysis) barVocal(bar int) float64 {
 	if bar < 0 || bar >= len(a.BarVocalRatio) {

@@ -66,6 +66,7 @@ const createReverbImpulse = (ctx, seconds = REVERB_SECONDS) => {
     }
   }
   const convolver = ctx.createConvolver()
+  convolver.normalize = true
   convolver.buffer = buffer
   return convolver
 }
@@ -299,6 +300,8 @@ export class DjEngine {
     this.interval = null
     this.reverb?.disconnect()
     this.reverb = null
+    this.reverbReturn?.disconnect()
+    this.reverbReturn = null
     if (this.ctx) this.ctx.close()
     this.ctx = null
     this.listeners.clear()
@@ -323,7 +326,11 @@ export class DjEngine {
 
     this.reverb = createReverbImpulse(this.ctx)
     if (this.reverb) {
-      this.reverb.connect(this.master)
+      // Keep the shared reverb return tame (-4.4 dB) so washes stay warm and never spike louder than dry audio.
+      this.reverbReturn = this.ctx.createGain()
+      this.reverbReturn.gain.value = 0.6
+      this.reverb.connect(this.reverbReturn)
+      this.reverbReturn.connect(this.master)
     }
   }
 

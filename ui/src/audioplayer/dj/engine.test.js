@@ -301,13 +301,13 @@ describe('DjEngine', () => {
     await h.at(t0 + 12)
     expect(h.engine.mix.timeline.type).toBe('echo')
     const start = h.nodes[1].schedules.at(-1)
-    // The cut on the planned downbeat, B a bar later (2 s at 120 BPM), as recorded.
-    expect(start.output).toBeCloseTo(t0 + 18)
+    // The cut on the planned downbeat, B two beats later (1 s at 120 BPM) under the echo tail, as recorded.
+    expect(start.output).toBeCloseTo(t0 + 17)
     expect(start).toMatchObject({ rate: 1, semitones: 0, active: true })
     expect(h.engine.current.fader.gain.events).toContainEqual([
       'ramp',
       0,
-      t0 + 16.03,
+      t0 + 16.04,
     ])
     await h.at(t0 + 20)
     expect(h.engine.currentKey).toBe('b')
