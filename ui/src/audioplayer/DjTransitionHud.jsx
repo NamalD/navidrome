@@ -275,6 +275,7 @@ const DjTransitionHud = ({
           />
           {(transition?.type === 'blend' ||
             transition?.type === 'filter' ||
+            transition?.type === 'duck' ||
             transition?.type === 'stem_blend') &&
             transition.bassSwapAt > 0 && (
               <span

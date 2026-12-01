@@ -26,6 +26,7 @@ type SetRequest struct {
 	Exclude        []string              // songs not to pick
 	History        []string              // songs played before Current (latest last)
 	LastTransition string                // transition type that brought us into Current
+	AllowedTypes   []string              // optional allowlist of transition types (empty = all allowed)
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 }
@@ -173,6 +174,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 					Rate:           bm.curRate,
 					Semitones:      bm.curSemis,
 					LastTransition: bm.lastTr,
+					AllowedTypes:   req.AllowedTypes,
 				}, rank, energyDelta)
 
 				// Energy curve fit (1 when right on target, falling off smoothly with distance).
@@ -226,7 +228,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				}
 				// Settled playback rate after handover: returns to 1.0 when ReturnBars > 0 or non-blend.
 				nextRate := p.Transition.Rate
-				if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != StemBlend) {
+				if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != Duck && p.Transition.Type != StemBlend) {
 					nextRate = 1.0
 				}
 				nextBeams = append(nextBeams, beam{
@@ -490,7 +492,7 @@ func Sequence(lib map[string]*Analysis, req SequenceRequest) (*SequenceResult, e
 			Transition: p.Transition,
 			Score:      p.Score,
 		})
-		if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != StemBlend) {
+		if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != Duck && p.Transition.Type != StemBlend) {
 			curRate = 1.0
 		} else {
 			curRate = p.Transition.Rate

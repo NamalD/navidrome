@@ -39,6 +39,9 @@ describe('<DjTransitionHud />', () => {
     expect(formatTransitionSummary({ type: 'stem_blend', bars: 8 })).toBe(
       'Stem blend · 8 bars',
     )
+    expect(formatTransitionSummary({ type: 'duck', bars: 8 })).toBe(
+      'Sidechain duck · 8 bars',
+    )
   })
 
   it('computes countdown before mix and progress during active mix', () => {

@@ -350,4 +350,143 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ranked[0].SongID).To(Equal("happy"))
 	})
+
+	It("never beatmatches mismatched meters, rejects hallucinated rapid-pulse grids, and skips 3:2 outro stretches", func() {
+		// 1. 4/4 into 3/4 must NOT beatmatch-blend.
+		a4 := songWithEnergy("FourFour", 120, 64, cMajor, 0, -16, -12)
+		b3 := songWithEnergy("Waltz", 120, 64, cMajor, 0, -16, -12)
+		b3.BeatsPerBar = 3
+		// Rebuild b3 downbeats every 3 beats so it is genuinely 3/4.
+		b3.Downbeats = nil
+		for i := 0; i < len(b3.Beats); i += 3 {
+			b3.Downbeats = append(b3.Downbeats, b3.Beats[i])
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a4, "b": b3}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).ToNot(BeElementOf(Blend, Filter, Duck, StemBlend))
+
+		// 2. Hallucinated >210 BPM rapid-pulse ambient track (Virginal I-like) -> Fade, not beatmatched.
+		amb := songWithEnergy("AmbientGlitch", 238.9, 64, cMajor, 0, -24, -18)
+		amb.Grid = &Grid{BPM: 238.9, LocalJitter: 0.011, OnGrid: 0.83, OctaveSwitchShare: 0.36}
+		p, err = PlanTo(map[string]*Analysis{"a": a4, "b": amb}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Fade))
+
+		// 3. Backlog #16: 3:2 beat-tracker stretch on the last phrase -> pick earlier steady phrase.
+		w := songWithEnergy("Winny", 140, 80, cMajor, 0, -16, -12)
+		beat140 := 60.0 / 140.0
+		// Corrupt beats from bar 64 onward to 1.5x period (3:2 stretch).
+		cutTime := w.Downbeats[64]
+		var steadyBeats []float64
+		for _, bt := range w.Beats {
+			if bt < cutTime {
+				steadyBeats = append(steadyBeats, bt)
+			}
+		}
+		for t := cutTime; t < w.Duration; t += beat140 * 1.5 {
+			steadyBeats = append(steadyBeats, t)
+		}
+		w.Beats = steadyBeats
+		b140 := songWithEnergy("Follow140", 140, 80, cMajor, 0, -16, -12)
+		p, err = PlanTo(map[string]*Analysis{"w": w, "b": b140}, Request{Current: "w", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Blend))
+		Expect(p.Transition.OutStart).To(BeNumerically("<", cutTime))
+	})
+
+	It("preserves late outros instead of cutting back to an earlier drop and guards canonical outEnd against splintered downbeats", func() {
+		// KKBB-like track: 220 bars, drop at bar 144 (65%), outro at bar 208 (12 bars left).
+		// Must shrink blend to 8 bars and exit in the outro, not jump back to bar 144.
+		kkbb := songWithEnergy("KKBB", 173, 220, cMajor, 0, -10, -6)
+		kkbb.Phrases = []int{0, 32, 144, 208}
+		kkbb.Sections = []Section{
+			{StartBar: 0, EndBar: 32, Label: "intro"},
+			{StartBar: 32, EndBar: 144, Label: "verse"},
+			{StartBar: 144, EndBar: 208, Label: "drop"},
+			{StartBar: 208, EndBar: 220, Label: "outro"},
+		}
+		for i := 208; i < 220; i++ {
+			kkbb.BarEnergy[i] = [4]float64{-18, -16, -16, -14}
+		}
+		next := songWithEnergy("Baiana", 170, 120, cMajor, 0, -12, -7)
+		p, err := PlanTo(map[string]*Analysis{"a": kkbb, "b": next}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.OutStart).To(BeNumerically(">=", kkbb.Downbeats[208]))
+		Expect(p.Transition.Bars).To(Equal(8))
+
+		// Splintered duplicate downbeat (0.08s bar) inside exit window must not collapse OutEnd - OutStart.
+		splinter := songWithEnergy("Splinter", 120, 64, cMajor, 0, -14, -10)
+		// Insert bogus tiny downbeats right after bar 48.
+		dbs := append([]float64{}, splinter.Downbeats[:49]...)
+		dbs = append(dbs, splinter.Downbeats[48]+0.08, splinter.Downbeats[48]+0.16)
+		dbs = append(dbs, splinter.Downbeats[49:]...)
+		splinter.Downbeats = dbs
+		splinter.Phrases = []int{0, 16, 32, 48}
+		p, err = PlanTo(map[string]*Analysis{"a": splinter, "b": songWithEnergy("Clean", 120, 64, cMajor, 0, -14, -10)}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		expectedSpan := float64(p.Transition.Bars) * 2.0
+		Expect(p.Transition.OutEnd - p.Transition.OutStart).To(BeNumerically("~", expectedSpan, 0.3))
+	})
+
+	It("uses reverb wash for quiet vocal outro into brickwalled club intro, and supports duck and vocal_tease transitions", func() {
+		// Under -> B2b boundary collision -> Reverb wash.
+		under := songWithEnergy("Under", 115, 80, cMajor, 0, -16, -10)
+		under.BarVocalRatio = make([]float64, 80)
+		for i := 64; i < 80; i++ {
+			under.BarEnergy[i] = [4]float64{-22, -18, -18, -16}
+			under.BarVocalRatio[i] = 0.85
+		}
+		b2b := songWithEnergy("B2b", 116, 80, cMajor, 0, -4, -4)
+		p, err := PlanTo(map[string]*Analysis{"a": under, "b": b2b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Reverb))
+
+		// Rhythmic Duck transition when groove tracks follow a Blend (or AllowedTypes requests duck).
+		d1 := songWithEnergy("Groove1", 124, 64, cMajor, 0, -8, -7)
+		d2 := songWithEnergy("Groove2", 124, 64, cMajor, 0, -8, -7)
+		d1.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d2.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d2.Mood = &Mood{Danceable: 0.95, Party: 0.85}
+		p, err = PlanTo(map[string]*Analysis{"a": d1, "b": d2}, Request{Current: "a", Rate: 1, LastTransition: Blend}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Duck))
+		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
+
+		// B-only vocal_tease stem blend when B has intro stems + vocal intro and A's outro is instrumental.
+		instA := songWithEnergy("InstA", 124, 64, cMajor, 0, -12, -9)
+		instA.BarVocalRatio = make([]float64, 64)
+		vocB := songWithEnergy("VocB", 124, 64, cMajor, 0, -12, -9)
+		vocB.BarVocalRatio = make([]float64, 64)
+		for i := range 16 {
+			vocB.BarVocalRatio[i] = 0.75
+		}
+		vocB.Stems = &StemInfo{IntroEnd: 45, OutroStart: 90, Parts: []string{"intro_vocals", "intro_inst"}}
+		p, err = PlanTo(map[string]*Analysis{"a": instA, "b": vocB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(StemBlend))
+		Expect(p.Transition.StemMode).To(Equal("vocal_tease"))
+	})
+
+	It("cues past a low-energy non-vocal intro when leaving a high-energy track, and penalizes chill->aggressive whiplash", func() {
+		lufs := func(v float64) *float64 { return &v }
+		hi := songWithEnergy("HighEnergy", 121, 80, cMajor, 0, 56, -6)
+		hi.LoudnessLUFS = lufs(-6.5)
+		loIntro := songWithEnergy("LowIntro", 110, 80, cMajor, 0, 56, -7)
+		loIntro.LoudnessLUFS = lufs(-7.0)
+		loIntro.Phrases = []int{0, 8, 32, 64}
+		for i := range 8 {
+			loIntro.BarEnergy[i] = [4]float64{45, 30, 10, -13}
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": hi, "b": loIntro}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.InStart).To(Equal(loIntro.Downbeats[8]))
+
+		// Calibrated mood whiplash catches miu -> Dumbest Girl Alive / Trials -> Guillotine spreads.
+		chill := songWithEnergy("Chill", 150, 64, cMajor, 0, -16, -12)
+		chill.Mood = &Mood{Sad: 0.39, Happy: 0.19, Relaxed: 0.81, Aggressive: 0.10, Party: 0.36, Danceable: 0.79}
+		agg := songWithEnergy("Aggressive", 75, 64, cMajor, 0, -10, -6)
+		agg.Mood = &Mood{Sad: 0.12, Happy: 0.12, Relaxed: 0.39, Aggressive: 0.52, Party: 0.78, Danceable: 0.90}
+		pen := moodWhiplashPenalty(map[string]*Analysis{"c": chill, "a": agg}, "c", nil, agg)
+		Expect(pen).To(BeNumerically(">", 0.25))
+	})
 })

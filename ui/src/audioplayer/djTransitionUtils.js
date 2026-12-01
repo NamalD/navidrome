@@ -1,6 +1,7 @@
 const TRANSITION_LABELS = {
   blend: 'Blend',
   filter: 'Filter sweep',
+  duck: 'Sidechain duck',
   reverb: 'Reverb wash',
   echo: 'Echo out',
   cut: 'Drop cut',
@@ -8,7 +9,7 @@ const TRANSITION_LABELS = {
   stem_blend: 'Stem blend',
 }
 
-const BAR_TRANSITION_TYPES = new Set(['blend', 'filter', 'stem_blend'])
+const BAR_TRANSITION_TYPES = new Set(['blend', 'filter', 'duck', 'stem_blend'])
 
 export const formatTransitionSummary = (transition) => {
   if (!transition) return null

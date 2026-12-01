@@ -77,6 +77,7 @@ export class DjEngine {
     createStretch,
     fetchFn,
     timers = window,
+    onMixEvent = null,
   } = {}) {
     this.createContext = createContext
     this.createStretch =
@@ -87,6 +88,7 @@ export class DjEngine {
       })
     this.fetchFn = fetchFn
     this.timers = timers
+    this.onMixEvent = onMixEvent
     this.ctx = null
     this.master = null
     this.reverb = null
@@ -410,14 +412,17 @@ export class DjEngine {
           rateA,
         })
         let warp = null
+        let fellBack = false
         if (
           timeline.type === 'blend' ||
           timeline.type === 'filter' ||
+          timeline.type === 'duck' ||
           timeline.type === 'stem_blend'
         ) {
           warp = this.lockBeats(deck, inc, timeline, rateA)
           // Beats that can't be locked would blend at an unknown phase for the whole overlap: echo out instead.
           if (!warp) {
+            fellBack = true
             timeline = transitionTimeline(echoInstead(tr), {
               outStartAt: at,
               rateA,
@@ -427,13 +432,24 @@ export class DjEngine {
             this.tryArmStemBlend(deck, inc, timeline, warp)
           }
         }
-        this.startMix(deck, inc, timeline, warp)
+        this.startMix(deck, inc, timeline, warp, {
+          plannedType: tr.type,
+          fellBack,
+        })
         return
       }
       if (at - now < LEAD * 2) {
         // Too late to mix (the next song wasn't decoded in time, or playback jumped past the mix point).
         inc.planFailed = true
         inc.cue(0)
+        this.onMixEvent?.({
+          kind: 'mix_late',
+          fromId: deck.key,
+          toId: inc.key,
+          plannedType: tr.type,
+          actualType: 'cut',
+          note: 'incoming track not ready before mix point',
+        })
       }
       return
     }
@@ -449,25 +465,33 @@ export class DjEngine {
   }
 
   // Phase 3: opportunistically fetches intro/outro 2-stem clips for `stem_blend` if URLs are provided.
-  // If any clip fails or misses the start window, the standard 3-band blend on the main decks continues uninterrupted.
+  // Supports both full 4-clip stem blends and B-only `vocal_tease` (where A keeps its clean main strip).
+  // If any required clip fails or misses the start window, the standard 3-band blend continues uninterrupted.
   tryArmStemBlend(deck, inc, timeline, warp) {
     const aStemUrl = deck.track?.stemUrl
     const bStemUrl = inc.track?.stemUrl
-    if (!aStemUrl || !bStemUrl || !timeline.stems || !this.fetchFn) return
+    if (!bStemUrl || !timeline.stems || !this.fetchFn) return
     const loadClip = async (url) => {
+      if (!url) return null
       const res = await this.fetchFn(url)
       if (!res.ok) return null
       const buf = await res.arrayBuffer()
       return this.ctx.decodeAudioData(buf)
     }
+    const wantAStems =
+      Boolean(aStemUrl) &&
+      (timeline.stemMode !== 'vocal_tease' ||
+        Boolean(deck.analysis?.stems?.parts?.includes('outro_vocals')))
     Promise.all([
-      loadClip(aStemUrl('outro_vocals')),
-      loadClip(aStemUrl('outro_inst')),
+      wantAStems ? loadClip(aStemUrl('outro_vocals')) : Promise.resolve(null),
+      wantAStems ? loadClip(aStemUrl('outro_inst')) : Promise.resolve(null),
       loadClip(bStemUrl('intro_vocals')),
       loadClip(bStemUrl('intro_inst')),
     ])
       .then(async ([aVoc, aInst, bVoc, bInst]) => {
-        if (!aVoc || !aInst || !bVoc || !bInst) return
+        if (!bVoc || !bInst) return
+        const haveA = Boolean(aVoc && aInst)
+        if (!haveA && timeline.stemMode !== 'vocal_tease') return
         if (!this.mix || this.mix.timeline !== timeline) return
         const startT = warp[0].t
         if (this.ctx.currentTime >= startT - 0.05) return
@@ -510,23 +534,7 @@ export class DjEngine {
         const aOutroOffset = deck.analysis?.stems?.outro_start ?? 0
         const aIn = Math.max(0, timeline.outStart - aOutroOffset)
         const bIn = Math.max(0, warp[0].input)
-        await Promise.all([
-          attachBus(
-            deck,
-            aVoc,
-            timeline.stems.aVocals,
-            aIn,
-            deck.rateAt(startT),
-            deck.semitones,
-          ),
-          attachBus(
-            deck,
-            aInst,
-            timeline.stems.aInst,
-            aIn,
-            deck.rateAt(startT),
-            deck.semitones,
-          ),
+        const jobs = [
           attachBus(
             inc,
             bVoc,
@@ -543,17 +551,48 @@ export class DjEngine {
             warp[0].rate,
             timeline.b.semitones,
           ),
-        ])
+        ]
+        if (haveA) {
+          jobs.push(
+            attachBus(
+              deck,
+              aVoc,
+              timeline.stems.aVocals,
+              aIn,
+              deck.rateAt(startT),
+              deck.semitones,
+            ),
+            attachBus(
+              deck,
+              aInst,
+              timeline.stems.aInst,
+              aIn,
+              deck.rateAt(startT),
+              deck.semitones,
+            ),
+          )
+        }
+        await Promise.all(jobs)
         // Mute main stereo strips during the stem overlap and hand back to inc's main strip at endAt.
-        applyLane(deck.fader.gain, [
-          [startT, 1],
-          [startT + 0.02, 0],
-        ])
+        if (haveA) {
+          applyLane(deck.fader.gain, [
+            [startT, 1],
+            [startT + 0.02, 0],
+          ])
+        }
         applyLane(inc.fader.gain, [
           [startT, 0],
           [timeline.endAt - 0.02, 0],
           [timeline.endAt, 1],
         ])
+        this.onMixEvent?.({
+          kind: 'stem_armed',
+          fromId: deck.key,
+          toId: inc.key,
+          plannedType: 'stem_blend',
+          actualType: 'stem_blend',
+          note: `${timeline.stemMode || 'vocal_carry'} (${haveA ? '4-stem' : 'b-only'})`,
+        })
       })
       .catch(() => {
         // Fallback: main 3-band blend lanes are already scheduled and unaffected.
@@ -600,7 +639,7 @@ export class DjEngine {
     applyLane(targetDeck.reverbSend?.gain, lanes.reverbSend)
   }
 
-  startMix(deck, inc, timeline, warp = null) {
+  startMix(deck, inc, timeline, warp = null, meta = {}) {
     const { a, b } = timeline
     if (warp) {
       inc.startAt(warp[0].t, warp[0].input, warp[0].rate, b.semitones)
@@ -624,6 +663,28 @@ export class DjEngine {
           ? `locked, rate ${warp[0].rate.toFixed(4)} (plan ${b.rate.toFixed(4)}); grids ${warp.lock.a.n}/${warp.lock.b.n} beats, moved ${ms(warp.lock.a.moved)}/${ms(warp.lock.b.moved)}`
           : '',
       )
+    }
+    if (this.onMixEvent && meta.plannedType) {
+      this.onMixEvent({
+        kind: meta.fellBack ? 'mix_fallback' : 'mix_start',
+        fromId: deck.key,
+        toId: inc.key,
+        plannedType: meta.plannedType,
+        actualType: timeline.type,
+        warp: warp
+          ? {
+              locked: true,
+              rate: Number(warp[0].rate.toFixed(5)),
+              planRate: Number(b.rate.toFixed(5)),
+              aBeats: warp.lock.a.n,
+              bBeats: warp.lock.b.n,
+              aMovedMs: Math.round(warp.lock.a.moved * 1000),
+              bMovedMs: Math.round(warp.lock.b.moved * 1000),
+              aRmsMs: Math.round((warp.lock.a.grid?.rms || 0) * 1000),
+              bRmsMs: Math.round((warp.lock.b.grid?.rms || 0) * 1000),
+            }
+          : { locked: false },
+      })
     }
     if (timeline.echoDelay) {
       // An echo of one beat; a DelayNode holds at most 2 s, so very slow songs echo every half beat.

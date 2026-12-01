@@ -70,6 +70,8 @@ func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Get("/dj/set", api.getDJSet)
 	r.Post("/dj/sequence", api.postDJSequence)
 	r.Get("/dj/stems/{id}/{part}", api.getDJStem)
+	r.Post("/dj/log", api.postDJLog)
+	r.Get("/dj/logs", api.getDJLogs)
 }
 
 func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
@@ -112,14 +114,29 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 	req.Stats = stats
 	req.Now = time.Now()
 	var plan *djmix.Plan
+	kind := "next"
 	if next := q.Get("next"); next != "" {
 		if !allowed(next) {
 			http.Error(w, "Next song not found", http.StatusNotFound)
 			return
 		}
+		kind = "plan_to"
 		plan, err = djmix.PlanTo(songs, req, next)
 	} else {
 		plan, err = djmix.Choose(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
+	}
+	if err == nil && plan != nil {
+		tr := plan.Transition
+		sc := plan.Score
+		appendDJLog(djLogEntry{
+			Kind:       kind,
+			FromID:     req.Current,
+			FromLabel:  djSongLabel(songs, req.Current),
+			ToID:       plan.SongID,
+			ToLabel:    djSongLabel(songs, plan.SongID),
+			Transition: &tr,
+			Score:      &sc,
+		})
 	}
 	writePlanErrorOrJSON(w, r, plan, err)
 }
@@ -211,6 +228,26 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 	req.Stats = stats
 	req.Now = time.Now()
 	set, err := djmix.PlanSet(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
+	if err == nil && set != nil && len(set.Tracks) > 0 {
+		entries := make([]djLogEntry, 0, len(set.Tracks))
+		prevID := req.Current
+		for i, p := range set.Tracks {
+			tr := p.Transition
+			sc := p.Score
+			entries = append(entries, djLogEntry{
+				Kind:       "set",
+				FromID:     prevID,
+				FromLabel:  djSongLabel(songs, prevID),
+				ToID:       p.SongID,
+				ToLabel:    djSongLabel(songs, p.SongID),
+				Transition: &tr,
+				Score:      &sc,
+				Step:       req.Step + i + 1,
+			})
+			prevID = p.SongID
+		}
+		appendDJLog(entries...)
+	}
 	writePlanErrorOrJSON(w, r, set, err)
 }
 
@@ -262,6 +299,24 @@ func (api *Router) postDJSequence(w http.ResponseWriter, r *http.Request) {
 		log.Error(ctx, "Error sequencing DJ tracks", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
+	}
+	if len(res.Plans) > 0 {
+		entries := make([]djLogEntry, 0, len(res.Plans))
+		for i, p := range res.Plans {
+			tr := p.Transition
+			sc := p.Score
+			entries = append(entries, djLogEntry{
+				Kind:       "sequence",
+				FromID:     p.From,
+				FromLabel:  djSongLabel(songs, p.From),
+				ToID:       p.To,
+				ToLabel:    djSongLabel(songs, p.To),
+				Transition: &tr,
+				Score:      &sc,
+				Step:       i + 1,
+			})
+		}
+		appendDJLog(entries...)
 	}
 	writeJSON(w, r, res)
 }

@@ -257,7 +257,13 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
 
   useEffect(() => {
     if (!active) return undefined
-    const engine = new DjEngine()
+    const reportMixEvent = (event) => {
+      httpClient(`${REST_URL}/dj/log`, {
+        method: 'POST',
+        body: JSON.stringify(event),
+      }).catch(() => {})
+    }
+    const engine = new DjEngine({ onMixEvent: reportMixEvent })
     const keeper = createSessionKeeper()
     const resolveTrack = (src) => {
       const id = songIdFromStreamUrl(src)

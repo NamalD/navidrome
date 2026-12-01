@@ -167,6 +167,35 @@ describe('transitionTimeline', () => {
       { outStartAt: 50, rateA: 1 },
     )
     expect(valueAt(mute.stems.aVocals, 60)).toBe(0)
+
+    const tease = transitionTimeline(
+      { ...blend, type: 'stem_blend', stemMode: 'vocal_tease' },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(valueAt(tease.stems.bVocals, 55)).toBeCloseTo(1)
+    expect(valueAt(tease.stems.bInst, 55)).toBe(0)
+    expect(valueAt(tease.stems.bInst, 70)).toBeCloseTo(1)
+  })
+
+  it('generates beat-synced sidechain pumping automation for duck transitions', () => {
+    const tl = transitionTimeline(
+      {
+        ...blend,
+        type: 'duck',
+        outEnd: 216, // 8 bars at 120 BPM
+        bars: 8,
+        duckDepth: 0.75,
+      },
+      { outStartAt: 50, rateA: 1 },
+    )
+    expect(tl.type).toBe('duck')
+    expect(tl.a.fader.length).toBeGreaterThan(32)
+    // Dips right after a beat downstroke, then recovers before the next beat.
+    const dip = valueAt(tl.a.fader, 50.02)
+    const recover = valueAt(tl.a.fader, 50.35)
+    expect(dip).toBeLessThan(0.7)
+    expect(recover).toBeGreaterThan(dip)
+    expect(valueAt(tl.a.fader, 66)).toBe(0)
   })
 })
 

@@ -85,7 +85,7 @@ def phrase_boundaries(bar_features: np.ndarray, min_bars: int = 8, grid: int = 4
 
 
 def beats_per_bar(beats: np.ndarray, downbeats: np.ndarray) -> int:
-    """Infers meter (beats per bar) from median beats between consecutive downbeats, snapped to 3, 4 or 6."""
+    """Infers meter (beats per bar) from non-splintered beat counts between consecutive downbeats (3, 4 or 6)."""
     if len(downbeats) < 4 or len(beats) < 8:
         return 4
     counts = []
@@ -93,12 +93,36 @@ def beats_per_bar(beats: np.ndarray, downbeats: np.ndarray) -> int:
         if d1 <= d0:
             continue
         n = int(np.sum((beats >= d0 - 0.05) & (beats < d1 - 0.05)))
-        if 2 <= n <= 12:
+        if 3 <= n <= 12:
             counts.append(n)
     if len(counts) < 3:
         return 4
+    c3 = sum(1 for c in counts if c == 3)
+    c4 = sum(1 for c in counts if c == 4)
+    if c4 > 0 and c4 >= 0.45 * (c3 + c4):
+        return 4
     med = int(round(float(np.median(counts))))
     return med if med in (3, 4, 6) else 4
+
+
+def is_beatless_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float, grid: dict | None) -> bool:
+    """Reports whether a track lacks a DJ-mixable steady beat grid (ambient, rubato, or hallucinated rapid pulse)."""
+    if grid is None or len(beats) < duration / 4 or grid["local_jitter"] > 0.025 or len(downbeats) < 4:
+        return True
+    if grid["bpm"] > 210 and grid["octave_switch_share"] > 0.28:
+        return True
+    if len(downbeats) >= 16 and len(beats) >= 16:
+        single_beat = 0
+        total = 0
+        for d0, d1 in zip(downbeats[:-1], downbeats[1:]):
+            if d1 <= d0:
+                continue
+            total += 1
+            if int(np.sum((beats >= d0 - 0.05) & (beats < d1 - 0.05))) <= 1:
+                single_beat += 1
+        if total >= 12 and single_beat / total > 0.42:
+            return True
+    return False
 
 
 def classify_sections(

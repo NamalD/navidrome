@@ -113,12 +113,56 @@ func ParseAnalysis(doc []byte) (*Analysis, error) {
 
 // beatmatchable reports whether a song has a beat grid steady enough to blend on.
 func (a *Analysis) beatmatchable() bool {
-	return !a.Beatless && a.BPM > 0 && len(a.Downbeats) >= 8
+	if a.Beatless || a.BPM <= 0 || len(a.Downbeats) < 8 {
+		return false
+	}
+	if a.Grid != nil {
+		// Reject hallucinated rapid-pulse grids on ambient/glitch tracks (e.g. >210 BPM with high octave hopping).
+		if a.Grid.BPM > 210 && a.Grid.OctaveSwitchShare > 0.28 {
+			return false
+		}
+	}
+	// Reject tracks where beat_this emitted mostly degenerate 1-beat "bars" (ambient/organ/drone hallucinations).
+	if len(a.Downbeats) >= 16 && len(a.Beats) >= 16 {
+		singleBeatBars, totalBars := 0, 0
+		bi := 0
+		for i := 0; i < len(a.Downbeats)-1; i++ {
+			d0, d1 := a.Downbeats[i], a.Downbeats[i+1]
+			if d1 <= d0 {
+				continue
+			}
+			for bi < len(a.Beats) && a.Beats[bi] < d0-0.05 {
+				bi++
+			}
+			n := 0
+			for j := bi; j < len(a.Beats) && a.Beats[j] < d1-0.05; j++ {
+				n++
+			}
+			totalBars++
+			if n <= 1 {
+				singleBeatBars++
+			}
+		}
+		if totalBars >= 12 && float64(singleBeatBars)/float64(totalBars) > 0.42 {
+			return false
+		}
+	}
+	return true
 }
 
-// beatsPerBar returns the track's meter (beats per bar): explicit BeatsPerBar if valid, otherwise inferred
-// from the median beat count between consecutive downbeats (snapped to 3, 4 or 6; default 4).
+// beatsPerBar returns the track's meter (beats per bar): explicit BeatsPerBar if valid and consistent,
+// otherwise inferred from non-splintered beat counts between consecutive downbeats (snapped to 3, 4 or 6; default 4).
 func (a *Analysis) beatsPerBar() int {
+	if len(a.Downbeats) >= 16 && len(a.Beats) >= 32 && a.BPM > 0 {
+		// Check whether an explicit BeatsPerBar==3 was actually caused by splintered downbeats on a 4/4 track:
+		// count genuine bar intervals (ignoring 1-beat/2-beat splinters) and prefer 4 unless 3 clearly dominates.
+		if a.BeatsPerBar == 3 {
+			c3, c4 := a.barBeatCounts34()
+			if c4 > 0 && float64(c4) >= 0.45*float64(c3+c4) {
+				return 4
+			}
+		}
+	}
 	if a.BeatsPerBar >= 2 && a.BeatsPerBar <= 12 {
 		return a.BeatsPerBar
 	}
@@ -139,7 +183,7 @@ func (a *Analysis) beatsPerBar() int {
 		for j := bi; j < len(a.Beats) && a.Beats[j] < d1-0.05; j++ {
 			n++
 		}
-		if n >= 2 && n <= 12 {
+		if n >= 3 && n <= 12 {
 			counts = append(counts, n)
 		}
 	}
@@ -154,6 +198,105 @@ func (a *Analysis) beatsPerBar() int {
 	default:
 		return 4
 	}
+}
+
+func (a *Analysis) barBeatCounts34() (int, int) {
+	c3, c4 := 0, 0
+	bi := 0
+	for i := 0; i < len(a.Downbeats)-1; i++ {
+		d0, d1 := a.Downbeats[i], a.Downbeats[i+1]
+		if d1 <= d0 {
+			continue
+		}
+		for bi < len(a.Beats) && a.Beats[bi] < d0-0.05 {
+			bi++
+		}
+		n := 0
+		for j := bi; j < len(a.Beats) && a.Beats[j] < d1-0.05; j++ {
+			n++
+		}
+		switch n {
+		case 3:
+			c3++
+		case 4:
+			c4++
+		}
+	}
+	return c3, c4
+}
+
+// localBeatSteady reports whether the detected beats around [fromSec, toSec] hold the song's canonical tempo
+// (allowing half/double time) rather than drifting into a 3:2 or broken beat-tracker stretch.
+func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
+	if a.BPM <= 0 || len(a.Beats) < 8 {
+		return true
+	}
+	expected := 60.0 / a.BPM
+	lo := fromSec - 4*expected
+	hi := toSec + 2*expected
+	var gaps []float64
+	prev := -1.0
+	for _, b := range a.Beats {
+		if b < lo {
+			continue
+		}
+		if b > hi {
+			break
+		}
+		if prev >= 0 && b > prev {
+			gaps = append(gaps, b-prev)
+		}
+		prev = b
+	}
+	if len(gaps) < 6 {
+		return true
+	}
+	sort.Float64s(gaps)
+	med := gaps[len(gaps)/2]
+	bestOff := math.Inf(1)
+	for _, mult := range []float64{0.5, 1.0, 2.0} {
+		off := math.Abs(med/(expected*mult) - 1.0)
+		if off < bestOff {
+			bestOff = off
+		}
+	}
+	return bestOff <= 0.045
+}
+
+// canonicalOutEnd returns the recorded song time for the end of a `bars`-bar transition starting at `outBar`.
+// Uses a.Downbeats[outBar+bars] when it matches the canonical bar duration (within 8%); otherwise snaps to the
+// canonical bar span so splintered/duplicate downbeats never distort the mixer's bar length.
+func (a *Analysis) canonicalOutEnd(outBar, bars, bpb int) float64 {
+	outStart := a.Downbeats[outBar]
+	if a.BPM <= 0 || bars <= 0 {
+		endBar := min(outBar+bars, len(a.Downbeats)-1)
+		return a.Downbeats[endBar]
+	}
+	barSec := float64(bpb) * 60.0 / a.BPM
+	expectedSpan := float64(bars) * barSec
+	if outBar+bars < len(a.Downbeats) {
+		rawSpan := a.Downbeats[outBar+bars] - outStart
+		// Accept direct downbeat index when it matches canonical duration (or exact half/double-time bars).
+		for _, mult := range []float64{0.5, 1.0, 2.0} {
+			if math.Abs(rawSpan/(expectedSpan*mult)-1.0) <= 0.08 {
+				return a.Downbeats[outBar+bars]
+			}
+		}
+	}
+	target := math.Min(a.Duration, outStart+expectedSpan)
+	// Snap to a nearby downbeat if one sits within 15% of a bar of target.
+	best := target
+	bestDist := 0.15 * barSec
+	for _, d := range a.Downbeats {
+		if dist := math.Abs(d - target); dist < bestDist {
+			bestDist = dist
+			best = d
+		}
+	}
+	if best <= outStart {
+		return math.Min(a.Duration, outStart+expectedSpan)
+	}
+	return best
 }
 
 // trackEnergy returns a 0..1 perceived energy estimate derived from bar_energy_db (low/full bands) and tempo.

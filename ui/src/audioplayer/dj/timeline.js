@@ -109,6 +109,24 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
           ],
           bInst: powerCurve(T, T + D / 2, 0, 1),
         }
+      } else if (tr.stemMode === 'vocal_tease') {
+        // vocal_tease: B's isolated intro vocals enter early over A's outgoing groove before B's beat drops at swapAt.
+        const teaseEnd = T + Math.min(D * 0.25, bar * 2)
+        const instStart = Math.max(T, swapAt - bar)
+        const instEnd = Math.min(T + D, swapAt + bar * 0.5)
+        tl.stems = {
+          aVocals: [
+            [T, 1],
+            [T + D * 0.15, 0],
+          ],
+          aInst: [[T, 1], ...powerCurve(swapAt, T + D, 1, 0)],
+          bVocals: [
+            [T, 0],
+            [teaseEnd, 1],
+            [T + D, 1],
+          ],
+          bInst: [[T, 0], ...powerCurve(instStart, instEnd, 0, 1)],
+        }
       } else {
         // vocal_carry: A's vocals ride smoothly over B's incoming groove while A's instrumental fades out.
         tl.stems = {
@@ -128,6 +146,83 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       }
     }
     return tl
+  }
+
+  if (tr.type === 'duck') {
+    // Rhythmic sidechain ducking: A pumps down on every beat as B enters, carving space for B's transients
+    // before handing over cleanly at the bass swap.
+    const bars = tr.bars || 4
+    const bpb = tr.beatsPerBar || 4
+    const bar = D / bars
+    const beat = bar / bpb
+    const swapAt = T + Math.round(bars * (tr.bassSwapAt ?? 0.5)) * bar
+    const depth = Math.max(0.25, Math.min(0.9, tr.duckDepth ?? 0.72))
+    const totalBeats = Math.max(1, Math.round(bars * bpb))
+    const duckFader = [[T, 1]]
+    for (let i = 0; i < totalBeats; i++) {
+      const bt = T + i * beat
+      const frac = i / totalBeats
+      // Overall envelope holds near 1 in the first half, then glides smoothly to 0 in the second half.
+      const env = frac < 0.5 ? 1 : Math.cos(((frac - 0.5) * 2 * Math.PI) / 2)
+      const activeDepth = depth * Math.min(1, 0.45 + 0.75 * frac)
+      const trough = Math.max(0.02, env * (1 - activeDepth))
+      const attack = Math.min(0.02, beat * 0.08)
+      const release = Math.min(beat * 0.65, beat - attack)
+      if (bt > T) duckFader.push([round(bt), round(env)])
+      duckFader.push([round(bt + attack), round(trough)])
+      const nextEnv =
+        (i + 1) / totalBeats < 0.5
+          ? 1
+          : Math.cos((((i + 1) / totalBeats - 0.5) * 2 * Math.PI) / 2)
+      duckFader.push([round(bt + attack + release), round(nextEnv)])
+    }
+    duckFader.push([round(T + D), 0])
+
+    return {
+      type: 'duck',
+      outStart: tr.outStart,
+      bars,
+      beatsPerBar: bpb,
+      loopOut: tr.loopOut || null,
+      duckDepth: depth,
+      endAt: round(T + D),
+      a: {
+        fader: duckFader,
+        bass: [
+          [T, 0],
+          [swapAt, 0],
+          [swapAt + SWAP_SECONDS, BASS_CUT_DB],
+        ],
+        mid: [
+          [T, 0],
+          [swapAt, MID_CARVE_DB],
+          [T + D, MID_CARVE_DB],
+        ],
+        high: [
+          [T, 0],
+          [swapAt, 0],
+          [T + D, HIGH_CUT_DB],
+        ],
+      },
+      b: {
+        ...b,
+        startAt: T,
+        fader: powerCurve(T, T + D * 0.4, 0, 1),
+        bass: [
+          [T, BASS_CUT_DB],
+          [swapAt, BASS_CUT_DB],
+          [swapAt + SWAP_SECONDS, 0],
+        ],
+        mid: [
+          [T, MID_CARVE_DB * 0.5],
+          [swapAt, 0],
+        ],
+        high: [
+          [T, HIGH_CUT_DB * 0.5],
+          [swapAt, 0],
+        ],
+      },
+    }
   }
 
   if (tr.type === 'filter') {

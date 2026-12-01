@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ const (
 	Cut = "cut"
 	// Fade crossfades smoothly (with a gentle outgoing LPF) for beatless or rubato tracks.
 	Fade = "fade"
+	// Duck rhythmically ducks/pumps A on every beat so B's groove punches cleanly through before handover.
+	Duck = "duck"
 	// StemBlend overlaps beatmatched songs using cached intro/outro vocal and instrumental stem clips (Phase 3).
 	StemBlend = "stem_blend"
 )
@@ -78,7 +81,8 @@ type Transition struct {
 	LoopOut       *LoopSpec `json:"loopOut,omitempty"`       // optional instrumental outro loop on A
 	LoopIn        *LoopSpec `json:"loopIn,omitempty"`        // optional instrumental intro loop on B
 	ReturnBars    int       `json:"returnBars,omitempty"`    // bars after handover to ease B's rate back to 1.0
-	StemMode      string    `json:"stemMode,omitempty"`      // "vocal_carry" or "vocal_mute" (Phase 3)
+	StemMode      string    `json:"stemMode,omitempty"`      // "vocal_carry", "vocal_mute", or "vocal_tease" (Phase 3)
+	DuckDepth     float64   `json:"duckDepth,omitempty"`     // 0..1 rhythmic beat-ducking depth for "duck" transitions
 }
 
 // Score explains a choice.
@@ -106,6 +110,7 @@ type Request struct {
 	Exclude        []string              // songs not to choose: everything already played or queued
 	History        []string              // the songs played before Current, latest last, to keep the set's sound coherent
 	LastTransition string                // previous transition type, used to encourage variety
+	AllowedTypes   []string              // optional allowlist of transition types (empty = all allowed)
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 }
@@ -245,8 +250,8 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 
 func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float64, energyDelta float64) Plan {
 	semis, keyScore := bestShift(a.Key.Shifted(req.Semitones), b.Key, energyDelta)
-	t, tempoScore, vocalPenalty := planTransition(a, b, req.Rate, keyScore, req.LastTransition)
-	if t.Type == Blend || t.Type == Filter || t.Type == StemBlend {
+	t, tempoScore, vocalPenalty := planTransition(a, b, req.Rate, keyScore, req.LastTransition, req.AllowedTypes)
+	if t.Type == Blend || t.Type == Filter || t.Type == Duck || t.Type == StemBlend {
 		t.Semitones = semis
 	} else {
 		t.Semitones = 0
@@ -268,11 +273,15 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 	}
 }
 
+func typeAllowed(allowed []string, trType string) bool {
+	return len(allowed) == 0 || slices.Contains(allowed, trType)
+}
+
 // weight makes the best of the top few much likelier than the fifth.
 func weight(score float64) float64 { return math.Pow(math.Max(score, 0.01), 4) }
 
 // planTransition works out how to move from a (playing at rateA) into b, and scores tempo fit and vocal clash.
-func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransition string) (Transition, float64, float64) {
+func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransition string, allowedTypes []string) (Transition, float64, float64) {
 	if !a.beatmatchable() || !b.beatmatchable() {
 		score := 0.5
 		switch {
@@ -286,26 +295,51 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		return Transition{Type: Fade, OutStart: start, OutEnd: a.Duration, InStart: 0, Rate: 1}, score, 0
 	}
 
-	bpb := a.beatsPerBar()
+	bpbA := a.beatsPerBar()
+	bpbB := b.beatsPerBar()
 	rate := matchRate(a.BPM*rateA, b.BPM)
 	off := math.Abs(rate - 1)
 	inBar := inPhrase(b)
 	inStart := b.Downbeats[inBar]
 
-	if off > MaxRateChange {
-		tr := planNonBlend(a, b, bpb, inBar, inStart, lastTransition)
-		return tr, 0.1, 0
+	// Never beatmatch mismatched meters (e.g. 4/4 into 3/4) or large tempo jumps (> ±8%).
+	if bpbA != bpbB || off > MaxRateChange {
+		if inBar == 0 {
+			pOut := outPhrase(a, echoBars)
+			inBar = inPhraseFor(a, b, pOut, echoBars, false)
+			inStart = b.Downbeats[inBar]
+		}
+		tr := planNonBlend(a, b, bpbA, inBar, inStart, lastTransition, allowedTypes)
+		tempoScore := 0.1
+		if bpbA != bpbB && off <= MaxRateChange {
+			tempoScore = 0.15
+		}
+		return tr, tempoScore, 0
 	}
 
 	// 16 bars, halved while that would run past maxBlendSeconds (16 bars at 80 BPM is 48 s) or start before
 	// the middle of a (short songs), down to minBlendBars; and never more bars than either song has left.
 	bars := blendBars
-	barSeconds := float64(bpb) * 60 / (a.BPM * rateA)
+	barSeconds := float64(bpbA) * 60 / (a.BPM * rateA)
 	availB := len(b.Downbeats) - 1 - inBar
 	for bars > minBlendBars && (float64(bars)*barSeconds > maxBlendSeconds ||
 		a.Downbeats[outPhrase(a, bars)] < 0.5*a.Duration ||
 		bars > availB) {
 		bars /= 2
+	}
+	// Avoid abandoning a genuine late outro/breakdown (>= 78% of A) and jumping way back to an earlier drop/verse
+	// (< 74%) merely because the outro has 8..15 bars instead of 16 (e.g. Kiss Kiss Bang Bang).
+	for bars > minBlendBars && a.Downbeats[outPhrase(a, bars)] < 0.74*a.Duration {
+		half := bars / 2
+		late := outPhrase(a, half)
+		lateSec := a.sectionAt(late)
+		isLateOutro := lateSec == "outro" || lateSec == "breakdown" ||
+			(len(a.BarEnergy) > 0 && meanBandRange(a, late, min(late+half, len(a.BarEnergy)), 3) < a.medianFull()-3.0)
+		if isLateOutro && a.Downbeats[late] >= 0.78*a.Duration && late+half < len(a.Downbeats) {
+			bars = half
+		} else {
+			break
+		}
 	}
 	bars = min(bars, availB, len(a.Downbeats)-1)
 	if bars < minBlendBars {
@@ -313,18 +347,30 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		return Transition{Type: Fade, OutStart: math.Max(0, a.Duration-dur), OutEnd: a.Duration, InStart: 0, Rate: 1}, 0.3, 0
 	}
 
-	outBar, clash, loopOut := chooseBlendWindow(a, b, bars, inBar)
-	// If heavy vocal clash persists over a 16-bar blend, try shortening to 8 or 4 bars to stay in instrumental space.
-	if clash > 0.35 && bars > minBlendBars {
-		if shortBar, shortClash, shortLoop := chooseBlendWindow(a, b, bars/2, inBar); shortClash+0.15 < clash {
+	// Context-aware entry cue when A exits at high energy into a low-energy non-vocal intro on B.
+	if inBar == 0 {
+		prelimOut := outPhrase(a, bars)
+		if cue := inPhraseFor(a, b, prelimOut, bars, true); cue > 0 && len(b.Downbeats)-1-cue >= minBlendBars {
+			inBar = cue
+			inStart = b.Downbeats[inBar]
+			availB = len(b.Downbeats) - 1 - inBar
+			for bars > minBlendBars && bars > availB {
+				bars /= 2
+			}
+		}
+	}
+
+	outBar, clash, loopOut := chooseBlendWindow(a, b, bars, inBar, bpbA)
+	// If heavy vocal clash or marginal harmony + long overlap persists, try shortening to 8 or 4 bars.
+	if (clash > 0.30 || (keyScore < 0.55 && bars >= 16)) && bars > minBlendBars {
+		if shortBar, shortClash, shortLoop := chooseBlendWindow(a, b, bars/2, inBar, bpbA); shortClash+0.10 < clash || (keyScore < 0.55 && shortClash <= clash+0.05) {
 			bars /= 2
 			outBar, clash, loopOut = shortBar, shortClash, shortLoop
 		}
 	}
 
 	outStart := a.Downbeats[outBar]
-	outEndBar := min(outBar+bars, len(a.Downbeats)-1)
-	outEnd := a.Downbeats[outEndBar]
+	outEnd := a.canonicalOutEnd(outBar, bars, bpbA)
 	if loopOut != nil {
 		// When looping a shorter instrumental bar span on A, OutEnd stays anchored at outStart + bars*barDuration
 		// in context time (recorded seconds = outStart + (bars - loopOut.Repeats*loopBars)... handled via full span).
@@ -333,6 +379,44 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		if loopSpan > 0 && outEnd > a.Duration+float64(loopOut.Repeats)*loopSpan {
 			outEnd = a.Duration + float64(loopOut.Repeats)*loopSpan
 		}
+	}
+
+	aOutFull := meanBandRange(a, outBar, min(outBar+bars, len(a.BarEnergy)), 3)
+	bInFull := meanBandRange(b, inBar, min(inBar+bars, len(b.BarEnergy)), 3)
+	aOutVoc := meanVocalRange(a, outBar, min(outBar+bars, len(a.BarVocalRatio)))
+	bInVoc := meanVocalRange(b, inBar, min(inBar+bars, len(b.BarVocalRatio)))
+	aJitter := 0.0
+	if a.Grid != nil {
+		aJitter = a.Grid.LocalJitter
+	}
+	bJitter := 0.0
+	if b.Grid != nil {
+		bJitter = b.Grid.LocalJitter
+	}
+
+	// Severe boundary texture/loudness collision (e.g. quiet vocal outro into brickwalled club intro,
+	// or aggressive/distorted outro into clean intro on weak keys, or jittery vocal clash on weak keys):
+	// dissolve A cleanly with a reverb wash instead of a muddy overlap.
+	quietVocalIntoBanger := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
+		aOutFull < -13.0 && aOutVoc > 0.55 && bInFull > aOutFull+8.0
+	clashingAggressiveIntoClean := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
+		keyScore < 0.50 && bInFull < aOutFull-4.0 &&
+		a.effectiveMood() != nil && a.effectiveMood().Aggressive > 0.30 &&
+		(b.effectiveMood() == nil || b.effectiveMood().Aggressive < 0.25)
+	jitteryVocalKeyMess := keyScore < 0.50 && clash > 0.25 && (aJitter > 0.018 || bJitter > 0.018)
+	if (quietVocalIntoBanger || clashingAggressiveIntoClean || jitteryVocalKeyMess) && typeAllowed(allowedTypes, Reverb) {
+		beat := 60 / a.BPM
+		end := math.Min(outStart+float64(reverbBars*bpbA)*beat, a.Duration)
+		return Transition{
+			Type:          Reverb,
+			OutStart:      outStart,
+			OutEnd:        end,
+			InStart:       inStart,
+			Bars:          reverbBars,
+			BeatsPerBar:   bpbA,
+			Rate:          1,
+			ReverbSeconds: 3.5,
+		}, 1 - off/MaxRateChange, clash * 0.15
 	}
 
 	swapAt := chooseBassSwap(a, b, outBar, inBar, bars)
@@ -344,27 +428,87 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	trType := Blend
 	filterDir := ""
 	stemMode := ""
-	if a.hasOutroStems() && b.hasIntroStems() &&
+	duckDepth := 0.0
+
+	hasBothStems := a.hasOutroStems() && b.hasIntroStems() &&
 		outStart >= a.Stems.OutroStart-1.0 &&
 		inStart+float64(bars)*barSeconds*rate <= a.Duration+b.Stems.IntroEnd &&
-		inStart < b.Stems.IntroEnd {
+		inStart < b.Stems.IntroEnd
+	canVocalTease := b.hasIntroStems() &&
+		inStart < b.Stems.IntroEnd &&
+		bInVoc >= 0.35 && aOutVoc < 0.35 &&
+		inStart+float64(bars)*barSeconds*rate <= b.Stems.IntroEnd+1.0
+
+	canDuck := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
+		aJitter <= 0.014 && bJitter <= 0.014 &&
+		keyScore >= 0.65 && clash < 0.25 &&
+		a.trackEnergy() >= 0.62 && b.trackEnergy() >= 0.62 &&
+		(b.effectiveMood() == nil || b.effectiveMood().Danceable >= 0.72)
+
+	if hasBothStems && typeAllowed(allowedTypes, StemBlend) {
 		trType = StemBlend
-		if clash > 0.25 {
+		switch {
+		case clash > 0.25:
 			stemMode = "vocal_mute"
 			clash *= 0.2 // stem muting resolves most vocal clashes cleanly
-		} else {
+		case bInVoc >= 0.35 && aOutVoc < 0.35:
+			stemMode = "vocal_tease"
+		default:
 			stemMode = "vocal_carry"
+		}
+	} else if canVocalTease && typeAllowed(allowedTypes, StemBlend) {
+		trType = StemBlend
+		stemMode = "vocal_tease"
+	} else if canDuck && (lastTransition == Blend || lastTransition == Filter || !typeAllowed(allowedTypes, Blend)) && typeAllowed(allowedTypes, Duck) {
+		trType = Duck
+		duckDepth = 0.72
+		if bars > 8 {
+			bars = 8
+			outEnd = a.canonicalOutEnd(outBar, bars, bpbA)
+			swapAt = chooseBassSwap(a, b, outBar, inBar, bars)
 		}
 	} else if keyScore < 0.65 || a.Key.Confidence == "low" || b.Key.Confidence == "low" {
 		// Only switch to filter sweep when bar energy exists or keys are marginal, keeping clean blends default.
-		if keyScore < 0.55 || (len(a.BarEnergy) > 0 && lastTransition == Blend && keyScore < 0.85) {
+		if (keyScore < 0.55 || (len(a.BarEnergy) > 0 && lastTransition == Blend && keyScore < 0.85)) && typeAllowed(allowedTypes, Filter) {
 			trType = Filter
 			filterDir = "hpf_out"
 		}
-	} else if len(a.BarEnergy) > 0 && lastTransition == Blend && b.trackEnergy() < a.trackEnergy()-0.15 {
+	} else if len(a.BarEnergy) > 0 && lastTransition == Blend && b.trackEnergy() < a.trackEnergy()-0.15 && typeAllowed(allowedTypes, Filter) {
 		// Dropping energy noticeably after a regular blend sounds smoother with an outgoing HPF sweep.
 		trType = Filter
 		filterDir = "hpf_out"
+	}
+
+	// Honour explicit AllowedTypes filter (e.g. advanced-transitions-only showcase).
+	if !typeAllowed(allowedTypes, trType) {
+		switch {
+		case canDuck && typeAllowed(allowedTypes, Duck):
+			trType = Duck
+			duckDepth = 0.72
+			if bars > 8 {
+				bars = 8
+				outEnd = a.canonicalOutEnd(outBar, bars, bpbA)
+				swapAt = chooseBassSwap(a, b, outBar, inBar, bars)
+			}
+		case typeAllowed(allowedTypes, Filter):
+			trType = Filter
+			filterDir = "hpf_out"
+		case typeAllowed(allowedTypes, Reverb):
+			beat := 60 / a.BPM
+			return Transition{
+				Type:          Reverb,
+				OutStart:      outStart,
+				OutEnd:        math.Min(outStart+float64(reverbBars*bpbA)*beat, a.Duration),
+				InStart:       inStart,
+				Bars:          reverbBars,
+				BeatsPerBar:   bpbA,
+				Rate:          1,
+				ReverbSeconds: 3.5,
+			}, 1 - off/MaxRateChange, clash * 0.15
+		case typeAllowed(allowedTypes, Echo):
+			tr := planNonBlend(a, b, bpbA, inBar, inStart, lastTransition, allowedTypes)
+			return tr, 1 - off/MaxRateChange, clash * 0.15
+		}
 	}
 
 	return Transition{
@@ -373,18 +517,20 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		OutEnd:      outEnd,
 		InStart:     inStart,
 		Bars:        bars,
-		BeatsPerBar: bpb,
+		BeatsPerBar: bpbA,
 		Rate:        rate,
 		BassSwapAt:  swapAt,
 		FilterDir:   filterDir,
 		LoopOut:     loopOut,
 		ReturnBars:  retBars,
 		StemMode:    stemMode,
+		DuckDepth:   duckDepth,
 	}, 1 - off/MaxRateChange, clash * 0.20
 }
 
-// planNonBlend selects among Cut, Reverb wash, and Echo-out when two steady-beat tracks are > ±8% apart in BPM.
-func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransition string) Transition {
+// planNonBlend selects among Cut, Reverb wash, and Echo-out when two steady-beat tracks are > ±8% apart in BPM
+// or have mismatched meters.
+func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransition string, allowedTypes []string) Transition {
 	beat := 60 / a.BPM
 	hasEnergy := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0
 
@@ -393,7 +539,7 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 		// Phrase-aligned Hard Cut: A is in a breakdown or low-bass dip, and B enters with strong energy.
 		aLowDip := a.sectionAt(p) == "breakdown" || a.barLow(p) < a.medianLow()-6.0
 		bStrongEntry := b.barFull(inBar) >= b.medianFull()-2.5
-		if aLowDip && bStrongEntry {
+		if aLowDip && bStrongEntry && typeAllowed(allowedTypes, Cut) {
 			return Transition{
 				Type:        Cut,
 				OutStart:    a.Downbeats[p],
@@ -406,7 +552,7 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 		}
 
 		// Reverb wash: smoother than rhythmic echo on lower-energy, vocal, or indie tracks, or alternating with echo.
-		if a.trackEnergy() < 0.52 || a.barVocal(p) > 0.45 || lastTransition == Echo {
+		if (a.trackEnergy() < 0.52 || a.barVocal(p) > 0.45 || lastTransition == Echo || !typeAllowed(allowedTypes, Echo)) && typeAllowed(allowedTypes, Reverb) {
 			end := math.Min(a.Downbeats[p]+float64(reverbBars*bpb)*beat, a.Duration)
 			return Transition{
 				Type:          Reverb,
@@ -470,6 +616,65 @@ func inPhrase(b *Analysis) int {
 	return 0
 }
 
+// inPhraseFor refines B's entry cue when A exits at high energy into a low-energy non-vocal intro on B,
+// keeping momentum alive instead of dropping energy to a quiet cold intro (e.g. Smoke & Retribution -> Feel The Love).
+// Preserves musical sparse intros after chill/moderate tracks and vocal-led intros (e.g. Baiana -> XXX).
+func inPhraseFor(a, b *Analysis, outBar, bars int, isBlend bool) int {
+	if len(a.BarEnergy) == 0 || len(b.BarEnergy) < 16 || len(b.Downbeats) < 16 {
+		return 0
+	}
+	if a.trackEnergy() < 0.74 {
+		return 0
+	}
+	aOutFull := meanBandRange(a, outBar, min(outBar+max(bars, 4), len(a.BarEnergy)), 3)
+	if aOutFull < -8.0 {
+		return 0
+	}
+	medFullB := b.medianFull()
+	maxBar := min(len(b.Downbeats)-8, int(0.35*float64(len(b.Downbeats))))
+	for _, p := range b.Phrases {
+		if p < 4 || p > maxBar {
+			continue
+		}
+		introAvg := meanBandRange(b, 0, p, 3)
+		introVoc := meanVocalRange(b, 0, min(p, len(b.BarVocalRatio)))
+		entryAvg := meanBandRange(b, p, min(p+4, len(b.BarEnergy)), 3)
+		// Keep vocal-led intros intact so early vocal teases / samples shine (e.g. Baiana -> XXX).
+		if introVoc >= 0.22 {
+			return 0
+		}
+		// Only skip genuinely quieter intros (full energy clearly below track median), preserving full-punch
+		// drum/synth intros like Feisty.
+		if introAvg < medFullB-3.2 && entryAvg >= medFullB-2.5 {
+			if isBlend {
+				// Enter bars/2 before the drop/verse so B's build layers under A and hits on the bass swap.
+				lead := min(bars/2, p)
+				cue := max(0, p-lead)
+				if cue >= 4 {
+					return cue
+				}
+				return p
+			}
+			return p
+		}
+	}
+	return 0
+}
+
+func meanVocalRange(a *Analysis, start, end int) float64 {
+	if start >= end || start >= len(a.BarVocalRatio) {
+		return 0
+	}
+	if end > len(a.BarVocalRatio) {
+		end = len(a.BarVocalRatio)
+	}
+	sum := 0.0
+	for i := start; i < end; i++ {
+		sum += a.barVocal(i)
+	}
+	return sum / float64(end-start)
+}
+
 func meanBandRange(a *Analysis, start, end, band int) float64 {
 	if start >= end || start >= len(a.BarEnergy) {
 		return -120
@@ -485,8 +690,8 @@ func meanBandRange(a *Analysis, start, end, band int) float64 {
 }
 
 // chooseBlendWindow picks the outgoing bar index in A for a `bars`-bar blend into B starting at `inBar`,
-// balancing energy drop, vocal clash avoidance, and optional instrumental outro looping when A's clean tail is short.
-func chooseBlendWindow(a, b *Analysis, bars, inBar int) (int, float64, *LoopSpec) {
+// balancing energy drop, beat steadiness, section suitability, vocal clash avoidance, and optional instrumental outro looping.
+func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *LoopSpec) {
 	defaultOut := outPhrase(a, bars)
 	if len(a.BarEnergy) == 0 && len(a.BarVocalRatio) == 0 {
 		return defaultOut, 0, nil
@@ -509,6 +714,14 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar int) (int, float64, *LoopSpec
 		}
 	}
 
+	hasOutroOrBreakdown := false
+	for _, p := range cands {
+		if s := a.sectionAt(p); s == "outro" || s == "breakdown" {
+			hasOutroOrBreakdown = true
+			break
+		}
+	}
+
 	for _, p := range cands {
 		clash := windowVocalClash(a, b, p, inBar, bars)
 		// Prefer exiting later in the song (don't chop off the last verse/chorus unnecessarily).
@@ -519,10 +732,31 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar int) (int, float64, *LoopSpec
 		if outAvg < medFullA-3.0 {
 			dropBonus = 0.25
 		}
-		if a.sectionAt(p) == "outro" {
-			dropBonus += 0.20
+		sec := a.sectionAt(p)
+		switch sec {
+		case "outro":
+			dropBonus += 0.25
+		case "breakdown":
+			dropBonus += 0.15
+		case "drop":
+			if hasOutroOrBreakdown {
+				dropBonus -= 0.35
+			}
+		case "chorus":
+			if hasOutroOrBreakdown {
+				dropBonus -= 0.12
+			}
 		}
-		score := posScore + dropBonus - 1.4*clash
+		// Bonus when the bar(s) immediately following the exit window drop sharply (clean ending/scratch tail).
+		if p+bars < len(a.BarEnergy) && a.barFull(p+bars) < medFullA-6.0 {
+			dropBonus += 0.18
+		}
+		// Strongly avoid phrases sitting in a 3:2 or drifted beat-tracker stretch (backlog #16).
+		steadyPen := 0.0
+		if !a.localBeatSteady(a.Downbeats[p], a.canonicalOutEnd(p, bars, bpb)) {
+			steadyPen = 0.85
+		}
+		score := posScore + dropBonus - 1.4*clash - steadyPen
 		if score > bestScore {
 			bestScore = score
 			bestBar = p
@@ -535,7 +769,8 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar int) (int, float64, *LoopSpec
 	var loopOut *LoopSpec
 	if bars >= 8 && len(a.Downbeats) >= 8 {
 		tailStart := len(a.Downbeats) - 5
-		if tailStart > bestBar && bestClash > 0.30 && tailStart+4 < len(a.Downbeats) {
+		if tailStart > bestBar && bestClash > 0.30 && tailStart+4 < len(a.Downbeats) &&
+			a.localBeatSteady(a.Downbeats[tailStart], a.Downbeats[tailStart+4]) {
 			tailVocal := 0.0
 			for k := 0; k < 4; k++ {
 				tailVocal += a.barVocal(tailStart + k)
@@ -613,19 +848,36 @@ func matchRate(target, bpm float64) float64 {
 	return best
 }
 
-// outPhrase is the downbeat index at which to start leaving a: the latest phrase start that leaves `bars`
-// bars before a's last downbeat, as long as it is in the last 40% of the song; otherwise just `bars` bars from
-// the end.
+// outPhrase is the downbeat index at which to start leaving a: the latest steady-beat phrase start that leaves
+// `bars` bars before a's last downbeat, as long as it is in the last 40% of the song; falls back to an earlier
+// steady phrase if the outro sits in a 3:2 beat-tracker stretch, or `bars` bars from the end.
 func outPhrase(a *Analysis, bars int) int {
 	last := len(a.Downbeats) - 1 - bars
 	if last < 0 {
 		return 0
 	}
+	bpb := a.beatsPerBar()
+	fallback := -1
 	for i := len(a.Phrases) - 1; i >= 0; i-- {
 		p := a.Phrases[i]
 		if p <= last && a.Downbeats[p] >= 0.6*a.Duration {
-			return p
+			if fallback < 0 {
+				fallback = p
+			}
+			if a.localBeatSteady(a.Downbeats[p], a.canonicalOutEnd(p, bars, bpb)) {
+				return p
+			}
 		}
+	}
+	// Only search earlier (45%..60%) when a late phrase existed but failed localBeatSteady (e.g. a 3:2 outro).
+	if fallback >= 0 {
+		for i := len(a.Phrases) - 1; i >= 0; i-- {
+			p := a.Phrases[i]
+			if p <= last && a.Downbeats[p] >= 0.45*a.Duration && a.localBeatSteady(a.Downbeats[p], a.canonicalOutEnd(p, bars, bpb)) {
+				return p
+			}
+		}
+		return fallback
 	}
 	return last
 }
@@ -857,18 +1109,29 @@ func moodWhiplashPenalty(lib map[string]*Analysis, curID string, history []strin
 	}
 
 	// Semantic mood continuity when Essentia mood tags or user overrides are available.
+	// Thresholds calibrated against real Essentia Discogs-EffNet head spreads (where opposite-vibe pairs
+	// typically sit around 0.28..0.40 Euclidean distance and 0.35..0.55 single-axis shifts).
 	mCur, mCand := cur.effectiveMood(), cand.effectiveMood()
 	if mCur != nil && mCand != nil {
 		vCur, vCand := moodValence(mCur), moodValence(mCand)
 		vStep := vCand - vCur
-		if math.Abs(vStep) > 0.55 {
-			pen += (math.Abs(vStep) - 0.55) * 0.45
+		if math.Abs(vStep) > 0.45 {
+			pen += (math.Abs(vStep) - 0.45) * 0.45
 		}
-		if math.Abs(mCand.Aggressive-mCur.Aggressive) > 0.50 {
-			pen += 0.15
+		aggDiff := math.Abs(mCand.Aggressive - mCur.Aggressive)
+		if aggDiff > 0.50 {
+			pen += 0.22
+		} else if aggDiff > 0.35 && (mCur.Relaxed > 0.55 || mCand.Relaxed > 0.55) {
+			// Chill/experimental track jumping into aggressive/noise production (e.g. miu -> Dumbest Girl Alive,
+			// Trials of the Past -> Guillotine), without penalizing energetic rap -> slightly harder rap.
+			pen += 0.22
 		}
-		if d := moodDistance(mCur, mCand); d > 0.55 {
-			pen += (d - 0.55) * 0.35
+		if math.Abs(mCand.Relaxed-mCur.Relaxed) > 0.40 && math.Abs(mCand.Party-mCur.Party) > 0.40 {
+			// Intimate relaxed track slamming into a club party banger (e.g. Under -> B2b).
+			pen += 0.22
+		}
+		if d := moodDistance(mCur, mCand); d > 0.26 {
+			pen += (d - 0.26) * 1.10
 		}
 		if len(history) > 0 {
 			if prev := lib[history[len(history)-1]]; prev != nil && prev.effectiveMood() != nil {

@@ -213,8 +213,20 @@ export const beatWarp = ({
 
   const barA = barPhase(ga, aDownbeats, aFrom, aTo, bpb)
   const barB = barPhase(gb, bDownbeats, bFrom, bTo, bpb)
-  const beatA = barStart(ga, barA, outStart, bpb)
-  const beatB = barStart(gb, barB, inStart, bpb)
+  let beatA = barStart(ga, barA, outStart, bpb)
+  let beatB = barStart(gb, barB, inStart, bpb)
+  // Never snap onto negative song time (e.g. when inStart is near 0 s and barPhase sits just before 0).
+  if (beatB < 0) beatB += bpb * gb.period
+  if (beatA < 0) beatA += bpb * ga.period
+  // Reject huge unanchored jumps (> half a bar) so broken/mismatched bar grids never silently desync a blend.
+  const maxBarShiftA = 0.55 * bpb * ga.period
+  const maxBarShiftB = 0.55 * bpb * gb.period
+  if (
+    Math.abs(beatA - outStart) > maxBarShiftA ||
+    Math.abs(beatB - inStart) > maxBarShiftB
+  ) {
+    return null
+  }
   const t = aTimeOf(beatA)
   const inAtEnd = beatB + (endAt - t) * rate
 

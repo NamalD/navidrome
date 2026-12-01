@@ -335,9 +335,9 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     beats, downbeats = models.beats(audio, SR)
     beats, downbeats = np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
     grid = music.fit_grid(beats)
-    # Beatless: under one beat every four seconds, or beats that don't sit on a steady grid even over a few bars
-    # (ambient, rubato). Those get long crossfades, never a beatmatched blend.
-    beatless = grid is None or len(beats) < duration / 4 or grid["local_jitter"] > 0.025 or len(downbeats) < 4
+    # Beatless: under one beat every four seconds, beats that don't hold a steady grid, or ambient/glitch
+    # hallucinations (e.g. >210 BPM with high octave hopping or mostly 1-beat bars).
+    beatless = music.is_beatless_grid(beats, downbeats, duration, grid)
     bpb = music.beats_per_bar(beats, downbeats) if not beatless else 4
     bars = music.bars_from_downbeats(downbeats, duration) if not beatless else []
     energy = band_energies(audio, bars) if bars else np.zeros((0, len(BANDS) + 1))

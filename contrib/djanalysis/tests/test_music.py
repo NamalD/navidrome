@@ -86,15 +86,25 @@ def test_fit_grid_flags_free_time():
 
 
 def test_beats_per_bar_detects_waltz_and_four_four():
-    from djanalysis.music import beats_per_bar
+    from djanalysis.music import beats_per_bar, is_beatless_grid
 
     beats4 = np.arange(0, 32, 0.5)
     down4 = beats4[::4]
     assert beats_per_bar(beats4, down4) == 4
 
+    # Splintered 1-beat/2-beat downbeats in a 4/4 track must not mislabel it 3/4.
+    splintered = np.sort(np.concatenate([down4, beats4[1::8]]))
+    assert beats_per_bar(beats4, splintered) == 4
+
     beats3 = np.arange(0, 24, 0.5)
     down3 = beats3[::3]
     assert beats_per_bar(beats3, down3) == 3
+
+    # Hallucinated >210 BPM ambient grid with high octave hopping -> beatless.
+    assert is_beatless_grid(
+        beats4, down4, 32.0,
+        {"bpm": 238.9, "local_jitter": 0.011, "on_grid": 0.83, "octave_switch_share": 0.36},
+    )
 
 
 def test_classify_sections_labels_intro_drop_breakdown_and_outro():

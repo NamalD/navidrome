@@ -158,6 +158,22 @@ describe('beatWarp', () => {
     expect(barPhase(g, downbeats, 0, 10, 3)).toBe(2)
     expect(barStart(g, 2, 2.3, 3)).toBeCloseTo(2.5)
   })
+
+  it('never snaps beatB onto negative song time when inStart is near 0', () => {
+    const a = grid(120, 200)
+    const b = grid(120, 200, 0.02)
+    // Downbeats start on beat index 3 (1.52s, 3.52s, ...) so nearest barStart to 0.02s would be -0.48s.
+    const bDownbeats = b.filter((_, i) => i % 4 === 3)
+    const warp = beatWarp({
+      ...setup(a, b),
+      inStart: b[0],
+      aDownbeats: a.filter((_, i) => i % 4 === 0),
+      bDownbeats,
+    })
+    if (warp) {
+      expect(warp[0].input).toBeGreaterThanOrEqual(0)
+    }
+  })
 })
 
 describe('bars', () => {

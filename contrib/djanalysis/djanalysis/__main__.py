@@ -289,6 +289,59 @@ def mood_pass(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def micromix_cmd(args: argparse.Namespace) -> int:
+    """Renders offline micro-mix excerpts and an HTML listening bench for human-in-the-loop verification."""
+    from .micromix import plan_and_timeline, render_chain_mix, render_pair_excerpt, write_html_bench
+
+    pairs = []
+    for raw in args.pair:
+        if ":" not in raw:
+            print(f"invalid --pair {raw!r}; expected FROM_ID:TO_ID", flush=True)
+            return 2
+        a, b = raw.split(":", 1)
+        pairs.append((a.strip(), b.strip()))
+
+    allowed = [t.strip() for t in args.types.split(",") if t.strip()] if args.types else None
+    items = plan_and_timeline(pairs, allowed_types=allowed)
+    out_dir = Path(args.out).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cards = []
+
+    if args.chain and len(items) == 2:
+        mp3 = out_dir / "showcase.mp3"
+        render_chain_mix(items, mp3, drum_duck_indices={1} if args.drum_duck else None)
+        tr1, tr2 = items[0]["timeline"], items[1]["timeline"]
+        cards.append({
+            "badge": f"{tr1['type']} + {tr2['type']}",
+            "title": f"{items[0]['fromLabel']} -> {items[0]['toLabel']} -> {items[1]['toLabel']}",
+            "meta": f"1: {tr1['type']} ({items[0]['aBpm']:.1f}->{items[0]['bBpm']:.1f} BPM) | 2: {tr2['type']} ({items[1]['aBpm']:.1f}->{items[1]['bBpm']:.1f} BPM)",
+            "note": "Continuous 3-track showcase mini-mix.",
+            "file": mp3.name,
+        })
+    else:
+        for i, item in enumerate(items, 1):
+            tl = item["timeline"]
+            mp3 = out_dir / f"{i:02d}_{item['from']}_to_{item['to']}.mp3"
+            render_pair_excerpt(item, mp3, drum_duck=args.drum_duck)
+            warp = item.get("warp")
+            lock_str = (
+                f"locked rate={warp['rate']:.4f} moved={warp['aMovedMs']}/{warp['bMovedMs']}ms"
+                if warp
+                else ("fallback->echo" if item.get("fellBack") else "non-blend")
+            )
+            cards.append({
+                "badge": tl["type"],
+                "title": f"{item['fromLabel']} -> {item['toLabel']}",
+                "meta": f"{item['aBpm']:.1f}->{item['bBpm']:.1f} BPM | {item['aKey']} -> {item['bKey']} | bars={item['plan']['transition'].get('bars', 0)} | {lock_str}",
+                "note": f"outStart={item['plan']['transition']['outStart']:.1f}s, inStart={item['plan']['transition']['inStart']:.1f}s, score={item['plan']['score']['total']:.2f}",
+                "file": mp3.name,
+            })
+
+    index = write_html_bench(out_dir, args.title or "DJ Micro-Mix Bench", cards)
+    print(f"Rendered {len(cards)} mix(es) -> {index}", flush=True)
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="djanalysis")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -308,8 +361,15 @@ def main() -> int:
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")
     sub.add_parser("upload", help="send new and changed analyses to Navidrome")
+    mm = sub.add_parser("micromix", help="render offline HITL micro-mix excerpts and an HTML listening bench")
+    mm.add_argument("--pair", action="append", required=True, help="FROM_ID:TO_ID (repeatable)")
+    mm.add_argument("--out", required=True, help="output directory for MP3s and index.html")
+    mm.add_argument("--types", default="", help="comma-separated allowlist of transition types")
+    mm.add_argument("--chain", action="store_true", help="render 2 pairs (3 songs) as one continuous mini-mix")
+    mm.add_argument("--drum-duck", action="store_true", help="use Demucs drum-stem envelope to sidechain-duck outgoing track")
+    mm.add_argument("--title", default="", help="HTML listening bench page title")
     args = p.parse_args()
-    return {"run": run, "mood": mood_pass, "regrid": regrid, "upload": upload}[args.cmd](args)
+    return {"run": run, "mood": mood_pass, "regrid": regrid, "upload": upload, "micromix": micromix_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":
