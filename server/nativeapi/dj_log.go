@@ -1,26 +1,22 @@
 package nativeapi
 
 import (
-	"bufio"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core/djmix"
-	"github.com/navidrome/navidrome/log"
 )
 
 const (
 	djLogFilename   = "dj-mix-log.jsonl"
 	djLogMaxBytes   = 2 << 20 // 2 MiB per file; rotates once to .1 (~4 MiB max on disk)
 	djLogMaxPostLen = 8192
-	djLogMaxReturn  = 500
 )
 
 var djLogMu sync.Mutex
@@ -92,48 +88,6 @@ func appendDJLog(entries ...djLogEntry) {
 	}
 }
 
-func readDJLogTail(limit int) []json.RawMessage {
-	p := djLogPath()
-	if p == "" {
-		return []json.RawMessage{}
-	}
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > djLogMaxReturn {
-		limit = djLogMaxReturn
-	}
-	djLogMu.Lock()
-	defer djLogMu.Unlock()
-
-	var lines []json.RawMessage
-	readFile := func(path string) {
-		f, err := os.Open(path)
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
-		for sc.Scan() {
-			raw := append([]byte(nil), sc.Bytes()...)
-			if len(raw) > 0 && json.Valid(raw) {
-				lines = append(lines, json.RawMessage(raw))
-			}
-		}
-	}
-	// Read rotated file first so combined slice is oldest -> newest.
-	readFile(p + ".1")
-	readFile(p)
-	if len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	if lines == nil {
-		return []json.RawMessage{}
-	}
-	return lines
-}
-
 func (api *Router) postDJLog(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, djLogMaxPostLen+1))
 	if err != nil || len(body) == 0 || len(body) > djLogMaxPostLen {
@@ -166,22 +120,4 @@ func (api *Router) postDJLog(w http.ResponseWriter, r *http.Request) {
 		Note:        payload.Note,
 	})
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (api *Router) getDJLogs(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > djLogMaxReturn {
-			http.Error(w, "bad limit", http.StatusBadRequest)
-			return
-		}
-		limit = n
-	}
-	entries := readDJLogTail(limit)
-	if entries == nil {
-		log.Warn(r.Context(), "Empty DJ log response")
-		entries = []json.RawMessage{}
-	}
-	writeJSON(w, r, map[string]any{"entries": entries})
 }

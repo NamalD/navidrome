@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -329,22 +331,24 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(w.Body.String()).ToNot(ContainSubstring(`"mood_override"`))
 	})
 
-	It("records rolling DJ mix logs from planner decisions and client telemetry and serves them via GET /dj/logs", func() {
-		conf.Server.DataFolder = conf.NewDir(GinkgoT().TempDir())
+	It("records rolling DJ mix logs from client telemetry onto disk without exposing a read endpoint", func() {
+		dir := GinkgoT().TempDir()
+		conf.Server.DataFolder = conf.NewDir(dir)
 		postBody := bytes.NewBufferString(`{"kind":"mix_start","fromId":"song-1","toId":"song-2","plannedType":"duck","actualType":"duck","warp":{"locked":true,"aMovedMs":4}}`)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPost, "/dj/log", postBody, userToken))
 		Expect(w.Code).To(Equal(http.StatusNoContent))
 
+		raw, err := os.ReadFile(filepath.Join(dir, djLogFilename))
+		Expect(err).ToNot(HaveOccurred())
+		var entry map[string]any
+		Expect(json.Unmarshal(bytes.TrimSpace(raw), &entry)).To(Succeed())
+		Expect(entry).To(HaveKeyWithValue("kind", "mix_start"))
+		Expect(entry).To(HaveKeyWithValue("actualType", "duck"))
+
+		// Retrieval endpoint should not exist (logs are read via SSH).
 		w = httptest.NewRecorder()
-		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/logs?limit=10", &bytes.Buffer{}, userToken))
-		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
-		var resp struct {
-			Entries []map[string]any `json:"entries"`
-		}
-		Expect(json.Unmarshal(w.Body.Bytes(), &resp)).To(Succeed())
-		Expect(resp.Entries).To(HaveLen(1))
-		Expect(resp.Entries[0]).To(HaveKeyWithValue("kind", "mix_start"))
-		Expect(resp.Entries[0]).To(HaveKeyWithValue("actualType", "duck"))
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/logs", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusNotFound))
 	})
 })
