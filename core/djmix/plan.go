@@ -443,6 +443,8 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		aJitter <= 0.014 && bJitter <= 0.014 &&
 		keyScore >= 0.65 && clash < 0.25 &&
 		a.trackEnergy() >= 0.62 && b.trackEnergy() >= 0.62 &&
+		meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 0) >= b.medianLow()-6.0 &&
+		bInFull >= b.medianFull()-5.0 &&
 		(b.effectiveMood() == nil || b.effectiveMood().Danceable >= 0.72)
 
 	if hasBothStems && typeAllowed(allowedTypes, StemBlend) {
@@ -697,19 +699,31 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *Loo
 		return defaultOut, 0, nil
 	}
 
-	last := len(a.Downbeats) - 1 - bars
+	// Allow an outro phrase starting exactly `bars` bars from the end (the last bar runs from Downbeats[n-1] to Duration).
+	last := len(a.Downbeats) - bars
 	if last < 0 {
 		return 0, 0, nil
+	}
+	if last >= len(a.Downbeats) {
+		last = len(a.Downbeats) - 1
 	}
 	medFullA := a.medianFull()
 	bestBar := defaultOut
 	bestScore := math.Inf(-1)
 	bestClash := windowVocalClash(a, b, defaultOut, inBar, bars)
 
-	// Gather phrase candidates in the last 45% of A (plus defaultOut).
+	// Gather phrase candidates in the last 45% of A (plus defaultOut), allowing an exact-length outro at
+	// len(Downbeats)-bars as long as at least 90% of the bar span fits before EOF.
+	barSec := 0.0
+	if a.BPM > 0 {
+		barSec = float64(bpb) * 60.0 / a.BPM
+	}
 	cands := []int{defaultOut}
 	for _, p := range a.Phrases {
 		if p <= last && p != defaultOut && a.Downbeats[p] >= 0.55*a.Duration {
+			if barSec > 0 && a.Downbeats[p]+float64(bars)*barSec*0.90 > a.Duration {
+				continue
+			}
 			cands = append(cands, p)
 		}
 	}

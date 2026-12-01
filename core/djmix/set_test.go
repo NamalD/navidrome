@@ -441,7 +441,8 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).To(Equal(Reverb))
 
-		// Rhythmic Duck transition when groove tracks follow a Blend (or AllowedTypes requests duck).
+		// Rhythmic Duck transition when groove tracks follow a Blend (or AllowedTypes requests duck),
+		// but NOT when B opens with a quiet drumless ambient intro.
 		d1 := songWithEnergy("Groove1", 124, 64, cMajor, 0, -8, -7)
 		d2 := songWithEnergy("Groove2", 124, 64, cMajor, 0, -8, -7)
 		d1.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
@@ -451,6 +452,28 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).To(Equal(Duck))
 		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
+
+		// Drumless quiet intro on B must NOT trigger Duck.
+		d2Ambient := songWithEnergy("AmbientIntro", 124, 64, cMajor, 0, -8, -7)
+		d2Ambient.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d2Ambient.Mood = &Mood{Danceable: 0.95, Party: 0.85}
+		for i := range 8 {
+			d2Ambient.BarEnergy[i] = [4]float64{-28, -22, -20, -22}
+		}
+		p, err = PlanTo(map[string]*Analysis{"a": d1, "b": d2Ambient}, Request{Current: "a", Rate: 1, LastTransition: Blend}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).ToNot(Equal(Duck))
+
+		// Exact 16-bar outro phrase (at n_bars - 16) is chosen rather than jumping back to an earlier verse.
+		jb := songWithEnergy("ExactOutro", 125, 144, cMajor, 0, 58, -7)
+		jb.Phrases = []int{0, 16, 96, 128}
+		jb.BarVocalRatio = make([]float64, 144)
+		for i := 96; i < 126; i++ {
+			jb.BarVocalRatio[i] = 0.65
+		}
+		p, err = PlanTo(map[string]*Analysis{"a": jb, "b": d2}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.OutStart).To(Equal(jb.Downbeats[128]))
 
 		// B-only vocal_tease stem blend when B has intro stems + vocal intro and A's outro is instrumental.
 		instA := songWithEnergy("InstA", 124, 64, cMajor, 0, -12, -9)

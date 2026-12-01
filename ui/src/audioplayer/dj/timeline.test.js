@@ -177,7 +177,7 @@ describe('transitionTimeline', () => {
     expect(valueAt(tease.stems.bInst, 70)).toBeCloseTo(1)
   })
 
-  it('generates beat-synced sidechain pumping automation for duck transitions', () => {
+  it('generates gradual beat-synced sidechain pumping automation for duck transitions', () => {
     const tl = transitionTimeline(
       {
         ...blend,
@@ -190,11 +190,13 @@ describe('transitionTimeline', () => {
     )
     expect(tl.type).toBe('duck')
     expect(tl.a.fader.length).toBeGreaterThan(32)
-    // Dips right after a beat downstroke, then recovers before the next beat.
-    const dip = valueAt(tl.a.fader, 50.02)
-    const recover = valueAt(tl.a.fader, 50.35)
-    expect(dip).toBeLessThan(0.7)
-    expect(recover).toBeGreaterThan(dip)
+    // Beat 0 starts smoothly without an abrupt chop; mid-transition pumps deeply on every beat.
+    expect(valueAt(tl.a.fader, 50.03)).toBeGreaterThan(0.95)
+    // Mid-transition (beat 18 = 59.0s, past full ramp-in): dips deeply right after the beat, then recovers.
+    const midDip = valueAt(tl.a.fader, 59.02)
+    const midRecover = valueAt(tl.a.fader, 59.35)
+    expect(midDip).toBeLessThan(0.4)
+    expect(midRecover).toBeGreaterThan(midDip)
     expect(valueAt(tl.a.fader, 66)).toBe(0)
   })
 })

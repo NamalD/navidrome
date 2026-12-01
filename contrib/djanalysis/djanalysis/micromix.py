@@ -559,12 +559,13 @@ def render_chain_mix(
     wav2 = ensure_audio(t1["to"], client)
     wav3 = ensure_audio(t2["to"], client)
 
-    # Timeline 1 starts at ctx t = 14s; Song 2 plays ~track_play_sec after handover before Timeline 2 starts.
+    # Timeline 1 starts at ctx t = 22s so Track 1 has generous room to establish its groove and vocals;
+    # Track 2 plays generously in the middle before entering Timeline 2, and Track 3 plays out for 22s.
     tr1, tr2 = t1["plan"]["transition"], t2["plan"]["transition"]
     tl1, tl2 = t1["timeline"], t2["timeline"]
     w1, w2 = t1.get("warp"), t2.get("warp")
 
-    T1 = 14.0
+    T1 = 22.0
     D1 = float(tl1["endAt"]) - 10.0  # original outStartAt was 10.0
     # Shift all lane times in tl1 by (T1 - 10.0)
     def shift_lanes(lanes: dict, delta: float) -> dict:
@@ -576,20 +577,18 @@ def render_chain_mix(
                 out[k] = v
         return out
 
-    # Song 2 runs from inStart1 at rate1 until tr2.outStart; keep a clean ~track_play_sec middle body
-    # by starting Song 2's exit transition `body_sec` after T1+D1 (or splicing smoothly at a bar boundary
-    # if Song 2 is very long like Screamland = 411s!).
+    # Song 2 runs from inStart1 at rate1 until tr2.outStart; keep an unhurried ~36s middle body
+    # (splicing smoothly across 3s if Song 2 is long like Screamland = 411s).
     b1_start = (float(w1["t"]) if w1 else float(tl1["b"]["startAt"])) + (T1 - 10.0)
     b1_in = float(w1["input"]) if w1 else float(tl1["b"]["input"])
     b1_rate = float(w1["rate"]) if w1 else float(tl1["b"].get("rate", 1.0))
     b1_semis = int(tl1["b"].get("semitones", 0))
 
-    # Build a musical shortened edit of Song 2: intro..end_of_tr1 + 12s -> crossfade jump (2s) -> 12s before tr2.outStart..end_of_tr2
-    mid_head = D1 + 12.0
-    mid_tail_lead = 12.0
+    mid_head = D1 + 18.0
+    mid_tail_lead = 18.0
     T2 = b1_start + mid_head + mid_tail_lead
     D2 = float(tl2["endAt"]) - 10.0
-    total_dur = T2 + D2 + 16.0
+    total_dur = T2 + D2 + 22.0
     n_total = int(round(total_dur * SR))
 
     # Track 1 buffer
@@ -667,7 +666,10 @@ def render_chain_mix(
             drum_env2 = np.zeros(n_total, dtype=np.float64)
             clen = min(len(env_raw), n_total - i3)
             if clen > 0:
-                drum_env2[i3 : i3 + clen] = env_raw[:clen]
+                # Ramp drum-stem ducking depth gradually from 0 -> 1 over the first 55% of the transition.
+                ramp_len = max(1, int(round(D2 * 0.55 * SR)))
+                ramp = np.minimum(1.0, np.arange(clen, dtype=np.float64) / ramp_len) ** 1.5
+                drum_env2[i3 : i3 + clen] = env_raw[:clen] * ramp
             drum_depth2 = 0.78
             l2_out["fader"] = [[T2, 1.0], [T2 + D2 * 0.5, 1.0], [T2 + D2, 0.0]]
 

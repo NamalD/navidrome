@@ -164,12 +164,18 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       const frac = i / totalBeats
       // Overall envelope holds near 1 in the first half, then glides smoothly to 0 in the second half.
       const env = frac < 0.5 ? 1 : Math.cos(((frac - 0.5) * 2 * Math.PI) / 2)
-      const activeDepth = depth * Math.min(1, 0.45 + 0.75 * frac)
+      // Gradually introduce ducking from 0% on beat 0 up to full depth by 55% of the transition so the pump
+      // glides in organically as B's drums rise instead of chopping harshly at beat 1.
+      const rampIn = Math.pow(Math.min(1, frac / 0.55), 1.6)
+      const activeDepth = depth * rampIn
       const trough = Math.max(0.02, env * (1 - activeDepth))
-      const attack = Math.min(0.02, beat * 0.08)
+      // Ease attack from a soft 55 ms swell down to a crisp 18 ms sidechain transient as depth builds.
+      const attack = Math.min(beat * 0.16, 0.055 - 0.037 * rampIn)
       const release = Math.min(beat * 0.65, beat - attack)
       if (bt > T) duckFader.push([round(bt), round(env)])
-      duckFader.push([round(bt + attack), round(trough)])
+      if (activeDepth > 0.02) {
+        duckFader.push([round(bt + attack), round(trough)])
+      }
       const nextEnv =
         (i + 1) / totalBeats < 0.5
           ? 1
