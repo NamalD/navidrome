@@ -48,27 +48,40 @@ type Mood struct {
 	Danceable  float64 `json:"danceable"`
 }
 
+// VocalCadence stores rhythmic vocal flow/cadence fingerprints folded onto the bar subdivision grid
+// (16th-note histograms for intro/outro/full vocal bars, syllable onset rate per beat, and triplet feel).
+type VocalCadence struct {
+	IntroGrid        []float64 `json:"intro_grid,omitempty"`
+	OutroGrid        []float64 `json:"outro_grid,omitempty"`
+	FullGrid         []float64 `json:"full_grid,omitempty"`
+	SyllablesPerBeat float64   `json:"syllables_per_beat,omitempty"`
+	TripletShare     float64   `json:"triplet_share,omitempty"`
+	VocalBars        int       `json:"vocal_bars,omitempty"`
+	Source           string    `json:"source,omitempty"`
+}
+
 // Analysis is the part of a song's analysis document (contrib/djanalysis, schema 1-3) the planner reads.
 // Times are seconds into the song as recorded, before any tempo change.
 type Analysis struct {
-	Schema        int          `json:"schema"`
-	Duration      float64      `json:"duration"`
-	BPM           float64      `json:"bpm"`
-	Grid          *Grid        `json:"grid,omitempty"`
-	Beatless      bool         `json:"beatless"`
-	Beats         []float64    `json:"beats"`
-	Downbeats     []float64    `json:"downbeats"`
-	BeatsPerBar   int          `json:"beats_per_bar,omitempty"`
-	Key           Key          `json:"key"`
-	LoudnessLUFS  *float64     `json:"loudness_lufs,omitempty"`
-	BarEnergy     [][4]float64 `json:"bar_energy_db,omitempty"`   // [low, mid, high, full] dB per bar
-	BarVocalRatio []float64    `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
-	Phrases       []int        `json:"phrases"`                   // indices into Downbeats where a section starts
-	Sections      []Section    `json:"sections,omitempty"`        // named sections (schema 2+)
-	Mood          *Mood        `json:"mood,omitempty"`            // automatic Essentia mood probabilities
-	MoodOverride  *Mood        `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
-	Stems         *StemInfo    `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
-	Embedding     []float64    `json:"embedding"`
+	Schema        int           `json:"schema"`
+	Duration      float64       `json:"duration"`
+	BPM           float64       `json:"bpm"`
+	Grid          *Grid         `json:"grid,omitempty"`
+	Beatless      bool          `json:"beatless"`
+	Beats         []float64     `json:"beats"`
+	Downbeats     []float64     `json:"downbeats"`
+	BeatsPerBar   int           `json:"beats_per_bar,omitempty"`
+	Key           Key           `json:"key"`
+	LoudnessLUFS  *float64      `json:"loudness_lufs,omitempty"`
+	BarEnergy     [][4]float64  `json:"bar_energy_db,omitempty"`   // [low, mid, high, full] dB per bar
+	BarVocalRatio []float64     `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
+	VocalCadence  *VocalCadence `json:"vocal_cadence,omitempty"`   // rhythmic vocal flow vectors
+	Phrases       []int         `json:"phrases"`                   // indices into Downbeats where a section starts
+	Sections      []Section     `json:"sections,omitempty"`        // named sections (schema 2+)
+	Mood          *Mood         `json:"mood,omitempty"`            // automatic Essentia mood probabilities
+	MoodOverride  *Mood         `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
+	Stems         *StemInfo     `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
+	Embedding     []float64     `json:"embedding"`
 	Source        struct {
 		Artist string `json:"artist"`
 		Title  string `json:"title"`

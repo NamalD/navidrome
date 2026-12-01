@@ -196,6 +196,177 @@ def vocal_ratios(
     return out
 
 
+def vocal_cadence(
+    audio: np.ndarray | None,
+    bars: list[tuple[float, float]],
+    vocals: list[float],
+    bpb: int = 4,
+    vocal_audio: np.ndarray | None = None,
+    sr: int = SR,
+) -> dict | None:
+    """Computes rhythmic vocal flow/cadence fingerprints folded onto the bar subdivision grid.
+
+    Uses the isolated Demucs vocal stem when available, or tonality-weighted vocal-formant (280-3600 Hz)
+    spectral flux on the full mix otherwise. Returns normalized 16th-note (or bpb*4) onset histograms for
+    intro, outro, and full vocal-active bars, plus syllable onset rate (per beat) and triplet feel share.
+    """
+    if not bars or not vocals:
+        return None
+    active = [i for i, (a, b) in enumerate(bars) if i < len(vocals) and vocals[i] >= 0.22 and (b - a) >= 0.4]
+    if len(active) < 2:
+        return None
+
+    use_stem = vocal_audio is not None and len(vocal_audio) >= 2048
+    src = vocal_audio if use_stem else audio
+    if src is None or len(src) < 2048:
+        return None
+
+    win = 1024
+    hop = max(1, int(round(sr * 0.010)))  # 10 ms frame step
+    n_frames = 1 + (len(src) - win) // hop
+    if n_frames < 8:
+        return None
+
+    freqs = np.fft.rfftfreq(win, 1.0 / sr)
+    mask = (freqs >= 280.0) & (freqs <= 3600.0)
+    if not np.any(mask):
+        return None
+    hann = np.hanning(win).astype(np.float32)
+
+    # Chunked STFT keeps memory small even on 10-minute tracks.
+    frames_view = np.lib.stride_tricks.sliding_window_view(src, win)[::hop]
+    flux = np.zeros(n_frames, dtype=np.float64)
+    prev_log: np.ndarray | None = None
+    chunk = 4096
+    for i0 in range(0, n_frames, chunk):
+        i1 = min(n_frames, i0 + chunk)
+        blk = frames_view[i0:i1].astype(np.float32, copy=False) * hann
+        spec = np.abs(np.fft.rfft(blk, axis=1))[:, mask]
+        log_s = np.log1p(10.0 * spec)
+        if prev_log is None:
+            diff = np.zeros_like(log_s)
+            if len(log_s) > 1:
+                diff[1:] = np.maximum(0.0, log_s[1:] - log_s[:-1])
+        else:
+            prev_cat = np.vstack([prev_log[None, :], log_s[:-1]])
+            diff = np.maximum(0.0, log_s - prev_cat)
+        prev_log = log_s[-1]
+        raw_flux = diff.mean(axis=1)
+        if not use_stem:
+            # Weight by vocal-band tonality (1 - spectral flatness) to suppress broadband drum transients.
+            pwr = (spec ** 2) + 1e-12
+            geom = np.exp(np.mean(np.log(pwr), axis=1))
+            arith = np.mean(pwr, axis=1)
+            tonality = np.clip(1.0 - geom / (arith + 1e-12), 0.0, 1.0)
+            raw_flux = raw_flux * (0.25 + 0.75 * tonality)
+        flux[i0:i1] = raw_flux
+
+    # Subtract local 150 ms moving average so steady sustained notes don't create false syllable onsets.
+    k = 15
+    kernel = np.ones(k, dtype=np.float64) / k
+    baseline = np.convolve(flux, kernel, mode="same")
+    onset = np.maximum(0.0, flux - baseline)
+    frame_t = (np.arange(n_frames, dtype=np.float64) * hop + win * 0.5) / sr
+
+    bpb_clean = max(2, min(12, int(bpb or 4)))
+    n_straight = max(8, bpb_clean * 4)  # 16th-note grid (16 bins for 4/4)
+
+    def fold(bar_indices: list[int], n_bins: int) -> np.ndarray:
+        hist = np.zeros(n_bins, dtype=np.float64)
+        for idx in bar_indices:
+            t0, t1 = bars[idx]
+            dur = t1 - t0
+            if dur <= 0:
+                continue
+            f0 = int(np.searchsorted(frame_t, t0, side="left"))
+            f1 = int(np.searchsorted(frame_t, t1, side="left"))
+            if f1 <= f0:
+                continue
+            phase = (frame_t[f0:f1] - t0) / dur
+            bins = np.clip((phase * n_bins).astype(np.int64), 0, n_bins - 1)
+            np.add.at(hist, bins, onset[f0:f1])
+        return hist
+
+    def norm_vec(v: np.ndarray) -> list[float]:
+        n = float(np.linalg.norm(v))
+        if n <= 1e-9:
+            return []
+        return [round(float(x / n), 4) for x in v]
+
+    n_bars = len(bars)
+    intro_bars = [i for i in active if i < max(16, int(0.35 * n_bars))]
+    if not intro_bars:
+        intro_bars = active[: min(12, len(active))]
+    outro_bars = [i for i in active if i >= min(n_bars - 16, int(0.65 * n_bars))]
+    if not outro_bars:
+        outro_bars = active[-min(12, len(active)) :]
+
+    full_straight = fold(active, n_straight)
+    intro_straight = fold(intro_bars, n_straight)
+    outro_straight = fold(outro_bars, n_straight)
+
+    full_grid = norm_vec(full_straight)
+    if not full_grid:
+        return None
+
+    # Phase-invariant circular Fourier projection comparing triplet (3/beat) vs duple (2/beat & 4/beat) cadence.
+    z2 = 0j
+    z3 = 0j
+    z4 = 0j
+    for idx in active:
+        t0, t1 = bars[idx]
+        dur = t1 - t0
+        if dur <= 0:
+            continue
+        f0 = int(np.searchsorted(frame_t, t0, side="left"))
+        f1 = int(np.searchsorted(frame_t, t1, side="left"))
+        if f1 <= f0:
+            continue
+        phase = (frame_t[f0:f1] - t0) / dur
+        w = onset[f0:f1]
+        z2 += complex(np.sum(w * np.exp(2j * np.pi * (2 * bpb_clean) * phase)))
+        z3 += complex(np.sum(w * np.exp(2j * np.pi * (3 * bpb_clean) * phase)))
+        z4 += complex(np.sum(w * np.exp(2j * np.pi * (4 * bpb_clean) * phase)))
+    r_duple = max(abs(z2), abs(z4))
+    r_triplet = abs(z3)
+    triplet_share = round(float(np.clip(r_triplet / (r_triplet + r_duple + 1e-9), 0.0, 1.0)), 3)
+
+    # Syllable onset peak rate across vocal-active bars (minimum 70 ms between peaks).
+    active_vals = []
+    ranges = []
+    for idx in active:
+        t0, t1 = bars[idx]
+        f0 = int(np.searchsorted(frame_t, t0, side="left"))
+        f1 = int(np.searchsorted(frame_t, t1, side="left"))
+        if f1 > f0 + 2:
+            ranges.append((f0, f1))
+            active_vals.append(onset[f0:f1])
+    if not active_vals:
+        return None
+    cat = np.concatenate(active_vals)
+    thr = float(np.mean(cat) + 0.75 * np.std(cat))
+    min_gap = max(1, int(round(0.070 / (hop / sr))))
+    peaks = 0
+    for f0, f1 in ranges:
+        last_p = -min_gap - 1
+        for j in range(max(1, f0), min(n_frames - 1, f1)):
+            if onset[j] > thr and onset[j] > onset[j - 1] and onset[j] >= onset[j + 1]:
+                if j - last_p >= min_gap:
+                    peaks += 1
+                    last_p = j
+    syl_per_beat = round(float(peaks / max(1, len(active) * bpb_clean)), 2)
+
+    return {
+        "intro_grid": norm_vec(intro_straight) or full_grid,
+        "outro_grid": norm_vec(outro_straight) or full_grid,
+        "full_grid": full_grid,
+        "syllables_per_beat": syl_per_beat,
+        "triplet_share": triplet_share,
+        "vocal_bars": len(active),
+        "source": "stem" if use_stem else "spectral",
+    }
+
+
 def find_demucs() -> str | None:
     """Locates the demucs CLI (via DJANALYSIS_DEMUCS, current venv, PATH, or ~/code/demucs/bin/demucs)."""
     if env := os.environ.get("DJANALYSIS_DEMUCS"):
@@ -321,11 +492,14 @@ def upgrade_to_v2(existing: dict, audio: np.ndarray | None) -> dict:
     energy = np.asarray(out.get("bar_energy_db") or [], dtype=float)
     phrases = list(out.get("phrases") or [])
     vocals = vocal_ratios(audio, bars) if (bars and audio is not None) else []
+    cadence = vocal_cadence(audio, bars, vocals, bpb=bpb) if (bars and audio is not None) else None
     sections = music.classify_sections(energy, phrases, vocals) if (len(energy) and len(bars)) else []
     out["schema"] = SCHEMA_VERSION
     out["beats_per_bar"] = bpb
     out["bar_vocal_ratio"] = vocals
     out["sections"] = sections
+    if cadence:
+        out["vocal_cadence"] = cadence
     return out
 
 
@@ -354,6 +528,7 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
             stems_meta, vocal_audio = None, None
 
     vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
+    cadence = vocal_cadence(audio, bars, vocals, bpb=bpb, vocal_audio=vocal_audio) if bars else None
     sections = music.classify_sections(energy, phrases, vocals) if len(bars) else []
     emb, mood = embedding_and_mood(models.effnet, models.mood_heads, path)
 
@@ -378,6 +553,8 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
         "sections": sections,
         "embedding": emb,
     }
+    if cadence:
+        doc["vocal_cadence"] = cadence
     if mood:
         doc["mood"] = mood
     if stems_meta:

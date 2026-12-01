@@ -24,6 +24,15 @@ from pathlib import Path
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
 from .analyse import HOME, SCHEMA_VERSION, STEM_SCHEMA_VERSION  # noqa: E402
+from .status import (  # noqa: E402
+    format_status,
+    now_iso,
+    query_systemd_timer,
+    read_status,
+    report_status,
+    short_game_name,
+    watch_loop,
+)
 from .subsonic import Client, Uploader  # noqa: E402
 
 CACHE = HOME / "cache"
@@ -105,12 +114,38 @@ def run(args: argparse.Namespace) -> int:
     if args.limit:
         todo = todo[: args.limit]
     print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
-    if not todo or args.dry_run:
+    if args.dry_run:
+        return 0
+    if not todo:
+        report_status({
+            "state": "idle",
+            "game": None,
+            "current": 0,
+            "total": 0,
+            "currentTrack": None,
+            "pending": 0,
+            "totalSongs": len(songs),
+            "failed": 0,
+            "lastRunAt": now_iso(),
+            "lastResult": "Up to date (0 to analyse)",
+        })
         return 0
     ignore_game = bool(getattr(args, "ignore_game", False))
     device = resolve_device(getattr(args, "device", "auto"))
     if not ignore_game and device == "cuda" and (game := game_running()):
+        short_game = short_game_name(game)
         print(f"a game is using the GPU ({game}); not starting", flush=True)
+        report_status({
+            "state": "paused_game",
+            "game": short_game,
+            "current": 0,
+            "total": len(todo),
+            "currentTrack": None,
+            "pending": len(todo),
+            "totalSongs": len(songs),
+            "lastRunAt": now_iso(),
+            "lastResult": f"Skipped — game using GPU ({short_game})" if short_game else "Skipped — game using GPU",
+        })
         return EX_TEMPFAIL
 
     from .analyse import Models, analyse, decode, upgrade_to_v2
@@ -119,12 +154,50 @@ def run(args: argparse.Namespace) -> int:
     failed = 0
     upgraded = 0
     start = time.time()
+    report_status({
+        "state": "running",
+        "game": None,
+        "startedAt": now_iso(),
+        "current": 0,
+        "total": len(todo),
+        "currentTrack": None,
+        "pending": len(todo),
+        "totalSongs": len(songs),
+        "failed": 0,
+    })
     for n, song in enumerate(todo, 1):
         if not ignore_game and device == "cuda" and n % 10 == 0 and (game := game_running()):
+            short_game = short_game_name(game)
             print(f"a game started using the GPU ({game}); stopping after {n - 1}", flush=True)
+            report_status({
+                "state": "paused_game",
+                "game": short_game,
+                "current": n - 1,
+                "total": len(todo),
+                "currentTrack": None,
+                "pending": len(todo) - (n - 1),
+                "totalSongs": len(songs),
+                "failed": failed,
+                "lastRunAt": now_iso(),
+                "lastResult": (
+                    f"Paused after {n - 1}/{len(todo)} — game using GPU ({short_game})"
+                    if short_game
+                    else f"Paused after {n - 1}/{len(todo)} — game using GPU"
+                ),
+            })
             return EX_TEMPFAIL
         label = f"{song.get('artist')} - {song.get('title')}"
         out = CACHE / f"{song['id']}.json"
+        report_status({
+            "state": "running",
+            "game": None,
+            "current": n,
+            "total": len(todo),
+            "currentTrack": label,
+            "pending": len(todo) - (n - 1),
+            "totalSongs": len(songs),
+            "failed": failed,
+        })
 
         # Fast incremental upgrade from cached schema 1 -> schema 2 without re-running GPU models.
         v1 = None if (args.force or want_stems) else can_upgrade_v1(out, song)
@@ -164,6 +237,23 @@ def run(args: argparse.Namespace) -> int:
         tag = "upgraded" if v1 is not None else "analysed"
         print(f"[{n}/{len(todo)}] ({tag}) {label}: {result['bpm']:.1f} BPM{' (beatless)' if result['beatless'] else ''}, "
               f"{k['name']} {k['camelot']} ({k['confidence']})", flush=True)
+    elapsed = int(round(time.time() - start))
+    done_count = len(todo) - failed
+    summary = f"Analysed {done_count} {'song' if done_count == 1 else 'songs'} in {elapsed}s"
+    if failed:
+        summary += f" ({failed} failed)"
+    report_status({
+        "state": "error" if failed else "idle",
+        "game": None,
+        "current": len(todo),
+        "total": len(todo),
+        "currentTrack": None,
+        "pending": failed,
+        "totalSongs": len(songs),
+        "failed": failed,
+        "lastRunAt": now_iso(),
+        "lastResult": summary,
+    })
     print(f"done in {time.time() - start:.0f}s ({upgraded} upgraded, {len(todo) - upgraded - failed} full, {failed} failed)", flush=True)
     return 1 if failed else 0
 
@@ -211,10 +301,19 @@ def upload(_: argparse.Namespace) -> int:
     remote = up.checksums()
     sent = failed = 0
     files = sorted(CACHE.glob("*.json"))
+    to_upload: list[tuple[Path, bytes]] = []
     for f in files:
         body = f.read_bytes()
-        if remote.get(f.stem) == hashlib.sha256(body).hexdigest():
-            continue
+        if remote.get(f.stem) != hashlib.sha256(body).hexdigest():
+            to_upload.append((f, body))
+    if to_upload:
+        report_status({
+            "state": "uploading",
+            "current": 0,
+            "total": len(to_upload),
+            "currentTrack": None,
+        }, uploader=up)
+    for idx, (f, body) in enumerate(to_upload, 1):
         try:
             up.put(f.stem, body)
             sent += 1
@@ -227,8 +326,67 @@ def upload(_: argparse.Namespace) -> int:
             # 404: the song has gone from the library since it was analysed.
             failed += 1
             print(f"upload {f.stem}: HTTP {e.code} {e.read(200).decode(errors='replace')}", flush=True)
+        if idx % 5 == 0 or idx == len(to_upload):
+            report_status({
+                "state": "uploading",
+                "current": idx,
+                "total": len(to_upload),
+                "currentTrack": None,
+            }, uploader=up)
+    if to_upload:
+        report_status({
+            "state": "error" if failed else "idle",
+            "current": len(to_upload),
+            "total": len(to_upload),
+            "currentTrack": None,
+            "lastUploadAt": now_iso(),
+        }, uploader=up)
     print(f"{len(files)} analyses, {sent} uploaded, {len(files) - sent - failed} unchanged, {failed} failed")
     return 1 if failed else 0
+
+
+def status_cmd(args: argparse.Namespace) -> int:
+    """Shows local analysis progress, pending count, and next scheduled timer run."""
+    library_counts: tuple[int, int] | None = None
+    if not args.offline:
+        try:
+            songs = Client.from_settings().songs()
+            pending = sum(1 for s in songs if not is_current(CACHE / f"{s['id']}.json", s))
+            library_counts = (len(songs), pending)
+        except Exception:
+            library_counts = None
+
+    if args.sync:
+        existing = read_status()
+        updates = {"state": existing.get("state") or "idle"}
+        if library_counts is not None:
+            updates["totalSongs"] = library_counts[0]
+            updates["pending"] = library_counts[1]
+        report_status(updates, push=True)
+
+    def render() -> str:
+        doc = read_status()
+        timer = query_systemd_timer()
+        cached_count = len(list(CACHE.glob("*.json"))) if CACHE.exists() else 0
+        if args.json:
+            payload = {
+                "status": doc,
+                "timer": timer,
+                "cachedCount": cached_count,
+            }
+            if library_counts is not None:
+                payload["library"] = {
+                    "totalSongs": library_counts[0],
+                    "analysedSongs": max(library_counts[0] - library_counts[1], 0),
+                    "pendingSongs": library_counts[1],
+                }
+            return json.dumps(payload, indent=2)
+        return format_status(doc, timer, cached_count=cached_count, library_counts=library_counts)
+
+    if args.watch and not args.json:
+        return watch_loop(render)
+    print(render())
+    return 0
 
 
 def mood_pass(args: argparse.Namespace) -> int:
@@ -286,6 +444,78 @@ def mood_pass(args: argparse.Namespace) -> int:
         top = ", ".join(f"{k}={v:.2f}" for k, v in (mood or {}).items() if v >= 0.5) or "neutral"
         print(f"[{n}/{len(todo)}] (mood) {label}: {top}", flush=True)
     print(f"done in {time.time() - start:.0f}s, {failed} failed", flush=True)
+    return 1 if failed else 0
+
+
+def cadence_pass(args: argparse.Namespace) -> int:
+    """Backfills rhythmic `vocal_cadence` vectors on cached analyses (CPU-only, no GPU models required)."""
+    import numpy as np
+
+    from . import music
+    from .analyse import decode, vocal_cadence
+
+    CACHE.mkdir(parents=True, exist_ok=True)
+    TMP.mkdir(parents=True, exist_ok=True)
+    client = Client.from_settings()
+    songs = client.songs()
+    if args.id:
+        songs = [s for s in songs if s["id"] in set(args.id)]
+
+    todo = []
+    for s in songs:
+        p = CACHE / f"{s['id']}.json"
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if data.get("beatless") or not data.get("downbeats") or not data.get("bar_vocal_ratio"):
+            continue
+        if args.force or not data.get("vocal_cadence"):
+            todo.append((s, p, data))
+    if args.limit:
+        todo = todo[: args.limit]
+    print(f"{len(songs)} songs, {len(todo)} need vocal cadence", flush=True)
+    if not todo or args.dry_run:
+        return 0
+
+    failed = 0
+    updated = 0
+    start = time.time()
+    for n, (song, out, data) in enumerate(todo, 1):
+        label = f"{song.get('artist')} - {song.get('title')}"
+        downbeats = np.asarray(data.get("downbeats") or [], dtype=float)
+        duration = float(data.get("duration") or 0.0)
+        bpb = int(data.get("beats_per_bar") or 4)
+        vocals = list(data.get("bar_vocal_ratio") or [])
+        bars = music.bars_from_downbeats(downbeats, duration)
+        with tempfile.TemporaryDirectory(dir=TMP) as tmp:
+            try:
+                f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
+                audio = decode(f)
+                cad = vocal_cadence(audio, bars, vocals, bpb=bpb)
+            except Exception as e:
+                failed += 1
+                print(f"[{n}/{len(todo)}] FAILED cadence {label}: {e}", flush=True)
+                continue
+        if cad:
+            data["vocal_cadence"] = cad
+            updated += 1
+        else:
+            data.pop("vocal_cadence", None)
+        tmp_out = out.with_suffix(".json.tmp")
+        tmp_out.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
+        tmp_out.replace(out)
+        if cad:
+            print(
+                f"[{n}/{len(todo)}] (cadence) {label}: "
+                f"{cad['syllables_per_beat']:.2f} syl/beat, triplet={cad['triplet_share']:.2f} ({cad['vocal_bars']} bars)",
+                flush=True,
+            )
+        else:
+            print(f"[{n}/{len(todo)}] (cadence) {label}: instrumental", flush=True)
+    print(f"done in {time.time() - start:.0f}s ({updated} vocal, {failed} failed)", flush=True)
     return 1 if failed else 0
 
 
@@ -358,9 +588,19 @@ def main() -> int:
     m.add_argument("--id", action="append", default=[])
     m.add_argument("--force", action="store_true")
     m.add_argument("-n", "--dry-run", action="store_true")
+    c = sub.add_parser("cadence", help="populate rhythmic vocal_cadence vectors on cached analyses (CPU-only)")
+    c.add_argument("--limit", type=int, default=0)
+    c.add_argument("--id", action="append", default=[])
+    c.add_argument("--force", action="store_true")
+    c.add_argument("-n", "--dry-run", action="store_true")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")
     sub.add_parser("upload", help="send new and changed analyses to Navidrome")
+    st = sub.add_parser("status", help="show local analysis progress, pending tracks, and next scheduled run")
+    st.add_argument("-w", "--watch", action="store_true", help="refresh live every 2 seconds")
+    st.add_argument("--offline", action="store_true", help="skip querying Navidrome for the live library count")
+    st.add_argument("--sync", action="store_true", help="push current local status and next schedule to Navidrome")
+    st.add_argument("--json", action="store_true", help="print status as JSON")
     mm = sub.add_parser("micromix", help="render offline HITL micro-mix excerpts and an HTML listening bench")
     mm.add_argument("--pair", action="append", required=True, help="FROM_ID:TO_ID (repeatable)")
     mm.add_argument("--out", required=True, help="output directory for MP3s and index.html")
@@ -369,7 +609,15 @@ def main() -> int:
     mm.add_argument("--drum-duck", action="store_true", help="use Demucs drum-stem envelope to sidechain-duck outgoing track")
     mm.add_argument("--title", default="", help="HTML listening bench page title")
     args = p.parse_args()
-    return {"run": run, "mood": mood_pass, "regrid": regrid, "upload": upload, "micromix": micromix_cmd}[args.cmd](args)
+    return {
+        "run": run,
+        "mood": mood_pass,
+        "cadence": cadence_pass,
+        "regrid": regrid,
+        "upload": upload,
+        "status": status_cmd,
+        "micromix": micromix_cmd,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

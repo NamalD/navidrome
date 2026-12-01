@@ -94,6 +94,7 @@ type Score struct {
 	Key        float64 `json:"key"`
 	Energy     float64 `json:"energy,omitempty"`
 	Novelty    float64 `json:"novelty,omitempty"`
+	VocalFlow  float64 `json:"vocalFlow,omitempty"` // 0..1 rhythmic vocal cadence alignment when both tracks carry vocals
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -252,25 +253,39 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float64, energyDelta float64) Plan {
 	semis, keyScore := bestShift(a.Key.Shifted(req.Semitones), b.Key, energyDelta)
 	t, tempoScore, vocalPenalty := planTransition(a, b, req.Rate, keyScore, req.LastTransition, req.AllowedTypes)
-	if t.Type == Blend || t.Type == Filter || t.Type == Duck || t.Type == StemBlend {
+	isBeatmatched := t.Type == Blend || t.Type == Filter || t.Type == Duck || t.Type == StemBlend
+	if isBeatmatched {
 		t.Semitones = semis
 	} else {
 		t.Semitones = 0
 	}
-	total := 0.45*similarity + 0.30*tempoScore + 0.25*keyScore - vocalPenalty
+	flow, hasFlow := vocalFlowScore(a, b)
+	flowAdj := 0.0
+	if hasFlow && isBeatmatched {
+		if flow >= 0.65 {
+			flowAdj = 0.08 * clamp01((flow-0.65)/0.35)
+		} else if flow < 0.45 && vocalPenalty > 0.04 {
+			flowAdj = -0.05 * clamp01((0.45-flow)/0.45)
+		}
+	}
+	total := 0.45*similarity + 0.30*tempoScore + 0.25*keyScore - vocalPenalty + flowAdj
 	if total < 0 {
 		total = 0
+	}
+	sc := Score{
+		Similarity: similarity,
+		Tempo:      tempoScore,
+		Key:        keyScore,
+		Energy:     b.trackEnergy(),
+		Total:      total,
+	}
+	if hasFlow {
+		sc.VocalFlow = math.Round(flow*1000) / 1000
 	}
 	return Plan{
 		SongID:     id,
 		Transition: t,
-		Score: Score{
-			Similarity: similarity,
-			Tempo:      tempoScore,
-			Key:        keyScore,
-			Energy:     b.trackEnergy(),
-			Total:      total,
-		},
+		Score:      sc,
 	}
 }
 
@@ -479,10 +494,11 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		bInFull >= max(b.medianFull()-5.0, -11.0) &&
 		(b.effectiveMood() == nil || b.effectiveMood().Danceable >= 0.75)
 
+	flow, hasFlow := vocalFlowScore(a, b)
 	if hasBothStems && typeAllowed(allowedTypes, StemBlend) {
 		trType = StemBlend
 		switch {
-		case clash > 0.25:
+		case clash > 0.25 || (hasFlow && flow < 0.45 && clash > 0.18):
 			stemMode = "vocal_mute"
 			clash *= 0.2 // stem muting resolves most vocal clashes cleanly
 		case bInVoc >= 0.35 && aOutVoc < 0.35:
@@ -545,6 +561,11 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		}
 	}
 
+	clashWeight := 0.20
+	if hasFlow && flow >= 0.72 {
+		// Locked rap/vocal cadences (e.g. Aura Poppins -> Rhino Ket) ride cleanly together across a blend.
+		clashWeight = 0.12
+	}
 	return Transition{
 		Type:         trType,
 		OutStart:     outStart,
@@ -560,7 +581,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		ReturnBars:   retBars,
 		StemMode:     stemMode,
 		DuckDepth:    duckDepth,
-	}, 1 - off/MaxRateChange, clash * 0.20
+	}, 1 - off/MaxRateChange, clash * clashWeight
 }
 
 // planNonBlend selects among Cut, Reverb wash, and Echo-out when two steady-beat tracks are > ±8% apart in BPM
@@ -1025,6 +1046,63 @@ func cosine(a, b []float64) float64 {
 		return 0
 	}
 	return dot / math.Sqrt(na*nb)
+}
+
+func pearson(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var ma, mb float64
+	for i := range a {
+		ma += a[i]
+		mb += b[i]
+	}
+	n := float64(len(a))
+	ma /= n
+	mb /= n
+	var dot, na, nb float64
+	for i := range a {
+		da := a[i] - ma
+		db := b[i] - mb
+		dot += da * db
+		na += da * da
+		nb += db * db
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(na*nb)
+}
+
+// vocalFlowScore measures rhythmic vocal cadence compatibility (0..1) between A's outgoing flow and B's
+// incoming flow using mean-centered bar-accent correlation, exact/half/double-time syllable-rate fit,
+// and straight-vs-triplet feel similarity. Returns (0, false) when either track lacks vocal cadence data.
+func vocalFlowScore(a, b *Analysis) (float64, bool) {
+	if a.VocalCadence == nil || b.VocalCadence == nil {
+		return 0, false
+	}
+	aGrid := a.VocalCadence.OutroGrid
+	if len(aGrid) == 0 {
+		aGrid = a.VocalCadence.FullGrid
+	}
+	bGrid := b.VocalCadence.IntroGrid
+	if len(bGrid) == 0 {
+		bGrid = b.VocalCadence.FullGrid
+	}
+	if len(aGrid) == 0 || len(aGrid) != len(bGrid) {
+		return 0, false
+	}
+	accentFit := clamp01(0.5 + 0.5*pearson(aGrid, bGrid))
+	ra, rb := a.VocalCadence.SyllablesPerBeat, b.VocalCadence.SyllablesPerBeat
+	rateFit := 0.7
+	if ra > 0 && rb > 0 {
+		r1 := math.Exp(-math.Abs(ra-rb) / 1.5)
+		r2 := 0.85 * math.Exp(-math.Abs(ra-2*rb)/1.5)
+		r3 := 0.85 * math.Exp(-math.Abs(2*ra-rb)/1.5)
+		rateFit = math.Max(r1, math.Max(r2, r3))
+	}
+	feelFit := clamp01(1.0 - math.Abs(a.VocalCadence.TripletShare-b.VocalCadence.TripletShare))
+	return clamp01(0.50*accentFit + 0.35*rateFit + 0.15*feelFit), true
 }
 
 func songName(a *Analysis) string {

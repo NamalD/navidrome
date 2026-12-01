@@ -559,4 +559,57 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		pen := moodWhiplashPenalty(map[string]*Analysis{"c": chill, "a": agg}, "c", nil, agg)
 		Expect(pen).To(BeNumerically(">", 0.25))
 	})
+
+	It("rewards matching vocal cadence/flow and penalizes clashing off-beat vocal rhythms", func() {
+		onBeat := []float64{0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0}
+		offBeat := []float64{0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4}
+
+		a := songWithEnergy("RapA", 130, 64, cMajor, 0, 50, -9)
+		a.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			a.BarVocalRatio[i] = 0.65
+		}
+		a.VocalCadence = &VocalCadence{
+			OutroGrid:        onBeat,
+			FullGrid:         onBeat,
+			SyllablesPerBeat: 2.4,
+			TripletShare:     0.20,
+			VocalBars:        48,
+		}
+
+		matched := songWithEnergy("RapMatched", 130, 64, cMajor, 0, 50, -9)
+		matched.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			matched.BarVocalRatio[i] = 0.65
+		}
+		matched.VocalCadence = &VocalCadence{
+			IntroGrid:        onBeat,
+			FullGrid:         onBeat,
+			SyllablesPerBeat: 2.2,
+			TripletShare:     0.25,
+			VocalBars:        52,
+		}
+
+		clashing := songWithEnergy("RapClashing", 130, 64, cMajor, 0, 50, -9)
+		clashing.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			clashing.BarVocalRatio[i] = 0.65
+		}
+		clashing.VocalCadence = &VocalCadence{
+			IntroGrid:        offBeat,
+			FullGrid:         offBeat,
+			SyllablesPerBeat: 0.7,
+			TripletShare:     0.85,
+			VocalBars:        52,
+		}
+
+		pMatch, err := PlanTo(map[string]*Analysis{"a": a, "b": matched}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		pClash, err := PlanTo(map[string]*Analysis{"a": a, "b": clashing}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(pMatch.Score.VocalFlow).To(BeNumerically(">", 0.85))
+		Expect(pClash.Score.VocalFlow).To(BeNumerically("<", 0.30))
+		Expect(pMatch.Score.Total).To(BeNumerically(">", pClash.Score.Total+0.08))
+	})
 })
