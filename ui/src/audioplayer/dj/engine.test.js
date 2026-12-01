@@ -433,4 +433,32 @@ describe('DjEngine', () => {
     await h.at(t0 + 20)
     expect(h.engine.currentKey).toBe('b')
   })
+
+  it('keeps the outgoing sweep filter bypassed before a fade starts when switching to lowpass', async () => {
+    const h = setup()
+    await startA(h)
+    const t0 = h.engine.current.segment.t0
+    const fadePlan = {
+      from: 'a',
+      songId: 'b',
+      transition: {
+        type: 'fade',
+        outStart: 16,
+        outEnd: 20,
+        inStart: 0,
+        rate: 1,
+        semitones: 0,
+      },
+    }
+    h.engine.setNext(track('b', { plan: fadePlan }))
+    await h.at(t0 + 12)
+    expect(h.engine.mix.timeline.type).toBe('fade')
+    expect(h.engine.current.sweep.type).toBe('lowpass')
+    // Switching sweep from highpass (20 Hz) to lowpass before outStart must set the cutoff
+    // to 20 kHz immediately so the outgoing track is not silenced until outStart.
+    const events = h.engine.current.sweep.frequency.events
+    expect(events[0]).toEqual(['set', 20000, t0 + 12])
+    expect(events[1]).toEqual(['set', 20000, t0 + 16])
+    expect(events[2]).toEqual(['ramp', 3200, t0 + 20])
+  })
 })

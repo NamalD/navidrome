@@ -1,5 +1,11 @@
 import { Deck } from './deck'
-import { applyExpLane, applyLane, transitionTimeline } from './timeline'
+import {
+  FILTER_BYPASS_HPF,
+  FILTER_BYPASS_LPF,
+  applyExpLane,
+  applyLane,
+  transitionTimeline,
+} from './timeline'
 import { beatWarp } from './warp'
 
 // Mixes songs into one another like a DJ, through the Web Audio API: two decks (deck.js), each a
@@ -628,6 +634,13 @@ export class DjEngine {
   applyDeckStrip(targetDeck, lanes) {
     if (!lanes) return
     if (lanes.sweepType && targetDeck.sweep) {
+      if (targetDeck.sweep.type !== lanes.sweepType) {
+        const now = this.ctx.currentTime
+        const bypass =
+          lanes.sweepType === 'lowpass' ? FILTER_BYPASS_LPF : FILTER_BYPASS_HPF
+        targetDeck.sweep.frequency.cancelScheduledValues(now)
+        targetDeck.sweep.frequency.setValueAtTime(bypass, now)
+      }
       targetDeck.sweep.type = lanes.sweepType
     }
     if (lanes.sweepQ !== undefined && targetDeck.sweep?.Q) {
