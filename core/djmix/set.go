@@ -10,25 +10,26 @@ import (
 
 const (
 	defaultSetCount = 4
-	maxSetCount     = 10
+	MaxSetCount     = 16 // deepest set PlanSet plans in one request
 	beamWidth       = 8
 	beamBranch      = 12
 )
 
 // SetRequest asks the planner to compose the next Count tracks ahead using beam-search lookahead
-// along an oscillating energy wave.
+// along an oscillating energy wave, or along Trajectory when one is given.
 type SetRequest struct {
 	Current        string
 	Rate           float64
 	Semitones      int
-	Count          int                   // tracks to plan ahead (default 4, max 10)
-	Step           int                   // position in the ongoing set, used to phase the energy wave
+	Count          int                   // tracks to plan ahead (default 4, max 16)
+	Step           int                   // set step of Current, used to phase the energy wave and the trajectory
 	Exclude        []string              // songs not to pick
 	History        []string              // songs played before Current (latest last)
 	LastTransition string                // transition type that brought us into Current
 	AllowedTypes   []string              // optional allowlist of transition types (empty = all allowed)
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
+	Trajectory     *Trajectory           // optional mood walk / energy curve to follow instead of the wave
 }
 
 // SetPlan is a multi-track rolling plan: Tracks[0] leaves Current, Tracks[1] leaves Tracks[0], etc.
@@ -49,6 +50,9 @@ func waveEnergy(seedEnergy float64, step int) float64 {
 // PlanSet runs a beam search of depth req.Count over user-visible analysed tracks, scoring each step on
 // similarity, tempo, directional Camelot harmony, energy wave alignment, vocal cleanliness, artist/album spacing,
 // and transition variety. Picks weighted-randomly among the top 3 complete beams so repeated seeds still vary.
+// With req.Trajectory, the step's trajectory target replaces the wave: candidates score on closeness to it
+// (trajectoryFit, weighted above the wave's energy fit) and lose score for moving backwards along it or leaping
+// ahead (trajectoryStepPenalty).
 func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed func(id string) bool) (*SetPlan, error) {
 	start := lib[req.Current]
 	if start == nil {
@@ -58,8 +62,8 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	if count <= 0 {
 		count = defaultSetCount
 	}
-	if count > maxSetCount {
-		count = maxSetCount
+	if count > MaxSetCount {
+		count = MaxSetCount
 	}
 	if req.Rate <= 0 {
 		req.Rate = 1
@@ -122,8 +126,17 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 		names:    baseNames,
 	}}
 
+	traj := req.Trajectory
 	for d := 0; d < count; d++ {
-		targetE := waveEnergy(seedEnergy, req.Step+d+1)
+		step := req.Step + d + 1
+		targetE := waveEnergy(seedEnergy, step)
+		var target, prevTarget Point
+		if traj != nil {
+			target, prevTarget = traj.At(step), traj.At(step-1)
+			if target.Set[dimEnergy] {
+				targetE = target.V[dimEnergy]
+			}
+		}
 		var nextBeams []beam
 		for _, bm := range beams {
 			a := lib[bm.curID]
@@ -132,11 +145,14 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 			}
 			energyDelta := targetE - a.trackEnergy()
 			centroid := sessionSound(lib, a, bm.history)
+			curPoint := a.point()
 
 			type cand struct {
-				id  string
-				b   *Analysis
-				sim float64
+				id    string
+				b     *Analysis
+				sim   float64
+				point Point
+				along float64
 			}
 			cands := make([]cand, 0, len(pool))
 			for _, id := range pool {
@@ -147,7 +163,30 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				if b == nil || bm.names[songName(b)] {
 					continue
 				}
-				cands = append(cands, cand{id: id, b: b, sim: cosine(centroid, b.Embedding)})
+				c := cand{id: id, b: b, sim: cosine(centroid, b.Embedding)}
+				if traj != nil {
+					c.point = b.point()
+					c.along, _ = trajectoryAlong(curPoint, c.point, prevTarget, target)
+				}
+				cands = append(cands, c)
+			}
+			if traj != nil {
+				// Keep the walk monotonic: drop candidates that step back along it while enough others don't.
+				forward := 0
+				for _, c := range cands {
+					if c.along >= 0 {
+						forward++
+					}
+				}
+				if forward >= minForward {
+					kept := cands[:0]
+					for _, c := range cands {
+						if c.along >= 0 {
+							kept = append(kept, c)
+						}
+					}
+					cands = kept
+				}
 			}
 			if len(cands) == 0 {
 				continue
@@ -192,16 +231,31 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				}
 
 				p.Score.Novelty = novAdj
-				p.Score.Total = clamp01(
-					0.38*p.Score.Similarity +
-						0.25*p.Score.Tempo +
-						0.22*p.Score.Key +
-						0.15*eFit +
-						novAdj -
-						spacingPen -
-						moodPen -
-						varPen,
-				)
+				if traj == nil {
+					p.Score.Total = clamp01(
+						0.38*p.Score.Similarity +
+							0.25*p.Score.Tempo +
+							0.22*p.Score.Key +
+							0.15*eFit +
+							novAdj -
+							spacingPen -
+							moodPen -
+							varPen,
+					)
+				} else {
+					candPoint := c.point
+					p.Score.Total = clamp01(
+						0.28*p.Score.Similarity +
+							0.20*p.Score.Tempo +
+							0.17*p.Score.Key +
+							0.35*trajectoryFit(candPoint, target) +
+							novAdj -
+							spacingPen -
+							moodPen -
+							varPen -
+							trajectoryStepPenalty(curPoint, candPoint, prevTarget, target),
+					)
+				}
 				stepPlans = append(stepPlans, p)
 			}
 

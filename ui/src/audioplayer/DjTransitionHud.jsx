@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { RiDiscLine, RiMusic2Line } from 'react-icons/ri'
 import { formatTransitionSummary, getDjMixProgress } from './djTransitionUtils'
 import DjMoodEditor from './DjMoodEditor'
+import DjWalkPicker from './DjWalkPicker'
 
 const useStyles = makeStyles(
   (theme) => {
@@ -310,6 +311,15 @@ const DjTransitionHud = ({
           moodInfo={djStatus.moodForTrack(currentItem.trackId)}
           onUpdateMood={djStatus.updateTrackMood}
           maxVisible={2}
+        />
+      )}
+
+      {!isMixing && djStatus?.chooseWalk && (
+        <DjWalkPicker
+          walk={djStatus.walk}
+          walkStep={djStatus.walkStep}
+          onChoose={djStatus.chooseWalk}
+          disabled={!djStatus.canWalk}
         />
       )}
     </div>

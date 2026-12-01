@@ -211,6 +211,24 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(json.Unmarshal(w.Body.Bytes(), &setResp)).To(Succeed())
 		Expect(setResp.Tracks).To(HaveLen(3))
 
+		// Mood walk: a preset steering the set from the song it began on.
+		set := func(query string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/set?"+query, &bytes.Buffer{}, userToken))
+			return w
+		}
+		w = set("current=s1&count=3&walk=build&walkOrigin=s1&walkStart=0&walkLength=12")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		Expect(json.Unmarshal(w.Body.Bytes(), &setResp)).To(Succeed())
+		Expect(setResp.Tracks).To(HaveLen(3))
+		Expect(set("current=s1&count=16&walk=arc").Code).To(Equal(http.StatusOK)) // 16 ahead allowed
+		Expect(set("current=s1&count=17").Code).To(Equal(http.StatusBadRequest))
+		Expect(set("current=s1&walk=sideways").Code).To(Equal(http.StatusBadRequest))
+		Expect(set("current=s1&walk=build&walkLength=1").Code).To(Equal(http.StatusBadRequest))
+		Expect(set("current=s1&walk=build&walkLength=17").Code).To(Equal(http.StatusBadRequest))
+		Expect(set("current=s1&walk=build&walkStart=-1").Code).To(Equal(http.StatusBadRequest))
+		Expect(set("current=s1&walk=build&walkOrigin=song-1").Code).To(Equal(http.StatusNotFound))
+
 		// Smart DJ Order sequence
 		body := bytes.NewBufferString(`{"trackIds":["s1","s3","s2","s4"],"currentId":"s1"}`)
 		w = httptest.NewRecorder()

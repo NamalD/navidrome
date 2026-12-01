@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,6 +62,7 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 //	GET  /dj/analysis/{id}
 //	GET  /dj/next?current=<id>&rate=<rate>&semitones=<n>&exclude=<id>...&history=<id>...[&next=<id>][&lastTransition=<t>]
 //	GET  /dj/set?current=<id>&count=<n>&rate=<rate>&semitones=<n>&step=<n>&exclude=<id>...&history=<id>...
+//	     [&walk=<preset>&walkOrigin=<id>&walkStart=<n>&walkLength=<n>]
 //	POST /dj/sequence
 //	GET  /dj/stems/{id}/{part}
 func (api *Router) addDJAnalysisRoute(r chi.Router) {
@@ -203,7 +205,7 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := q.Get("count"); v != "" {
 		count, err := strconv.Atoi(v)
-		if err != nil || count < 1 || count > 10 {
+		if err != nil || count < 1 || count > djmix.MaxSetCount {
 			http.Error(w, "bad count", http.StatusBadRequest)
 			return
 		}
@@ -222,6 +224,14 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 		log.Error(ctx, "Error loading DJ analyses", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
+	}
+	if walk := q.Get("walk"); walk != "" {
+		traj, status, msg := djTrajectory(songs, walk, q)
+		if traj == nil {
+			http.Error(w, msg, status)
+			return
+		}
+		req.Trajectory = traj
 	}
 	allowed, stats := api.djUserLibrary(ctx, songs)
 	req.Stats = stats
@@ -318,6 +328,42 @@ func (api *Router) postDJSequence(w http.ResponseWriter, r *http.Request) {
 		appendDJLog(entries...)
 	}
 	writeJSON(w, r, res)
+}
+
+// djTrajectory builds the mood walk a /dj/set request names: the walk preset (djmix.Walk*), the song it began
+// from (walkOrigin, defaulting to current), the set step of that song (walkStart, default 0) and the number of
+// steps it takes (walkLength, 2..djmix.MaxSetCount, default 8). On a bad request it returns nil with the HTTP
+// status and message to answer with.
+func djTrajectory(songs map[string]*djmix.Analysis, walk string, q url.Values) (*djmix.Trajectory, int, string) {
+	origin := q.Get("walkOrigin")
+	if origin == "" {
+		origin = q.Get("current")
+	}
+	start, length := 0, 8
+	if v := q.Get("walkStart"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return nil, http.StatusBadRequest, "bad walkStart"
+		}
+		start = n
+	}
+	if v := q.Get("walkLength"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 2 || n > djmix.MaxSetCount {
+			return nil, http.StatusBadRequest, "bad walkLength"
+		}
+		length = n
+	}
+	traj, err := djmix.NewTrajectory(walk, songs[origin], start, length)
+	switch {
+	case errors.Is(err, djmix.ErrUnknownWalk):
+		return nil, http.StatusBadRequest, "bad walk"
+	case errors.Is(err, djmix.ErrNotAnalysed):
+		return nil, http.StatusNotFound, "The song the walk started from has not been analysed"
+	case err != nil:
+		return nil, http.StatusInternalServerError, "Internal server error"
+	}
+	return traj, 0, ""
 }
 
 func writePlanErrorOrJSON(w http.ResponseWriter, r *http.Request, payload any, err error) {
@@ -534,14 +580,14 @@ func (api *Router) putDJMood(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Reset bool         `json:"reset"`
-		Mood  *djmix.Mood  `json:"mood"`
-		Sad        *float64 `json:"sad"`
-		Happy      *float64 `json:"happy"`
-		Relaxed    *float64 `json:"relaxed"`
-		Aggressive *float64 `json:"aggressive"`
-		Party      *float64 `json:"party"`
-		Danceable  *float64 `json:"danceable"`
+		Reset      bool        `json:"reset"`
+		Mood       *djmix.Mood `json:"mood"`
+		Sad        *float64    `json:"sad"`
+		Happy      *float64    `json:"happy"`
+		Relaxed    *float64    `json:"relaxed"`
+		Aggressive *float64    `json:"aggressive"`
+		Party      *float64    `json:"party"`
+		Danceable  *float64    `json:"danceable"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		http.Error(w, "Invalid JSON body", http.StatusBadRequest)

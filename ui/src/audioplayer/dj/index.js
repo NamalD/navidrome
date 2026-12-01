@@ -18,8 +18,15 @@ import { addTracks, setDjMode, setTrack, syncQueue } from '../../actions'
 import { processSongsForPlayback } from '../../common/playbackActions'
 import { fetchContinuation } from '../useEndlessPlay'
 import { getEffectiveMood } from '../djMoodUtils'
-
-const LOOKAHEAD_TARGET = 3 // keep 3 planned tracks ahead in endless DJ mode
+import {
+  DEFAULT_LOOKAHEAD,
+  MAX_LOOKAHEAD,
+  createWalk,
+  dropAutoAdded,
+  lookaheadTarget,
+  walkParams,
+  walkProgress,
+} from './walk'
 
 export const isDjSupported = () =>
   isGaplessSupported() && typeof window.AudioWorkletNode === 'function'
@@ -130,16 +137,17 @@ export const fetchPlan = async ({
   }
 }
 
-// Plans `count` upcoming tracks via multi-step beam search along the energy wave.
+// Plans `count` upcoming tracks via multi-step beam search along the energy wave, or along `walk` (see walk.js).
 export const fetchSet = async ({
   current,
-  count = LOOKAHEAD_TARGET,
+  count = DEFAULT_LOOKAHEAD,
   rate = 1,
   semitones = 0,
   step = 0,
   exclude = [],
   history = [],
   lastTransition = '',
+  walk = null,
 }) => {
   const params = new URLSearchParams({
     current,
@@ -147,6 +155,7 @@ export const fetchSet = async ({
     rate: String(rate),
     semitones: String(semitones),
     step: String(step),
+    ...walkParams(walk),
   })
   if (exclude.length) params.set('exclude', exclude.join(','))
   if (history.length) params.set('history', history.slice(-6).join(','))
@@ -204,7 +213,8 @@ export const startDjMix = (dispatch, record) => {
 }
 
 // While `enabled`, songs play through the DJ mixer (engine.js) behind the player's <audio> element.
-// In endless mode it keeps a rolling 3-track lookahead via GET /api/dj/set; for user-queued tracks it plans
+// In endless mode it keeps a rolling 3-track lookahead via GET /api/dj/set (the rest of the walk, up to 16 tracks,
+// while a mood walk chosen with `chooseWalk` is under way); for user-queued tracks it plans
 // transitions cleanly and exposes `smartOrderQueue` (POST /api/dj/sequence) for one-click Smart DJ Order.
 export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const dispatch = useDispatch()
@@ -215,6 +225,13 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const picking = useRef(new Set())
   const autoExtended = useRef(false)
   const lastTransition = useRef('')
+  // Song IDs the DJ queued itself, so a new walk can replace the ones not yet played.
+  const autoAddedIds = useRef(new Set())
+  // The mood walk under way (walk.js), mirrored in a ref for the planning effect. walkGen counts walk changes
+  // so set requests made for an earlier walk are dropped when they answer.
+  const [walk, setWalk] = useState(null)
+  const walkRef = useRef(null)
+  const walkGen = useRef(0)
   const [plansVersion, setPlansVersion] = useState(0)
   const [moodVersion, setMoodVersion] = useState(0)
   const [sequencing, setSequencing] = useState(false)
@@ -408,21 +425,27 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       engine.setNext(null)
     }
 
-    // Endless DJ rolling lookahead: when queue reaches the end (or an auto-extended queue drops below
-    // LOOKAHEAD_TARGET upcoming songs), plan the next batch via GET /api/dj/set.
+    // Endless DJ rolling lookahead: when queue reaches the end (or an auto-extended queue drops below the
+    // lookahead target: 3 songs, or the rest of a mood walk), plan the next batch via GET /api/dj/set.
     const { mode } = ps
     if (mode === 'singleLoop' || mode === 'shufflePlay') return
+    const currentWalk = walkRef.current
+    const target = lookaheadTarget(currentWalk, index)
     const needsBatch =
-      !nextId || (autoExtended.current && remainingAhead < LOOKAHEAD_TARGET)
+      !nextId || (autoExtended.current && remainingAhead < target)
     if (!needsBatch) return
 
+    const gen = walkGen.current
     const anchorItem = ps.queue[ps.queue.length - 1]
-    const anchorKey = `${anchorItem?.uuid || current?.uuid}:${remainingAhead}`
+    const anchorKey = `${gen}:${anchorItem?.uuid || current?.uuid}:${remainingAhead}`
     if (!anchorItem?.trackId || picking.current.has(anchorKey)) return
     picking.current.add(anchorKey)
     if (!nextId) setPickingUuid(ps.current?.uuid || null)
 
-    const countNeeded = Math.max(1, LOOKAHEAD_TARGET - remainingAhead)
+    const countNeeded = Math.min(
+      MAX_LOOKAHEAD,
+      Math.max(1, target - remainingAhead),
+    )
     const tailHistory = ps.queue
       .slice(0, Math.max(0, ps.queue.length - 1))
       .map((i) => i.trackId)
@@ -436,8 +459,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       exclude: ps.queue.map((i) => i.trackId),
       history: tailHistory,
       lastTransition: lastTransition.current,
+      walk: currentWalk,
     })
       .then(async (tracks) => {
+        if (gen !== walkGen.current) return // planned for a walk since replaced
         if (tracks && tracks.length > 0) {
           const songs = await Promise.all(
             tracks.map((p) => fetchSong(p.songId).catch(() => null)),
@@ -451,8 +476,13 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
             plans.current.set(planKey(prevId, p.songId), p)
             prevId = p.songId
           }
-          if (validSongs.length > 0 && mounted.current) {
+          if (
+            validSongs.length > 0 &&
+            mounted.current &&
+            gen === walkGen.current
+          ) {
             autoExtended.current = true
+            validSongs.forEach((s) => autoAddedIds.current.add(s.id))
             const { songData, ids } = processSongsForPlayback(validSongs)
             dispatch(addTracks(songData, ids))
             setPlansVersion((v) => v + 1)
@@ -462,7 +492,8 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
         // Fallback when playing song isn't analysed (or nothing fits): pick 1 similar song.
         if (!nextId) {
           const [song] = await fetchContinuation(currentId, request.exclude, 1)
-          if (!song || !mounted.current) return
+          if (!song || !mounted.current || gen !== walkGen.current) return
+          autoAddedIds.current.add(song.id)
           const { songData, ids } = processSongsForPlayback([song])
           dispatch(addTracks(songData, ids))
         }
@@ -546,6 +577,52 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     }
   }, [dispatch, sequencing])
 
+  // Sets the direction the set follows from now on: a walk preset (walk.js WALK_PRESETS) over `length` tracks,
+  // or '' for the default energy wave. Songs the DJ queued but hasn't played are removed and re-planned along
+  // the new direction; songs the listener queued stay. While a mix into the next song is under way, that song
+  // stays too and the walk starts from it.
+  const chooseWalk = useCallback(
+    (preset, length) => {
+      const ps = latest.current
+      const index = ps.queue.findIndex((i) => i.uuid === ps.current?.uuid)
+      if (index < 0 || !ps.current?.trackId) return
+      const keepThrough = engineRef.current?.mixing ? index + 1 : index
+      const originItem = ps.queue[keepThrough] || ps.current
+      const nextWalk = createWalk({
+        preset,
+        length,
+        origin: originItem.trackId,
+        start: keepThrough,
+      })
+      walkGen.current += 1
+      walkRef.current = nextWalk
+      setWalk(nextWalk)
+      const queue = dropAutoAdded(ps.queue, keepThrough, autoAddedIds.current)
+      if (queue.length !== ps.queue.length) {
+        dispatch(syncQueue(ps.current, queue))
+      }
+      autoExtended.current = true
+      setPlansVersion((v) => v + 1)
+    },
+    [dispatch],
+  )
+
+  const currentIndex = (playerState.queue || []).findIndex(
+    (i) => i.uuid === current?.uuid,
+  )
+  const walkStep = walkProgress(walk, currentIndex)
+
+  // A walk ends when DJ mode turns off or the queue no longer holds its starting song where it began (a new
+  // queue was played, or songs before it were removed).
+  const walkOriginAt = walk ? playerState.queue?.[walk.start]?.trackId : null
+  useEffect(() => {
+    if (!walkRef.current) return
+    if (active && walkOriginAt === walkRef.current.origin) return
+    walkGen.current += 1
+    walkRef.current = null
+    setWalk(null)
+  }, [active, walkOriginAt])
+
   const planForPair = useCallback(
     (fromId, toId) => {
       if (!fromId || !toId || plansVersion < 0) return null
@@ -616,6 +693,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       smartOrderQueue,
       moodForTrack,
       updateTrackMood,
+      walk,
+      walkStep,
+      chooseWalk,
+      canWalk: Boolean(active && currentAnalysed),
     }),
     [
       enabled,
@@ -629,6 +710,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       smartOrderQueue,
       moodForTrack,
       updateTrackMood,
+      walk,
+      walkStep,
+      chooseWalk,
+      currentAnalysed,
     ],
   )
 }

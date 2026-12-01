@@ -8,8 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"slices"
+	"sort"
+	"sync/atomic"
 )
 
 // Section labels a phrase span of a song (populated by schema 2+ analyses).
@@ -73,6 +74,31 @@ type Analysis struct {
 		Title  string `json:"title"`
 		Album  string `json:"album"`
 	} `json:"source"`
+
+	// derived caches values computed from the fields above (see stats). Set planning reads them thousands of
+	// times per request; the Library shares one Analysis between requests, hence the atomic pointer. Callers that
+	// change the fields above after planning must not reuse the Analysis.
+	derived atomic.Pointer[derivedStats]
+}
+
+// derivedStats holds per-song values that depend only on the analysis document.
+type derivedStats struct {
+	medianBand  [4]float64
+	beatsPerBar int
+}
+
+// stats returns the cached derived values, computing them on first use. Two goroutines racing here compute
+// the same values, so either store wins.
+func (a *Analysis) stats() *derivedStats {
+	if d := a.derived.Load(); d != nil {
+		return d
+	}
+	d := &derivedStats{beatsPerBar: a.computeBeatsPerBar()}
+	for band := range d.medianBand {
+		d.medianBand[band] = a.computeMedianBand(band)
+	}
+	a.derived.Store(d)
+	return d
 }
 
 // Key is a musical key: a pitch class (0 = C) and mode.
@@ -152,7 +178,9 @@ func (a *Analysis) beatmatchable() bool {
 
 // beatsPerBar returns the track's meter (beats per bar): explicit BeatsPerBar if valid and consistent,
 // otherwise inferred from non-splintered beat counts between consecutive downbeats (snapped to 3, 4 or 6; default 4).
-func (a *Analysis) beatsPerBar() int {
+func (a *Analysis) beatsPerBar() int { return a.stats().beatsPerBar }
+
+func (a *Analysis) computeBeatsPerBar() int {
 	if len(a.Downbeats) >= 16 && len(a.Beats) >= 32 && a.BPM > 0 {
 		// Check whether an explicit BeatsPerBar==3 was actually caused by splintered downbeats on a 4/4 track:
 		// count genuine bar intervals (ignoring 1-beat/2-beat splinters) and prefer 4 unless 3 clearly dominates.
@@ -341,7 +369,10 @@ func tempoEnergy(bpm float64) float64 {
 	return clamp01((bpm - 75.0) / 75.0)
 }
 
-func (a *Analysis) medianBand(band int) float64 {
+// medianBand returns the median dB of one bar_energy_db band (0 low, 1 mid, 2 high, 3 full), or -20 without data.
+func (a *Analysis) medianBand(band int) float64 { return a.stats().medianBand[band] }
+
+func (a *Analysis) computeMedianBand(band int) float64 {
 	if len(a.BarEnergy) == 0 {
 		return -20
 	}
