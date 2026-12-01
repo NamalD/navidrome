@@ -54,9 +54,91 @@ describe('coverColor', () => {
 
     expect(darkTokens.accent).toMatch(/^rgb\(/)
     expect(darkTokens.accentRgb).toMatch(/^\d+, \d+, \d+$/)
+    expect(darkTokens.backdropPrimaryRgb).toMatch(/^\d+, \d+, \d+$/)
+    expect(darkTokens.backdropSecondaryRgb).toMatch(/^\d+, \d+, \d+$/)
     expect(['#111318', '#ffffff']).toContain(darkTokens.accentContrastText)
 
     expect(lightTokens.accent).toMatch(/^rgb\(/)
     expect(lightTokens.accent).not.toBe(darkTokens.accent)
+    expect(lightTokens.backdropPrimaryRgb).not.toBe(
+      darkTokens.backdropPrimaryRgb,
+    )
+  })
+
+  it('tames high-luminance neon covers like brat green (#8ACE00) for calm backdrops', () => {
+    const parseRgb = (triplet) => {
+      const [r, g, b] = triplet.split(',').map((n) => Number(n.trim()))
+      return { r, g, b }
+    }
+    const relLum = ({ r, g, b }) => {
+      const lin = (c) => {
+        const s = c / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    // Charli xcx - brat (#8ACE00): 100% saturated chartreuse green
+    const bratRaw = extractPaletteFromPixels(solidPixels(138, 206, 0))
+    const bratDark = resolveThemePalette(bratRaw, true)
+    const bratLight = resolveThemePalette(bratRaw, false)
+
+    const darkBg = parseRgb(bratDark.backdropPrimaryRgb)
+    const darkHsl = rgbToHsl(darkBg.r, darkBg.g, darkBg.b)
+    // Still recognisably green-chartreuse, but desaturated and deep (never neon)
+    expect(darkBg.g).toBeGreaterThan(darkBg.r)
+    expect(darkBg.g).toBeGreaterThan(darkBg.b)
+    expect(darkHsl.s).toBeLessThanOrEqual(0.42)
+    expect(relLum(darkBg)).toBeLessThan(0.14)
+    expect(
+      Math.max(darkBg.r, darkBg.g, darkBg.b) -
+        Math.min(darkBg.r, darkBg.g, darkBg.b),
+    ).toBeLessThanOrEqual(76)
+
+    const lightBg = parseRgb(bratLight.backdropPrimaryRgb)
+    const lightHsl = rgbToHsl(lightBg.r, lightBg.g, lightBg.b)
+    expect(lightBg.g).toBeGreaterThan(lightBg.r)
+    expect(lightBg.g).toBeGreaterThan(lightBg.b)
+    expect(lightHsl.s).toBeLessThanOrEqual(0.36)
+    expect(
+      Math.max(lightBg.r, lightBg.g, lightBg.b) -
+        Math.min(lightBg.r, lightBg.g, lightBg.b),
+    ).toBeLessThanOrEqual(56)
+  })
+
+  it('keeps backdrop perceptual luminance balanced across vivid hues', () => {
+    const parseRgb = (triplet) => {
+      const [r, g, b] = triplet.split(',').map((n) => Number(n.trim()))
+      return { r, g, b }
+    }
+    const relLum = ({ r, g, b }) => {
+      const lin = (c) => {
+        const s = c / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    const vividCovers = [
+      [138, 206, 0], // brat lime
+      [245, 208, 0], // bright yellow
+      [255, 0, 204], // neon magenta
+      [0, 240, 255], // electric cyan
+      [30, 80, 210], // royal blue
+      [200, 30, 43], // crimson red
+    ]
+
+    for (const [r, g, b] of vividCovers) {
+      const raw = extractPaletteFromPixels(solidPixels(r, g, b))
+      const darkBg = parseRgb(resolveThemePalette(raw, true).backdropPrimaryRgb)
+      const lightBg = parseRgb(
+        resolveThemePalette(raw, false).backdropPrimaryRgb,
+      )
+
+      expect(relLum(darkBg)).toBeGreaterThan(0.08)
+      expect(relLum(darkBg)).toBeLessThan(0.16)
+      expect(relLum(lightBg)).toBeGreaterThan(0.42)
+      expect(relLum(lightBg)).toBeLessThan(0.56)
+    }
   })
 })

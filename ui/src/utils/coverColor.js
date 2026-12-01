@@ -1,6 +1,7 @@
 const MAX_CACHE_ENTRIES = 100
 const SAMPLE_SIZE = 24
 const paletteCache = new Map()
+const inFlightExtractions = new Map()
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
@@ -141,21 +142,58 @@ export const extractPaletteFromPixels = (data) => {
 }
 
 /**
+ * Normalizes a swatch into a calm, perceptually balanced RGB color suitable
+ * for large full-viewport ambient backdrops. High-luminance neon hues (such as
+ * chartreuse / lime green around 80 deg) receive extra chroma damping and
+ * Rec.709 luminance normalization so they read as atmospheric rather than loud.
+ */
+const tameBackdropColor = (hsl, isDark) => {
+  const limeProximity = Math.max(0, 1 - hueDistance(hsl.h, 82) / 52)
+  const compressedSat = hsl.s / (1 + hsl.s * 0.75)
+  const maxSat = (isDark ? 0.5 : 0.44) - limeProximity * 0.14
+  const minSat = isDark ? 0.2 : 0.18
+  let s = clamp(compressedSat, minSat, maxSat)
+
+  const targetLum = isDark
+    ? 0.13 - limeProximity * 0.028
+    : 0.48 + limeProximity * 0.03
+
+  const solveLightness = (sat) => {
+    let lo = isDark ? 0.14 : 0.42
+    let hi = isDark ? 0.54 : 0.82
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2
+      if (relativeLuminance(hslToRgb(hsl.h, sat, mid)) < targetLum) lo = mid
+      else hi = mid
+    }
+    return (lo + hi) / 2
+  }
+
+  let rgb = hslToRgb(hsl.h, s, solveLightness(s))
+  const maxSpread =
+    (isDark ? 96 : 64) - Math.round(limeProximity * (isDark ? 24 : 14))
+  const spread = Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b)
+  if (spread > maxSpread) {
+    s = clamp(s * (maxSpread / spread), minSat * 0.75, maxSat)
+    rgb = hslToRgb(hsl.h, s, solveLightness(s))
+  }
+
+  return rgb
+}
+
+/**
  * Adapts a raw extracted swatch pair into theme-safe, high-contrast CSS tokens.
  */
 export const resolveThemePalette = (rawPalette, isDark = true) => {
   if (!rawPalette?.primary) return null
 
+  const secondarySource = rawPalette.secondary || rawPalette.primary
   const pHsl = rgbToHsl(
     rawPalette.primary.r,
     rawPalette.primary.g,
     rawPalette.primary.b,
   )
-  const sHsl = rgbToHsl(
-    rawPalette.secondary.r,
-    rawPalette.secondary.g,
-    rawPalette.secondary.b,
-  )
+  const sHsl = rgbToHsl(secondarySource.r, secondarySource.g, secondarySource.b)
 
   const accentRgbObj = hslToRgb(
     pHsl.h,
@@ -175,10 +213,15 @@ export const resolveThemePalette = (rawPalette, isDark = true) => {
     clamp(sHsl.l, isDark ? 0.36 : 0.5, isDark ? 0.54 : 0.66),
   )
 
+  const backdropPrimaryObj = tameBackdropColor(pHsl, isDark)
+  const backdropSecondaryObj = tameBackdropColor(sHsl, isDark)
+
   const accent = `rgb(${accentRgbObj.r}, ${accentRgbObj.g}, ${accentRgbObj.b})`
   const accentRgb = `${accentRgbObj.r}, ${accentRgbObj.g}, ${accentRgbObj.b}`
   const glowRgb = `${glowRgbObj.r}, ${glowRgbObj.g}, ${glowRgbObj.b}`
   const secondaryRgb = `${secondaryRgbObj.r}, ${secondaryRgbObj.g}, ${secondaryRgbObj.b}`
+  const backdropPrimaryRgb = `${backdropPrimaryObj.r}, ${backdropPrimaryObj.g}, ${backdropPrimaryObj.b}`
+  const backdropSecondaryRgb = `${backdropSecondaryObj.r}, ${backdropSecondaryObj.g}, ${backdropSecondaryObj.b}`
   const lum = relativeLuminance(accentRgbObj)
   const accentContrastText = lum > 0.36 ? '#111318' : '#ffffff'
 
@@ -188,6 +231,8 @@ export const resolveThemePalette = (rawPalette, isDark = true) => {
     accentContrastText,
     glowRgb,
     secondaryRgb,
+    backdropPrimaryRgb,
+    backdropSecondaryRgb,
   }
 }
 
@@ -213,8 +258,16 @@ export const extractCoverPalette = (imageUrl) => {
   if (paletteCache.has(imageUrl)) {
     return Promise.resolve(paletteCache.get(imageUrl))
   }
+  if (inFlightExtractions.has(imageUrl)) {
+    return inFlightExtractions.get(imageUrl)
+  }
 
-  return new Promise((resolve) => {
+  const pending = new Promise((resolve) => {
+    const finish = (value) => {
+      inFlightExtractions.delete(imageUrl)
+      resolve(value)
+    }
+
     const img = new window.Image()
     img.crossOrigin = 'anonymous'
     img.decoding = 'async'
@@ -226,24 +279,27 @@ export const extractCoverPalette = (imageUrl) => {
         canvas.height = SAMPLE_SIZE
         const ctx = canvas.getContext('2d', { willReadFrequently: true })
         if (!ctx) {
-          resolve(null)
+          finish(null)
           return
         }
         ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
         const { data } = ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
         const result = extractPaletteFromPixels(data)
         cacheSet(imageUrl, result)
-        resolve(result)
+        finish(result)
       } catch {
         // Cross-origin tainted canvas or unavailable 2d context; degrade gracefully.
-        resolve(null)
+        finish(null)
       }
     }
 
     img.onerror = () => {
-      resolve(null)
+      finish(null)
     }
 
     img.src = imageUrl
   })
+
+  inFlightExtractions.set(imageUrl, pending)
+  return pending
 }
