@@ -75,6 +75,7 @@ type Transition struct {
 	Rate          float64   `json:"rate"`
 	Semitones     int       `json:"semitones"`
 	BassSwapAt    float64   `json:"bassSwapAt,omitempty"`    // fraction of the transition
+	SoftBassSwap  bool      `json:"softBassSwap,omitempty"`  // glide bass smoothly over 2 bars when B enters without drums
 	EchoBeat      float64   `json:"echoBeat,omitempty"`      // seconds in A between echoes
 	FilterDir     string    `json:"filterDir,omitempty"`     // "hpf_out" or "lpf_in"
 	ReverbSeconds float64   `json:"reverbSeconds,omitempty"` // tail length for reverb wash
@@ -419,7 +420,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		}, 1 - off/MaxRateChange, clash * 0.15
 	}
 
-	swapAt := chooseBassSwap(a, b, outBar, inBar, bars)
+	swapAt, softSwap := chooseBassSwap(a, b, outBar, inBar, bars)
 	retBars := 0
 	if math.Abs(rate-1) > 0.005 {
 		retBars = defaultReturn
@@ -467,7 +468,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		if bars > 8 {
 			bars = 8
 			outEnd = a.canonicalOutEnd(outBar, bars, bpbA)
-			swapAt = chooseBassSwap(a, b, outBar, inBar, bars)
+			swapAt, softSwap = chooseBassSwap(a, b, outBar, inBar, bars)
 		}
 	} else if keyScore < 0.65 || a.Key.Confidence == "low" || b.Key.Confidence == "low" {
 		// Only switch to filter sweep when bar energy exists or keys are marginal, keeping clean blends default.
@@ -490,7 +491,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 			if bars > 8 {
 				bars = 8
 				outEnd = a.canonicalOutEnd(outBar, bars, bpbA)
-				swapAt = chooseBassSwap(a, b, outBar, inBar, bars)
+				swapAt, softSwap = chooseBassSwap(a, b, outBar, inBar, bars)
 			}
 		case typeAllowed(allowedTypes, Filter):
 			trType = Filter
@@ -514,19 +515,20 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	}
 
 	return Transition{
-		Type:        trType,
-		OutStart:    outStart,
-		OutEnd:      outEnd,
-		InStart:     inStart,
-		Bars:        bars,
-		BeatsPerBar: bpbA,
-		Rate:        rate,
-		BassSwapAt:  swapAt,
-		FilterDir:   filterDir,
-		LoopOut:     loopOut,
-		ReturnBars:  retBars,
-		StemMode:    stemMode,
-		DuckDepth:   duckDepth,
+		Type:         trType,
+		OutStart:     outStart,
+		OutEnd:       outEnd,
+		InStart:      inStart,
+		Bars:         bars,
+		BeatsPerBar:  bpbA,
+		Rate:         rate,
+		BassSwapAt:   swapAt,
+		SoftBassSwap: softSwap,
+		FilterDir:    filterDir,
+		LoopOut:      loopOut,
+		ReturnBars:   retBars,
+		StemMode:     stemMode,
+		DuckDepth:    duckDepth,
 	}, 1 - off/MaxRateChange, clash * 0.20
 }
 
@@ -820,33 +822,49 @@ func windowVocalClash(a, b *Analysis, outBar, inBar, bars int) float64 {
 	return clashes / float64(bars)
 }
 
-// chooseBassSwap picks the fraction (0.25..0.75) of the blend where low-end energy shifts most cleanly from A to B.
-func chooseBassSwap(a, b *Analysis, outBar, inBar, bars int) float64 {
+// chooseBassSwap picks the fraction (0.25..0.75) of the blend where low-end energy shifts most cleanly from A to B,
+// and reports whether B's bass at that point is still sparse enough to warrant a smooth multi-bar bass glide
+// instead of a 20 ms hard bass cut.
+func chooseBassSwap(a, b *Analysis, outBar, inBar, bars int) (float64, bool) {
 	if len(a.BarEnergy) == 0 || len(b.BarEnergy) == 0 || bars < 8 {
-		return 0.5
+		return 0.5, false
 	}
 	step := 4
 	if bars == 8 {
 		step = 2
 	}
+	medLowB := b.medianLow()
 	bestFrac := 0.5
+	bestK := bars / 2
 	bestDelta := math.Inf(-1)
 	for k := bars / 4; k <= 3*bars/4; k += step {
 		if k <= 0 || k >= bars {
 			continue
 		}
+		bLow := b.barLow(inBar + k)
 		// Prefer swapping where B's low band rises and/or A's low band drops.
-		bRise := b.barLow(inBar+k) - b.barLow(inBar+k-1)
+		bRise := bLow - b.barLow(inBar+k-1)
 		aDrop := a.barLow(outBar+k-1) - a.barLow(outBar+k)
+		// Strongly discourage swapping onto a bar where B still has a bassless ambient intro.
+		sparsePen := 0.0
+		if bLow < medLowB-8.0 {
+			sparsePen = -10.0
+		}
+		secBonus := 0.0
+		if s := b.sectionAt(inBar + k); s == "drop" || s == "chorus" {
+			secBonus = 3.0
+		}
 		// Gentle center bias so ties stay at 0.5.
 		centerBias := -4.0 * math.Abs(float64(k)/float64(bars)-0.5)
-		score := bRise + aDrop + centerBias
+		score := bRise + aDrop + sparsePen + secBonus + centerBias
 		if score > bestDelta {
 			bestDelta = score
 			bestFrac = float64(k) / float64(bars)
+			bestK = k
 		}
 	}
-	return bestFrac
+	softSwap := b.barLow(inBar+bestK) < medLowB-6.0
+	return bestFrac, softSwap
 }
 
 // matchRate is the rate at which b's beats line up with a tempo of target BPM, folding b's tempo by an octave

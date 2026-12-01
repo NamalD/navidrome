@@ -199,6 +199,17 @@ describe('transitionTimeline', () => {
     expect(midRecover).toBeGreaterThan(midDip)
     expect(valueAt(tl.a.fader, 66)).toBe(0)
   })
+
+  it('glides bass smoothly over 2 bars when softBassSwap is set', () => {
+    const tl = transitionTimeline(
+      { ...blend, softBassSwap: true },
+      { outStartAt: 50, rateA: 1 },
+    )
+    // At 50ms after swapAt (66.05), soft swap has barely begun instead of hitting -40 dB immediately.
+    expect(valueAt(tl.a.bass, 66.05)).toBeGreaterThan(-5)
+    expect(valueAt(tl.a.bass, 68.0)).toBeCloseTo(BASS_CUT_DB / 2, 0)
+    expect(valueAt(tl.a.bass, 70.0)).toBe(BASS_CUT_DB)
+  })
 })
 
 describe('applyExpLane', () => {

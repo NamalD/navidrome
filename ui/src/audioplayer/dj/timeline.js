@@ -45,6 +45,9 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
     const bars = tr.bars || 1
     const bar = D / bars
     const swapAt = T + Math.round(bars * (tr.bassSwapAt ?? 0.5)) * bar
+    // Use a gentle 2-bar bass glide when B enters with a sparse/ambient intro; crisp 20 ms swap for full-beat kicks.
+    const swapDur = tr.softBassSwap ? Math.min(D * 0.4, 2 * bar) : SWAP_SECONDS
+    const swapEnd = Math.min(T + D, swapAt + swapDur)
     const midDipStart = T + D * 0.25
     const midDipEnd = T + D * 0.75
     const tl = {
@@ -60,7 +63,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         bass: [
           [T, 0],
           [swapAt, 0],
-          [swapAt + SWAP_SECONDS, BASS_CUT_DB],
+          [swapEnd, BASS_CUT_DB],
         ],
         mid: [
           [T, 0],
@@ -81,7 +84,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         bass: [
           [T, BASS_CUT_DB],
           [swapAt, BASS_CUT_DB],
-          [swapAt + SWAP_SECONDS, 0],
+          [swapEnd, 0],
         ],
         mid: [
           [T, MID_CARVE_DB],
@@ -236,6 +239,8 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
     const bars = tr.bars || 1
     const bar = D / bars
     const swapAt = T + Math.round(bars * (tr.bassSwapAt ?? 0.5)) * bar
+    const swapDur = tr.softBassSwap ? Math.min(D * 0.4, 2 * bar) : SWAP_SECONDS
+    const swapEnd = Math.min(T + D, swapAt + swapDur)
     return {
       type: 'filter',
       outStart: tr.outStart,
@@ -248,7 +253,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         bass: [
           [T, 0],
           [swapAt, 0],
-          [swapAt + SWAP_SECONDS, BASS_CUT_DB],
+          [swapEnd, BASS_CUT_DB],
         ],
         sweepType: 'highpass',
         sweepQ: 1.2,
@@ -265,7 +270,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         bass: [
           [T, BASS_CUT_DB],
           [swapAt, BASS_CUT_DB],
-          [swapAt + SWAP_SECONDS, 0],
+          [swapEnd, 0],
         ],
         sweepType: 'lowpass',
         sweepQ: 0.9,

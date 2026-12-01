@@ -453,16 +453,20 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(p.Transition.Type).To(Equal(Duck))
 		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
 
-		// Drumless quiet intro on B must NOT trigger Duck.
+		// Drumless sparse intro on B (-9 dB full, -12 dB bass, not dead silence) must NOT trigger Duck,
+		// and uses SoftBassSwap because bass stays sparse across the swap window.
 		d2Ambient := songWithEnergy("AmbientIntro", 124, 64, cMajor, 0, -8, -7)
 		d2Ambient.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
 		d2Ambient.Mood = &Mood{Danceable: 0.95, Party: 0.85}
-		for i := range 8 {
-			d2Ambient.BarEnergy[i] = [4]float64{-28, -22, -20, -22}
+		d2Ambient.BarVocalRatio = make([]float64, 64)
+		for i := range 16 {
+			d2Ambient.BarEnergy[i] = [4]float64{-20, -16, -15, -16}
+			d2Ambient.BarVocalRatio[i] = 0.35 // musical vocal/synth intro kept at bar 0
 		}
 		p, err = PlanTo(map[string]*Analysis{"a": d1, "b": d2Ambient}, Request{Current: "a", Rate: 1, LastTransition: Blend}, "b")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).ToNot(Equal(Duck))
+		Expect(p.Transition.SoftBassSwap).To(BeTrue())
 
 		// Exact 16-bar outro phrase (at n_bars - 16) is chosen rather than jumping back to an earlier verse.
 		jb := songWithEnergy("ExactOutro", 125, 144, cMajor, 0, 58, -7)

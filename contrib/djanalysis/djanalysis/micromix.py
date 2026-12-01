@@ -548,26 +548,27 @@ def render_pair_excerpt(
 def render_chain_mix(
     items: list[dict],
     out_mp3: Path,
-    track_play_sec: float = 28.0,
     client: Client | None = None,
     drum_duck_indices: set[int] | None = None,
 ) -> Path:
-    """Renders a continuous 3-track showcase mini-mix (Song 1 -> Song 2 -> Song 3) as one seamless MP3."""
+    """Renders a continuous, un-spliced 3-track showcase mini-mix (Song 1 -> full Song 2 -> Song 3) as one MP3.
+
+    Track 2 plays continuously from its entry cue straight through to its exit transition with zero artificial
+    mid-song jump cuts, faithfully reproducing live Navidrome DJ playback.
+    """
     assert len(items) == 2, "chain mix expects 2 transitions (3 songs)"
     t1, t2 = items[0], items[1]
     wav1 = ensure_audio(t1["from"], client)
     wav2 = ensure_audio(t1["to"], client)
     wav3 = ensure_audio(t2["to"], client)
 
-    # Timeline 1 starts at ctx t = 22s so Track 1 has generous room to establish its groove and vocals;
-    # Track 2 plays generously in the middle before entering Timeline 2, and Track 3 plays out for 22s.
     tr1, tr2 = t1["plan"]["transition"], t2["plan"]["transition"]
     tl1, tl2 = t1["timeline"], t2["timeline"]
     w1, w2 = t1.get("warp"), t2.get("warp")
 
     T1 = 22.0
     D1 = float(tl1["endAt"]) - 10.0  # original outStartAt was 10.0
-    # Shift all lane times in tl1 by (T1 - 10.0)
+
     def shift_lanes(lanes: dict, delta: float) -> dict:
         out = {}
         for k, v in lanes.items():
@@ -577,18 +578,19 @@ def render_chain_mix(
                 out[k] = v
         return out
 
-    # Song 2 runs from inStart1 at rate1 until tr2.outStart; keep an unhurried ~36s middle body
-    # (splicing smoothly across 3s if Song 2 is long like Screamland = 411s).
     b1_start = (float(w1["t"]) if w1 else float(tl1["b"]["startAt"])) + (T1 - 10.0)
     b1_in = float(w1["input"]) if w1 else float(tl1["b"]["input"])
     b1_rate = float(w1["rate"]) if w1 else float(tl1["b"].get("rate", 1.0))
     b1_semis = int(tl1["b"].get("semitones", 0))
 
-    mid_head = D1 + 18.0
-    mid_tail_lead = 18.0
-    T2 = b1_start + mid_head + mid_tail_lead
+    # Play Song 2 continuously: during T1..T1+D1 at b1_rate, then after handover at native rate 1.0
+    # (matching ReturnBars settling to 1.0) all the way through tr2.outStart -> tr2.outEnd!
+    in_at_t1_end = b1_in + max(0.0, (T1 + D1) - b1_start) * b1_rate
+    t2_out_start = float(tr2["outStart"])
+    # Continuous context time where Song 2 reaches tr2.outStart at native rate 1.0:
+    T2 = (T1 + D1) + max(4.0, t2_out_start - in_at_t1_end)
     D2 = float(tl2["endAt"]) - 10.0
-    total_dur = T2 + D2 + 22.0
+    total_dur = T2 + D2 + 24.0
     n_total = int(round(total_dur * SR))
 
     # Track 1 buffer
@@ -599,42 +601,37 @@ def render_chain_mix(
     cl1 = min(len(raw1), n_total - off1)
     buf1[off1 : off1 + cl1] = raw1[:cl1]
     l1 = shift_lanes(tl1.get("a") or {}, T1 - 10.0)
-    # Hard mute Track 1 cleanly after transition 1 tail
     mix1 = process_channel_strip(
         buf1, 0.0, l1, level_for(t1.get("aLufs")),
         echo_delay=tl1.get("echoDelay"),
         reverb_ir=make_reverb_ir() if tl1["type"] == "reverb" else None,
     )
 
-    # Track 2 buffer (entry piece + seamless 2s crossfade into exit approach piece)
-    seg2a_raw = read_slice(wav2, b1_in, (mid_head + 2.5) * b1_rate)
+    # Track 2 continuous buffer:
+    # - Part A (overlap 1): [b1_in .. in_at_t1_end + 0.5s] stretched at b1_rate + b1_semis
+    # - Part B (rest of Song 2 through overlap 2): [in_at_t1_end .. t2_out_start + D2 + 6s] at native 1.0 + b1_semis
+    # Joined with a gentle 50 ms micro-crossfade right at T1+D1 so there is zero jump-cut or click.
+    seg2a_raw = read_slice(wav2, b1_in, (in_at_t1_end - b1_in) + 0.2)
     seg2a = stretch_and_pitch(seg2a_raw, b1_rate, b1_semis)
-    # Exit approach piece plays at native rate 1.0 (after ReturnBars settled)
-    s2_exit_start = max(0.0, float(tr2["outStart"]) - mid_tail_lead - 2.0)
-    seg2b = read_slice(wav2, s2_exit_start, mid_tail_lead + D2 + 6.0)
+    seg2b_raw = read_slice(wav2, in_at_t1_end, (t2_out_start - in_at_t1_end) + D2 + 6.0)
+    seg2b = stretch_and_pitch(seg2b_raw, 1.0, b1_semis)
 
     buf2 = np.zeros((n_total, 2), dtype=np.float32)
     i2a = int(round(b1_start * SR))
-    # Crossfade between seg2a end and seg2b start over 2.0 s right at b1_start + mid_head
-    xf = int(round(2.0 * SR))
-    i_splice = int(round((b1_start + mid_head) * SR))
-    n2a = min(len(seg2a), i_splice + xf - i2a, n_total - i2a)
+    i_join = int(round((T1 + D1) * SR))
+    xf = int(round(0.05 * SR))
+    n2a = min(len(seg2a), i_join + xf - i2a, n_total - i2a)
     if n2a > 0:
         buf2[i2a : i2a + n2a] = seg2a[:n2a]
-    i2b = i_splice - xf
-    # Place seg2b so tr2.outStart lands at EXACTLY T2!
-    i2b_exact = int(round((T2 - (float(tr2["outStart"]) - s2_exit_start)) * SR))
-    # Apply equal-power splice across [i2b_exact, i2b_exact + xf]
-    n2b = min(len(seg2b), n_total - max(0, i2b_exact))
-    if n2b > 0 and i2b_exact >= 0:
-        fade_len = min(xf, n2b)
-        x_up = np.sin(np.linspace(0, math.pi / 2, fade_len))[:, None]
-        x_dn = np.cos(np.linspace(0, math.pi / 2, fade_len))[:, None]
-        buf2[i2b_exact : i2b_exact + fade_len] = (
-            buf2[i2b_exact : i2b_exact + fade_len] * x_dn + seg2b[:fade_len] * x_up
-        )
+    n2b = min(len(seg2b), n_total - i_join)
+    if n2b > 0:
+        fade_len = min(xf, n2b, max(0, (i2a + n2a) - i_join))
+        if fade_len > 0:
+            x_up = np.sin(np.linspace(0, math.pi / 2, fade_len))[:, None]
+            x_dn = np.cos(np.linspace(0, math.pi / 2, fade_len))[:, None]
+            buf2[i_join : i_join + fade_len] = buf2[i_join : i_join + fade_len] * x_dn + seg2b[:fade_len] * x_up
         if n2b > fade_len:
-            buf2[i2b_exact + fade_len : i2b_exact + n2b] = seg2b[fade_len:n2b]
+            buf2[i_join + fade_len : i_join + n2b] = seg2b[fade_len:n2b]
 
     # Combine Track 2's entry lanes (tl1.b) and exit lanes (tl2.a)
     l2_in = shift_lanes(tl1.get("b") or {}, T1 - 10.0)
