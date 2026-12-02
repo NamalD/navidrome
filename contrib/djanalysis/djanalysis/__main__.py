@@ -23,7 +23,7 @@ from pathlib import Path
 # TensorFlow (inside Essentia) logs its GPU probing to stderr unless told not to; set before it loads.
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
-from .analyse import HOME, SCHEMA_VERSION, STEM_SCHEMA_VERSION  # noqa: E402
+from .analyse import HOME, SCHEMA_VERSION, STEM_PARTS, STEM_SCHEMA_VERSION  # noqa: E402
 from .status import (  # noqa: E402
     format_status,
     now_iso,
@@ -65,11 +65,12 @@ def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:
     except (OSError, ValueError):
         return False
     want_schema = STEM_SCHEMA_VERSION if want_stems else SCHEMA_VERSION
-    return (
-        data.get("schema", 0) >= want_schema
-        and data.get("source", {}).get("size") == song.get("size")
-        and (not want_stems or bool(data.get("stems")))
-    )
+    if data.get("schema", 0) < want_schema or data.get("source", {}).get("size") != song.get("size"):
+        return False
+    if want_stems:
+        parts = set((data.get("stems") or {}).get("parts") or [])
+        return set(STEM_PARTS).issubset(parts)
+    return True
 
 
 def free_vram_mb() -> int | None:
@@ -321,7 +322,8 @@ def upload(_: argparse.Namespace) -> int:
             stem_dir = STEMS / f.stem
             if stem_dir.is_dir():
                 for clip in sorted(stem_dir.glob("*.flac")):
-                    up.put_stem(f.stem, clip.stem, clip.read_bytes())
+                    if clip.stem in STEM_PARTS:
+                        up.put_stem(f.stem, clip.stem, clip.read_bytes())
         except urllib.error.HTTPError as e:
             # 404: the song has gone from the library since it was analysed.
             failed += 1
@@ -579,7 +581,7 @@ def main() -> int:
     r.add_argument("--limit", type=int, default=0)
     r.add_argument("--id", action="append", default=[])
     r.add_argument("--force", action="store_true")
-    r.add_argument("--stems", action="store_true", help="also extract intro/outro vocal+instrumental stem clips via Demucs")
+    r.add_argument("--stems", action="store_true", help="also extract lossless intro/outro vocal, instrumental, and drum FLAC clips via htdemucs")
     r.add_argument("--ignore-game", action="store_true", help="run even if a game is using the GPU")
     r.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="torch device for beat_this (auto falls back to cpu when VRAM < 1 GB)")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")

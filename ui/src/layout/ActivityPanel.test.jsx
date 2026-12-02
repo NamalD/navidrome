@@ -120,4 +120,92 @@ describe('<ActivityPanel />', () => {
     // Error icon should be visible when server is down
     expect(screen.getByTestId('activity-error-icon')).toBeInTheDocument()
   })
+
+  it('shows DJ analysis coverage, worker status, and next scheduled run when enabled', async () => {
+    const origEnabled = config.enableDJAnalysis
+    config.enableDJAnalysis = true
+    const nextRunAt = new Date(Date.now() + 90 * 60 * 1000).toISOString()
+    httpClient.mockImplementation((url) => {
+      if (url === '/api/dj/status') {
+        return Promise.resolve({
+          json: {
+            totalSongs: 882,
+            analysedSongs: 871,
+            pendingSongs: 11,
+            worker: {
+              state: 'paused_game',
+              game: 'Game.exe',
+              updatedAt: new Date().toISOString(),
+              nextRunAt,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ json: [] })
+    })
+
+    try {
+      render(
+        <Provider store={store}>
+          <ActivityPanel />
+        </Provider>,
+      )
+
+      fireEvent.click(screen.getByRole('button'))
+
+      const bar = await screen.findByRole('progressbar', {
+        name: 'activity.djAnalysis',
+      })
+      expect(bar).toHaveAttribute('aria-valuenow', '99')
+      expect(screen.getByTestId('dj-worker-paused')).toHaveTextContent(
+        'game using GPU (Game.exe)',
+      )
+      expect(screen.getByTestId('dj-next-run')).toHaveTextContent(
+        /Next run: .*in 1h 30m/,
+      )
+    } finally {
+      config.enableDJAnalysis = origEnabled
+    }
+  })
+
+  it('shows live DJ analysis progress when worker is actively running', async () => {
+    const origEnabled = config.enableDJAnalysis
+    config.enableDJAnalysis = true
+    httpClient.mockImplementation((url) => {
+      if (url === '/api/dj/status') {
+        return Promise.resolve({
+          json: {
+            totalSongs: 100,
+            analysedSongs: 92,
+            pendingSongs: 8,
+            worker: {
+              state: 'running',
+              current: 3,
+              total: 11,
+              currentTrack: 'KNEECAP - Track Three',
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        })
+      }
+      return Promise.resolve({ json: [] })
+    })
+
+    try {
+      render(
+        <Provider store={store}>
+          <ActivityPanel />
+        </Provider>,
+      )
+
+      fireEvent.click(screen.getByRole('button'))
+
+      expect(await screen.findByTestId('dj-worker-active')).toHaveTextContent(
+        'Analysing 3 of 11',
+      )
+      expect(screen.getByText('KNEECAP - Track Three')).toBeInTheDocument()
+    } finally {
+      config.enableDJAnalysis = origEnabled
+    }
+  })
 })

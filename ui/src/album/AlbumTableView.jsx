@@ -5,7 +5,6 @@ import {
   DatagridRow,
   DateField,
   NumberField,
-  TextField,
   FunctionField,
 } from 'react-admin'
 import { useMediaQuery } from '@material-ui/core'
@@ -13,6 +12,7 @@ import FavoriteBorderIcon from '@material-ui/icons/FavoriteBorder'
 import { makeStyles } from '@material-ui/core/styles'
 import { useDrag } from 'react-dnd'
 import {
+  AlbumUnanalysedBadge,
   ArtistLinkField,
   ArtworkAvatar,
   DurationField,
@@ -54,6 +54,9 @@ const useStyles = makeStyles({
   },
   ratingField: {
     visibility: 'hidden',
+  },
+  unanalysedBadge: {
+    marginLeft: 8,
   },
 })
 
@@ -138,7 +141,16 @@ const AlbumTableView = ({
 
   return isXsmall ? (
     <SimpleList
-      primaryText={(r) => r.name}
+      primaryText={(r) => (
+        <>
+          {r.name}
+          <AlbumUnanalysedBadge
+            record={r}
+            variant="inline"
+            className={classes.unanalysedBadge}
+          />
+        </>
+      )}
       secondaryText={(r) => (
         <>
           {r.albumArtist}
@@ -174,7 +186,19 @@ const AlbumTableView = ({
   ) : (
     <AlbumDatagrid rowClick={'show'} classes={{ row: classes.row }} {...rest}>
       <ArtworkAvatar source="id" variant="square" />
-      <TextField source="name" />
+      <FunctionField
+        source="name"
+        render={(r) => (
+          <>
+            {r.name}
+            <AlbumUnanalysedBadge
+              record={r}
+              variant="inline"
+              className={classes.unanalysedBadge}
+            />
+          </>
+        )}
+      />
       {columns}
       <AlbumContextMenu
         source={'starred_at'}

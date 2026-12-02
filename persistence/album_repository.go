@@ -32,10 +32,11 @@ type dbAlbum struct {
 	Participants string `structs:"-" json:"-"`
 	Tags         string `structs:"-" json:"-"`
 	FolderIDs    string `structs:"-" json:"-"`
-	// dbx maps columns to fields by name; RGAlbumGain doesn't convert to
-	// rg_album_gain, so shim fields carry the read and PostScan copies them over.
-	RgAlbumGain *float64 `structs:"-" json:"-"`
-	RgAlbumPeak *float64 `structs:"-" json:"-"`
+	// dbx maps columns to fields by name; RGAlbumGain / DJAnalysedCount don't convert to
+	// rg_album_gain / dj_analysed_count, so shim fields carry the read and PostScan copies them over.
+	RgAlbumGain     *float64 `structs:"-" json:"-"`
+	RgAlbumPeak     *float64 `structs:"-" json:"-"`
+	DjAnalysedCount int      `structs:"-" json:"-"`
 }
 
 func (a *dbAlbum) PostScan() error {
@@ -65,6 +66,7 @@ func (a *dbAlbum) PostScan() error {
 	}
 	a.Album.RGAlbumGain = a.RgAlbumGain
 	a.Album.RGAlbumPeak = a.RgAlbumPeak
+	a.Album.DJAnalysedCount = a.DjAnalysedCount
 	return nil
 }
 
@@ -225,7 +227,12 @@ func (r *albumRepository) UpdateExternalInfo(al *model.Album) error {
 }
 
 func (r *albumRepository) selectAlbum(options ...model.QueryOptions) SelectBuilder {
-	sql := r.newSelect(options...).Columns("album.*", "library.path as library_path", "library.name as library_name").
+	sql := r.newSelect(options...).Columns(
+		"album.*",
+		"library.path as library_path",
+		"library.name as library_name",
+		"(select count(*) from media_file mf join "+dbDJAnalysisTable+" dja on dja.media_file_id = mf.id where mf.album_id = album.id and mf.missing = 0) as dj_analysed_count",
+	).
 		LeftJoin("library on album.library_id = library.id")
 	sql = r.withAnnotation(sql, "album.id")
 	return r.applyLibraryFilter(sql)

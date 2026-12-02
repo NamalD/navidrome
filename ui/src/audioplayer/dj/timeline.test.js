@@ -8,6 +8,8 @@ import {
   TARGET_LUFS,
   applyExpLane,
   applyLane,
+  duckBaseFader,
+  duckDepthLane,
   levelFor,
   transitionTimeline,
 } from './timeline'
@@ -198,6 +200,24 @@ describe('transitionTimeline', () => {
     expect(midDip).toBeLessThan(0.4)
     expect(midRecover).toBeGreaterThan(midDip)
     expect(valueAt(tl.a.fader, 66)).toBe(0)
+  })
+
+  it('generates smooth base fader and organic ramp-in depth lane for real drum-stem sidechain ducking', () => {
+    const base = duckBaseFader(50, 66)
+    expect(valueAt(base, 50)).toBe(1)
+    expect(valueAt(base, 58)).toBe(1)
+    expect(valueAt(base, 62)).toBeCloseTo(Math.SQRT1_2, 2)
+    expect(valueAt(base, 66)).toBeCloseTo(0, 5)
+
+    const depth = duckDepthLane(50, 66, 0.78)
+    expect(valueAt(depth, 50)).toBe(0)
+    // Gentle early ramp-in (20% into transition -> well below half depth).
+    expect(valueAt(depth, 53.2)).toBeGreaterThan(0.05)
+    expect(valueAt(depth, 53.2)).toBeLessThan(0.35)
+    // Reaches full depth by 55% of transition (58.8s) and holds through handover (66s).
+    expect(valueAt(depth, 58.8)).toBeCloseTo(0.78, 3)
+    expect(valueAt(depth, 66)).toBeCloseTo(0.78, 3)
+    expect(valueAt(depth, 66.02)).toBe(0)
   })
 
   it('glides bass and incoming fader gradually when softBassSwap is set', () => {

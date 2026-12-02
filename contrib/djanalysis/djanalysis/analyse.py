@@ -4,7 +4,8 @@ Beats and downbeats come from beat_this (GPU), key from Essentia's KeyExtractor 
 confidence), loudness from pyloudnorm (EBU R128), per-bar band energy, vocal prominence, meter and named sections
 from the downbeats, and a sound-similarity embedding from Essentia's Discogs-EffNet model (CPU).
 
-Optional Phase 3 support (`stems_dir`) extracts intro/outro 2-stem clips (vocals + accompaniment) via Demucs.
+Optional Phase 3 support (`stems_dir`) extracts lossless 16-bit FLAC intro/outro stem clips (vocals,
+accompaniment, and drums) via 4-stem `htdemucs`.
 """
 
 from __future__ import annotations
@@ -40,6 +41,14 @@ MOOD_HEADS = [
 ]
 BANDS = [(20, 150), (150, 2500), (2500, 16000)]  # low, mid, high
 STEM_WINDOW_SECONDS = 45.0
+STEM_PARTS = (
+    "intro_vocals",
+    "intro_inst",
+    "intro_drums",
+    "outro_vocals",
+    "outro_inst",
+    "outro_drums",
+)
 
 
 def decode(path: Path, sr: int = SR) -> np.ndarray:
@@ -386,10 +395,11 @@ def extract_intro_outro_stems(
     dest_dir: Path,
     window_sec: float = STEM_WINDOW_SECONDS,
 ) -> tuple[dict | None, np.ndarray | None]:
-    """Extracts 44.1 kHz / 16-bit FLAC intro and outro 2-stem clips (vocals + accompaniment) using Demucs.
+    """Extracts lossless 44.1 kHz / 16-bit FLAC intro and outro stem clips via 4-stem `htdemucs`.
 
+    Produces `intro_vocals`, `intro_inst` (drums + bass + other), `intro_drums`, and matching `outro_*` clips.
     Returns (stem_metadata_dict, full_vocal_mono_array_or_None). Only intro (0..window) and outro
-    (duration-window..duration) windows are stored, keeping server disk usage ~1-2 MB per track.
+    (duration-window..duration) windows are stored so server disk usage stays compact while keeping stems lossless.
     """
     demucs_bin = find_demucs()
     if not demucs_bin or duration < 10:
@@ -404,23 +414,18 @@ def extract_intro_outro_stems(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         subprocess.run(
-            [demucs_bin, "--two-stems", "vocals", "-n", "htdemucs", "-o", str(tmp_path), str(path)],
+            [demucs_bin, "-n", "htdemucs", "-o", str(tmp_path), str(path)],
             check=True, capture_output=True, env=env,
         )
         stem_dir = tmp_path / "htdemucs" / path.stem
         vocals_wav = stem_dir / "vocals.wav"
-        inst_wav = stem_dir / "no_vocals.wav"
-        if not vocals_wav.exists() or not inst_wav.exists():
+        drums_wav = stem_dir / "drums.wav"
+        bass_wav = stem_dir / "bass.wav"
+        other_wav = stem_dir / "other.wav"
+        if not (vocals_wav.exists() and drums_wav.exists() and bass_wav.exists() and other_wav.exists()):
             return None, None
 
-        parts: list[str] = []
-        clips = [
-            ("intro_vocals", vocals_wav, 0.0, intro_end),
-            ("intro_inst", inst_wav, 0.0, intro_end),
-            ("outro_vocals", vocals_wav, outro_start, duration - outro_start),
-            ("outro_inst", inst_wav, outro_start, duration - outro_start),
-        ]
-        for part, src, ss, dur in clips:
+        def encode_single(part: str, src: Path, ss: float, dur: float) -> None:
             out_flac = dest_dir / f"{part}.flac"
             subprocess.run(
                 [
@@ -431,8 +436,31 @@ def extract_intro_outro_stems(
                 ],
                 check=True, capture_output=True,
             )
-            parts.append(part)
 
+        def encode_inst(part: str, ss: float, dur: float) -> None:
+            out_flac = dest_dir / f"{part}.flac"
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(drums_wav),
+                    "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(bass_wav),
+                    "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(other_wav),
+                    "-filter_complex", "[0:a][1:a][2:a]amix=inputs=3:duration=longest:dropout_transition=0:normalize=0",
+                    "-ar", str(SR), "-sample_fmt", "s16", "-ac", "2",
+                    str(out_flac),
+                ],
+                check=True, capture_output=True,
+            )
+
+        outro_dur = duration - outro_start
+        encode_single("intro_vocals", vocals_wav, 0.0, intro_end)
+        encode_inst("intro_inst", 0.0, intro_end)
+        encode_single("intro_drums", drums_wav, 0.0, intro_end)
+        encode_single("outro_vocals", vocals_wav, outro_start, outro_dur)
+        encode_inst("outro_inst", outro_start, outro_dur)
+        encode_single("outro_drums", drums_wav, outro_start, outro_dur)
+
+        parts = list(STEM_PARTS)
         vocal_mono = decode(vocals_wav, SR)
         return {"intro_end": intro_end, "outro_start": outro_start, "parts": parts}, vocal_mono
 

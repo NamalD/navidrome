@@ -13,6 +13,7 @@ import {
   RiSaveLine,
 } from 'react-icons/ri'
 import { formatDuration } from '../utils'
+import { SongUnanalysedBadge } from '../common/DjAnalysisBadge'
 import { formatTransitionSummary } from './djTransitionUtils'
 import DjMoodEditor from './DjMoodEditor'
 import EqualizerBars from './EqualizerBars'
@@ -265,6 +266,10 @@ const useStyles = makeStyles(
           theme.palette.primary.main,
           isDark ? 0.16 : 0.12,
         ),
+      },
+      unanalysedBadge: {
+        alignSelf: 'flex-start',
+        marginTop: 2,
       },
       duration: {
         fontSize: '0.72rem',
@@ -566,6 +571,12 @@ const QueuePanel = ({
                       <span className={classes.artist} title={artist}>
                         {artist}
                       </span>
+                    )}
+                    {!item.isRadio && (
+                      <SongUnanalysedBadge
+                        record={item.song}
+                        className={classes.unanalysedBadge}
+                      />
                     )}
                     {djTransitionBadge && (
                       <span

@@ -33,8 +33,9 @@ type Album struct {
 	ReleaseDate          string   `structs:"release_date" json:"releaseDate,omitempty"`
 	Compilation          bool     `structs:"compilation" json:"compilation"`
 	Comment              string   `structs:"comment" json:"comment,omitempty"`
-	SongCount            int      `structs:"song_count" json:"songCount"`
-	Duration             float32  `structs:"duration" json:"duration"`
+	SongCount       int     `structs:"song_count" json:"songCount"`
+	DJAnalysedCount int     `structs:"-" json:"djAnalysedCount" hash:"ignore"` // Count of non-missing songs in this album with a DJ analysis
+	Duration        float32 `structs:"duration" json:"duration"`
 	Size                 int64    `structs:"size" json:"size"`
 	Discs                Discs    `structs:"discs" json:"discs,omitempty"`
 	SortAlbumName        string   `structs:"sort_album_name" json:"sortAlbumName,omitempty"`

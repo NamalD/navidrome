@@ -84,6 +84,9 @@ export class Deck {
     this.fader = ctx.createGain()
     this.fader.gain.value = 1
 
+    this.duckGain = ctx.createGain()
+    this.duckGain.gain.value = 1
+
     this.send = ctx.createGain()
     this.send.gain.value = 0
     this.delay = ctx.createDelay(2)
@@ -99,13 +102,14 @@ export class Deck {
     this.reverbTone.type = 'highpass'
     this.reverbTone.frequency.value = REVERB_TONE_HZ
 
-    // Main strip: trim -> bass -> mid -> high -> sweep -> fader -> master
+    // Main strip: trim -> bass -> mid -> high -> sweep -> fader -> duckGain -> master
     this.trim.connect(this.bass)
     this.bass.connect(this.mid)
     this.mid.connect(this.high)
     this.high.connect(this.sweep)
     this.sweep.connect(this.fader)
-    this.fader.connect(master)
+    this.fader.connect(this.duckGain)
+    this.duckGain.connect(master)
 
     // Pre-fader echo branch
     this.sweep.connect(this.send)
@@ -385,6 +389,7 @@ export class Deck {
     this.sweep.type = 'highpass'
     const params = [
       [this.fader.gain, fader],
+      [this.duckGain.gain, 1],
       [this.bass.gain, 0],
       [this.mid.gain, 0],
       [this.high.gain, 0],
@@ -409,12 +414,18 @@ export class Deck {
         })
         bus.node?.dropBuffers?.()
         bus.node?.disconnect?.()
+        bus.envNode?.disconnect?.()
         bus.gain?.disconnect?.()
       } catch {
         // best-effort cleanup
       }
     }
     this.stemBuses = []
+    if (this.duckGain?.gain && this.engine?.ctx) {
+      const now = this.engine.ctx.currentTime
+      this.duckGain.gain.cancelScheduledValues(now)
+      this.duckGain.gain.setValueAtTime(1, now)
+    }
   }
 
   release() {
@@ -435,6 +446,7 @@ export class Deck {
       this.high,
       this.sweep,
       this.fader,
+      this.duckGain,
       this.send,
       this.delay,
       this.echoTone,

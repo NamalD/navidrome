@@ -68,6 +68,10 @@ const (
 	// uploaded for the Add Music page (JSON of downloader.Suggestions).
 	DownloaderSuggestionsKey = "DownloaderSuggestions"
 
+	// DJAnalysisStatusKey is the Property key holding the latest desktop worker status uploaded by
+	// contrib/djanalysis (current run progress, last run summary, and next scheduled timer time).
+	DJAnalysisStatusKey = "DJAnalysisStatus"
+
 	// DefaultUILoginBackgroundURL uses Navidrome curated background images collection,
 	// available at https://unsplash.com/collections/20072696/navidrome
 	DefaultUILoginBackgroundURL = "/backgrounds"

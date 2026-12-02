@@ -8,6 +8,7 @@ import PlayingLight from '../icons/playing-light.gif'
 import PlayingDark from '../icons/playing-dark.gif'
 import PausedLight from '../icons/paused-light.png'
 import PausedDark from '../icons/paused-dark.png'
+import { SongUnanalysedBadge } from './DjAnalysisBadge'
 
 const useStyles = makeStyles({
   icon: {
@@ -23,6 +24,9 @@ const useStyles = makeStyles({
   },
   subtitle: {
     opacity: 0.5,
+  },
+  unanalysedBadge: {
+    marginLeft: 8,
   },
 })
 
@@ -78,6 +82,10 @@ export const SongTitleField = ({ showTrackNumbers, ...props }) => {
         source="title"
         render={trackName}
         className={classes.text}
+      />
+      <SongUnanalysedBadge
+        record={record}
+        className={classes.unanalysedBadge}
       />
     </>
   )

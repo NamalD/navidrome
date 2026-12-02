@@ -15,6 +15,7 @@ import { useRollChanged } from './useRollChanged'
 import { useDrag } from 'react-dnd'
 import {
   AlbumContextMenu,
+  AlbumUnanalysedBadge,
   PlayButton,
   ArtistLinkField,
   OverflowTooltip,
@@ -231,6 +232,7 @@ const AlbumGridTile = ({ showArtist, record, basePath, ...props }) => {
         to={linkToRecord(basePath, record.id, 'show')}
       >
         <Cover record={record} />
+        <AlbumUnanalysedBadge record={record} variant="overlay" />
         <GridListTileBar
           className={isDesktop ? classes.tileBar : classes.tileBarMobile}
           subtitle={

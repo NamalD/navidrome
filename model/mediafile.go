@@ -78,9 +78,10 @@ type MediaFile struct {
 	OrderAlbumArtistName string   `structs:"order_album_artist_name" json:"orderAlbumArtistName"` // Deprecated: Use Participants instead
 	Compilation          bool     `structs:"compilation" json:"compilation"`
 	Comment              string   `structs:"comment" json:"comment,omitempty"`
-	Lyrics               string   `structs:"lyrics" json:"lyrics"`
-	FetchedLyrics        string   `structs:"-" json:"fetchedLyrics,omitempty" hash:"ignore"` // JSON like Lyrics; see FetchedLyricsRepository. Only the REST song list fills it in.
-	BPM                  *int     `structs:"bpm" json:"bpm,omitempty"`
+	Lyrics        string `structs:"lyrics" json:"lyrics"`
+	FetchedLyrics string `structs:"-" json:"fetchedLyrics,omitempty" hash:"ignore"` // JSON like Lyrics; see FetchedLyricsRepository. Only the REST song list fills it in.
+	DJAnalysed    bool   `structs:"-" json:"djAnalysed" hash:"ignore"`              // Whether contrib/djanalysis has uploaded an analysis for this song
+	BPM           *int   `structs:"bpm" json:"bpm,omitempty"`
 	ExplicitStatus       string   `structs:"explicit_status" json:"explicitStatus"`
 	CatalogNum           string   `structs:"catalog_num" json:"catalogNum,omitempty"`
 	MbzRecordingID       string   `structs:"mbz_recording_id" json:"mbzRecordingID,omitempty"`

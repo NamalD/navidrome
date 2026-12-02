@@ -15,8 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/squirrel"
 	"github.com/go-chi/chi/v5"
 	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/djmix"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
@@ -28,13 +30,18 @@ const maxDJAnalysisSize = 4 << 20
 // maxDJStemSize bounds one intro/outro stem clip (45 s of 44.1 kHz / 16-bit FLAC is typically 1-8 MB).
 const maxDJStemSize = 16 << 20
 
+// maxDJStatusSize bounds the desktop worker status snapshot uploaded by contrib/djanalysis.
+const maxDJStatusSize = 16 << 10
+
 const maxSequenceTracks = 500
 
 var validStemParts = map[string]bool{
 	"intro_vocals": true,
 	"intro_inst":   true,
+	"intro_drums":  true,
 	"outro_vocals": true,
 	"outro_inst":   true,
+	"outro_drums":  true,
 }
 
 // addDJUploadRoute adds the endpoints contrib/djanalysis uploads through. They sit outside the user login and
@@ -42,6 +49,7 @@ var validStemParts = map[string]bool{
 // a key they don't exist.
 //
 //	GET /dj/upload                  {"<song id>": "<sha256 of the stored analysis>", ...}
+//	PUT /dj/upload/status           current worker progress, last run summary, and next scheduled run
 //	PUT /dj/upload/{id}             the analysis JSON for song id
 //	PUT /dj/upload/{id}/stems/{part} optional intro/outro FLAC stem clip (Phase 3)
 func (api *Router) addDJUploadRoute(r chi.Router) {
@@ -50,9 +58,15 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 	}
 	r.With(djUploadKeyMiddleware).Route("/dj/upload", func(r chi.Router) {
 		r.Get("/", api.getDJChecksums)
+		r.Put("/status", api.putDJStatus)
 		r.Put("/{id}", api.putDJAnalysis)
 		r.Put("/{id}/stems/{part}", api.putDJStem)
 	})
+}
+
+// addDJStatusRoute exposes library DJ analysis coverage and the latest desktop worker status to admins.
+func (api *Router) addDJStatusRoute(r chi.Router) {
+	r.Get("/dj/status", api.getDJStatus)
 }
 
 // addDJAnalysisRoute adds the endpoints the web player mixes with: a song's analysis (without the embedding),
@@ -690,6 +704,69 @@ func (api *Router) getDJAnalysis(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(doc, "embedding")
 	writeJSON(w, r, doc)
+}
+
+func (api *Router) putDJStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxDJStatusSize+1))
+	if err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	if len(body) > maxDJStatusSize {
+		http.Error(w, "Status payload too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var doc struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || strings.TrimSpace(doc.State) == "" {
+		http.Error(w, "Expected a JSON object with a non-empty state", http.StatusBadRequest)
+		return
+	}
+	if err := api.ds.Property(ctx).Put(consts.DJAnalysisStatusKey, string(body)); err != nil {
+		log.Error(ctx, "Error storing DJ analysis status", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type djStatusResponse struct {
+	TotalSongs    int64           `json:"totalSongs"`
+	AnalysedSongs int64           `json:"analysedSongs"`
+	PendingSongs  int64           `json:"pendingSongs"`
+	Worker        json.RawMessage `json:"worker,omitempty"`
+}
+
+func (api *Router) getDJStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	total, err := api.ds.MediaFile(ctx).CountAll(model.QueryOptions{
+		Filters: squirrel.Eq{"media_file.missing": false},
+	})
+	if err != nil {
+		log.Error(ctx, "Error counting songs for DJ status", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	sums, err := api.ds.DJAnalysis(ctx).Checksums()
+	if err != nil {
+		log.Error(ctx, "Error counting DJ analyses", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	analysed := min(int64(len(sums)), total)
+	resp := djStatusResponse{
+		TotalSongs:    total,
+		AnalysedSongs: analysed,
+		PendingSongs:  max(total-analysed, 0),
+	}
+	if raw, err := api.ds.Property(ctx).Get(consts.DJAnalysisStatusKey); err == nil && raw != "" && json.Valid([]byte(raw)) {
+		resp.Worker = json.RawMessage(raw)
+	} else if err != nil && !errors.Is(err, model.ErrNotFound) {
+		log.Error(ctx, "Error reading DJ analysis status", err)
+	}
+	writeJSON(w, r, resp)
 }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, v any) {

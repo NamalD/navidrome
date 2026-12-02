@@ -390,6 +390,7 @@ func (r *playlistRepository) tracksQuery(query SelectBuilder, id string) SelectB
 			"playlist_tracks.*",
 			"library.path as library_path",
 			"library.name as library_name",
+			"exists (select 1 from " + dbDJAnalysisTable + " dja where dja.media_file_id = f.id) as dj_analysed",
 		).
 		LeftJoin("annotation on (" +
 			"annotation.item_id = media_file_id" +

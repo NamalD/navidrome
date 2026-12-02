@@ -488,6 +488,20 @@ func (a *Analysis) hasOutroStems() bool {
 	return slices.Contains(a.Stems.Parts, "outro_vocals") && slices.Contains(a.Stems.Parts, "outro_inst")
 }
 
+func (a *Analysis) hasIntroDrums() bool {
+	if a.Stems == nil {
+		return false
+	}
+	return slices.Contains(a.Stems.Parts, "intro_drums")
+}
+
+func (a *Analysis) hasOutroDrums() bool {
+	if a.Stems == nil {
+		return false
+	}
+	return slices.Contains(a.Stems.Parts, "outro_drums")
+}
+
 func (a *Analysis) effectiveMood() *Mood {
 	if a.MoodOverride != nil {
 		return a.MoodOverride

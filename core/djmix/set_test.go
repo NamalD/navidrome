@@ -453,6 +453,17 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(p.Transition.Type).To(Equal(Duck))
 		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
 
+		// When both groove tracks have lossless stems (including intro_drums) and follow a StemBlend,
+		// alternate into a drum-stem Duck transition instead of repeating StemBlend indefinitely.
+		d1Stems := *d1
+		d2Stems := *d2
+		d1Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d1.Duration - 60, Parts: []string{"outro_vocals", "outro_inst", "outro_drums"}}
+		d2Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d2.Duration - 60, Parts: []string{"intro_vocals", "intro_inst", "intro_drums"}}
+		p, err = PlanTo(map[string]*Analysis{"a": &d1Stems, "b": &d2Stems}, Request{Current: "a", Rate: 1, LastTransition: StemBlend}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Duck))
+		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
+
 		// Exposed solo vocal on A must NOT trigger Duck (prevents vocal stuttering).
 		d1Voc := songWithEnergy("VocalA", 124, 64, cMajor, 0, 52, -7)
 		d1Voc.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}

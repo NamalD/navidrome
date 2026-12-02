@@ -1,9 +1,19 @@
-import numpy as np
+import json
+import stat
+import sys
+from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
+from djanalysis.__main__ import is_current
 from djanalysis.analyse import (
     SCHEMA_VERSION,
     SR,
+    STEM_PARTS,
+    STEM_SCHEMA_VERSION,
     band_energies,
+    extract_intro_outro_stems,
     mood_from_frames,
     upgrade_to_v2,
     vocal_cadence,
@@ -116,3 +126,84 @@ def test_vocal_cadence_captures_straight_vs_triplet_flow_and_skips_instrumentals
 
     # Purely instrumental tracks return None.
     assert vocal_cadence(straight_audio, bars, [0.05] * 8, bpb=4) is None
+
+
+def test_extract_intro_outro_stems_produces_lossless_16bit_flac_including_drums(tmp_path: Path, monkeypatch):
+    # Create a fake 4-stem htdemucs CLI that writes deterministic stereo WAV stems.
+    fake_demucs = tmp_path / "fake-demucs"
+    fake_demucs.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import numpy as np\n"
+        "import soundfile as sf\n"
+        "args = sys.argv[1:]\n"
+        "assert '--two-stems' not in args, f'expected 4-stem htdemucs, got {args}'\n"
+        "out_dir = Path(args[args.index('-o') + 1])\n"
+        "src = Path(args[-1])\n"
+        "stem_dir = out_dir / 'htdemucs' / src.stem\n"
+        "stem_dir.mkdir(parents=True, exist_ok=True)\n"
+        "sr = 44100\n"
+        "t = np.arange(12 * sr, dtype=np.float32) / sr\n"
+        "def write(name, mono):\n"
+        "    sf.write(stem_dir / name, np.column_stack([mono, mono]), sr, subtype='PCM_16')\n"
+        "write('vocals.wav', 0.25 * np.sin(2 * np.pi * 880 * t))\n"
+        "write('drums.wav', 0.20 * np.sin(2 * np.pi * 100 * t))\n"
+        "write('bass.wav', 0.15 * np.sin(2 * np.pi * 55 * t))\n"
+        "write('other.wav', 0.10 * np.sin(2 * np.pi * 440 * t))\n"
+    )
+    fake_demucs.chmod(fake_demucs.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr("djanalysis.analyse.find_demucs", lambda: str(fake_demucs))
+
+    src_track = tmp_path / "demo.flac"
+    src_track.write_bytes(b"placeholder")
+    dest_dir = tmp_path / "stems"
+
+    meta, vocal_mono = extract_intro_outro_stems(src_track, duration=12.0, dest_dir=dest_dir, window_sec=4.0)
+    assert meta is not None
+    assert vocal_mono is not None and len(vocal_mono) > 10 * SR
+    assert meta["intro_end"] == 4.0
+    assert meta["outro_start"] == 8.0
+    assert meta["parts"] == list(STEM_PARTS)
+
+    for part in STEM_PARTS:
+        flac_path = dest_dir / f"{part}.flac"
+        assert flac_path.exists(), f"missing {part}.flac"
+        info = sf.info(str(flac_path))
+        assert info.format == "FLAC"
+        assert info.subtype == "PCM_16"
+        assert info.samplerate == SR
+        assert info.channels == 2
+        assert abs(info.duration - 4.0) < 0.05
+
+    # Verify intro_inst is the un-attenuated sum of drums + bass + other (RMS ~ sqrt(0.2^2 + 0.15^2 + 0.1^2) / sqrt(2)).
+    inst_data, _ = sf.read(str(dest_dir / "intro_inst.flac"), dtype="float32")
+    drums_data, _ = sf.read(str(dest_dir / "intro_drums.flac"), dtype="float32")
+    inst_rms = float(np.sqrt(np.mean(inst_data[:, 0] ** 2)))
+    drums_rms = float(np.sqrt(np.mean(drums_data[:, 0] ** 2)))
+    expected_inst_rms = float(np.sqrt((0.20**2 + 0.15**2 + 0.10**2) / 2.0))
+    expected_drums_rms = 0.20 / float(np.sqrt(2.0))
+    assert abs(inst_rms - expected_inst_rms) < 0.01
+    assert abs(drums_rms - expected_drums_rms) < 0.01
+
+
+def test_is_current_requires_drum_stems_when_want_stems_is_true(tmp_path: Path):
+    song = {"id": "s1", "size": 12345}
+    p = tmp_path / "s1.json"
+
+    # Legacy 2-stem schema 3 analysis (missing intro_drums / outro_drums) must be refreshed when --stems is requested.
+    p.write_text(json.dumps({
+        "schema": STEM_SCHEMA_VERSION,
+        "source": {"size": 12345},
+        "stems": {"intro_end": 45.0, "outro_start": 100.0, "parts": ["intro_vocals", "intro_inst", "outro_vocals", "outro_inst"]},
+    }))
+    assert is_current(p, song, want_stems=False) is True
+    assert is_current(p, song, want_stems=True) is False
+
+    # Complete 6-part stem set satisfies want_stems=True.
+    p.write_text(json.dumps({
+        "schema": STEM_SCHEMA_VERSION,
+        "source": {"size": 12345},
+        "stems": {"intro_end": 45.0, "outro_start": 100.0, "parts": list(STEM_PARTS)},
+    }))
+    assert is_current(p, song, want_stems=True) is True

@@ -45,6 +45,7 @@ const defaultConfig = {
   enableInspect: true,
   pluginsEnabled: true,
   enableDownloader: false,
+  enableDJAnalysis: false,
 }
 
 let config

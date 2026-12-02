@@ -1,9 +1,16 @@
 import { Deck } from './deck'
 import {
+  MIN_DRUM_REF_LEVEL,
+  computeEnvelopeRefLevel,
+  createDrumEnvelopeNode,
+} from './sidechain'
+import {
   FILTER_BYPASS_HPF,
   FILTER_BYPASS_LPF,
   applyExpLane,
   applyLane,
+  duckBaseFader,
+  duckDepthLane,
   transitionTimeline,
 } from './timeline'
 import { beatWarp } from './warp'
@@ -82,7 +89,9 @@ export class DjEngine {
     createContext = (sampleRate) =>
       new AudioContext({ sampleRate, latencyHint: 'playback' }),
     createStretch,
+    createEnvelopeFollower = createDrumEnvelopeNode,
     fetchFn,
+    stemFetchFn,
     timers = window,
     onMixEvent = null,
   } = {}) {
@@ -93,7 +102,9 @@ export class DjEngine {
         const SignalsmithStretch = await loadStretch()
         return SignalsmithStretch(ctx)
       })
+    this.createEnvelopeFollower = createEnvelopeFollower
     this.fetchFn = fetchFn
+    this.stemFetchFn = stemFetchFn || fetchFn || ((...args) => fetch(...args))
     this.timers = timers
     this.onMixEvent = onMixEvent
     this.ctx = null
@@ -443,6 +454,9 @@ export class DjEngine {
           } else if (timeline.type === 'stem_blend') {
             // Attempt to arm Phase 3 stem clips in the background; main blend runs as seamless fallback if unavailable.
             this.tryArmStemBlend(deck, inc, timeline, warp)
+          } else if (timeline.type === 'duck') {
+            // Opportunistically arm Track B's lossless drum stem + real-time envelope follower; synthetic ducking is fallback.
+            this.tryArmDrumDuck(deck, inc, timeline, warp)
           }
         }
         this.startMix(deck, inc, timeline, warp, {
@@ -483,10 +497,10 @@ export class DjEngine {
   tryArmStemBlend(deck, inc, timeline, warp) {
     const aStemUrl = deck.track?.stemUrl
     const bStemUrl = inc.track?.stemUrl
-    if (!bStemUrl || !timeline.stems || !this.fetchFn) return
+    if (!bStemUrl || !timeline.stems || !this.stemFetchFn) return
     const loadClip = async (url) => {
       if (!url) return null
-      const res = await this.fetchFn(url)
+      const res = await this.stemFetchFn(url)
       if (!res.ok) return null
       const buf = await res.arrayBuffer()
       return this.ctx.decodeAudioData(buf)
@@ -609,6 +623,103 @@ export class DjEngine {
       })
       .catch(() => {
         // Fallback: main 3-band blend lanes are already scheduled and unaffected.
+      })
+  }
+
+  // Opportunistically fetches Track B's lossless `intro_drums` FLAC stem for `duck` transitions and wires
+  // a real-time AudioWorklet envelope follower onto Track A's `duckGain` node, replacing the synthetic
+  // beat-synced duck fader with a smooth base fade + real drum-driven sidechain pump.
+  // Falls back cleanly to the already-scheduled synthetic duck fader if stems are absent or arrive late.
+  tryArmDrumDuck(deck, inc, timeline, warp) {
+    const bStemUrl = inc.track?.stemUrl
+    if (!bStemUrl || !this.stemFetchFn || !deck.duckGain) return
+    const parts = inc.analysis?.stems?.parts
+    if (!Array.isArray(parts) || !parts.includes('intro_drums')) return
+    const startT = warp[0].t
+    const bIn = Math.max(0, warp[0].input)
+    const neededB = Math.max(0.5, (timeline.endAt - startT) * warp[0].rate)
+    const introEnd = inc.analysis?.stems?.intro_end
+    if (Number.isFinite(introEnd) && bIn + neededB > introEnd + 0.5) return
+
+    const loadDrumClip = async () => {
+      const res = await this.stemFetchFn(bStemUrl('intro_drums'))
+      if (!res || !res.ok) return null
+      const buf = await res.arrayBuffer()
+      return this.ctx.decodeAudioData(buf)
+    }
+
+    loadDrumClip()
+      .then(async (drumsBuf) => {
+        if (!drumsBuf) return
+        if (!this.mix || this.mix.timeline !== timeline || deck.released) return
+        if (this.ctx.currentTime >= startT - 0.05) return
+        const clipDur =
+          drumsBuf.duration ??
+          (drumsBuf.sampleRate ? drumsBuf.length / drumsBuf.sampleRate : 0)
+        if (bIn + neededB > clipDur + 0.5) return
+
+        const refLevel = computeEnvelopeRefLevel(drumsBuf, bIn, neededB)
+        if (refLevel < MIN_DRUM_REF_LEVEL) return
+
+        const [drumNode, envNode] = await Promise.all([
+          this.createStretch(this.ctx),
+          this.createEnvelopeFollower(this.ctx, { refLevel }),
+        ])
+        if (!envNode) {
+          drumNode.disconnect?.()
+          return
+        }
+        const channels = []
+        for (let c = 0; c < drumsBuf.numberOfChannels; c++) {
+          channels.push(drumsBuf.getChannelData(c).slice())
+        }
+        await drumNode.addBuffers(
+          channels,
+          channels.map((ch) => ch.buffer),
+        )
+        if (
+          !this.mix ||
+          this.mix.timeline !== timeline ||
+          deck.released ||
+          this.ctx.currentTime >= startT - 0.05
+        ) {
+          drumNode.dropBuffers?.()
+          drumNode.disconnect?.()
+          envNode.disconnect?.()
+          return
+        }
+
+        drumNode.connect(envNode)
+        envNode.connect(deck.duckGain.gain)
+        const depthParam = envNode.parameters?.get?.('depth')
+        applyLane(
+          depthParam,
+          duckDepthLane(startT, timeline.endAt, timeline.duckDepth),
+        )
+        drumNode.schedule({
+          output: startT,
+          input: bIn,
+          rate: warp[0].rate,
+          semitones: 0,
+          active: true,
+        })
+        deck.stemBuses.push({ node: drumNode, envNode })
+
+        // Replace synthetic beat-synced duck fader with smooth base fade while real drum envelope drives duckGain.
+        const firstT = Math.min(timeline.a.fader?.[0]?.[0] ?? startT, startT)
+        deck.fader.gain.cancelScheduledValues(firstT)
+        applyLane(deck.fader.gain, duckBaseFader(startT, timeline.endAt))
+        this.onMixEvent?.({
+          kind: 'drum_duck_armed',
+          fromId: deck.key,
+          toId: inc.key,
+          plannedType: 'duck',
+          actualType: 'duck',
+          note: `ref=${refLevel.toFixed(3)} depth=${(timeline.duckDepth ?? 0.72).toFixed(2)}`,
+        })
+      })
+      .catch(() => {
+        // Fallback: synthetic beat-synced duck fader is already scheduled and unaffected.
       })
   }
 

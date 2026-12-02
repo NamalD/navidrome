@@ -249,22 +249,27 @@ var _ = Describe("DJ analysis endpoints", func() {
 	It("uploads and serves intro/outro stem clips while rejecting invalid parts", func() {
 		conf.Server.DataFolder = conf.NewDir(GinkgoT().TempDir())
 		payload := "fLaC-fake-stem-bytes"
-		w := upload(http.MethodPut, "/dj/upload/song-1/stems/intro_vocals", payload, "s3cret")
-		Expect(w.Code).To(Equal(http.StatusNoContent), w.Body.String())
+		for _, part := range []string{"intro_vocals", "intro_drums", "outro_drums"} {
+			w := upload(http.MethodPut, "/dj/upload/song-1/stems/"+part, payload+"-"+part, "s3cret")
+			Expect(w.Code).To(Equal(http.StatusNoContent), w.Body.String())
+		}
 
 		// Reject invalid stem part names.
 		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/evil", payload, "s3cret").Code).To(Equal(http.StatusBadRequest))
 		// Reject unauthorized upload.
 		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/intro_vocals", payload, "wrong").Code).To(Equal(http.StatusUnauthorized))
 
-		// Serve to authenticated user.
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/intro_vocals", &bytes.Buffer{}, userToken))
-		Expect(w.Code).To(Equal(http.StatusOK))
-		Expect(w.Body.String()).To(Equal(payload))
+		// Serve lossless FLAC clips to authenticated user.
+		for _, part := range []string{"intro_vocals", "intro_drums", "outro_drums"} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/"+part, &bytes.Buffer{}, userToken))
+			Expect(w.Code).To(Equal(http.StatusOK))
+			Expect(w.Header().Get("Content-Type")).To(Equal("audio/flac"))
+			Expect(w.Body.String()).To(Equal(payload + "-" + part))
+		}
 
 		// Missing stem returns 404.
-		w = httptest.NewRecorder()
+		w := httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/stems/song-1/outro_inst", &bytes.Buffer{}, userToken))
 		Expect(w.Code).To(Equal(http.StatusNotFound))
 	})
@@ -368,5 +373,48 @@ var _ = Describe("DJ analysis endpoints", func() {
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/logs", &bytes.Buffer{}, userToken))
 		Expect(w.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("stores worker status via upload key and exposes coverage + status to admins only", func() {
+		admin := model.User{ID: "admin-1", UserName: "admin", NewPassword: "adminpass", IsAdmin: true}
+		Expect(ds.MockedUser.Put(&admin)).To(Succeed())
+		adminToken, err := auth.CreateToken(&admin)
+		Expect(err).ToNot(HaveOccurred())
+
+		mf := ds.MockedMediaFile.(*tests.MockMediaFileRepo)
+		mf.SetData(model.MediaFiles{{ID: "song-1", Title: "One"}, {ID: "song-2", Title: "Two"}})
+		mf.SetCountAll(2)
+		Expect(upload(http.MethodPut, "/dj/upload/song-1", analysis, "s3cret").Code).To(Equal(http.StatusNoContent))
+
+		// Rejects invalid status uploads and missing keys.
+		Expect(upload(http.MethodPut, "/dj/upload/status", `{"state":"running"}`, "").Code).To(Equal(http.StatusUnauthorized))
+		Expect(upload(http.MethodPut, "/dj/upload/status", `{"state":""}`, "s3cret").Code).To(Equal(http.StatusBadRequest))
+
+		statusPayload := `{"state":"paused_game","game":"game.exe","pending":1,"nextRunAt":"2026-12-02T00:31:34Z"}`
+		Expect(upload(http.MethodPut, "/dj/upload/status", statusPayload, "s3cret").Code).To(Equal(http.StatusNoContent))
+
+		// Non-admin is forbidden.
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/status", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusForbidden))
+
+		// Admin receives coverage counts plus stored worker status.
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/status", &bytes.Buffer{}, adminToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+
+		var got struct {
+			TotalSongs    int64          `json:"totalSongs"`
+			AnalysedSongs int64          `json:"analysedSongs"`
+			PendingSongs  int64          `json:"pendingSongs"`
+			Worker        map[string]any `json:"worker"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &got)).To(Succeed())
+		Expect(got.TotalSongs).To(Equal(int64(2)))
+		Expect(got.AnalysedSongs).To(Equal(int64(1)))
+		Expect(got.PendingSongs).To(Equal(int64(1)))
+		Expect(got.Worker).To(HaveKeyWithValue("state", "paused_game"))
+		Expect(got.Worker).To(HaveKeyWithValue("game", "game.exe"))
+		Expect(got.Worker).To(HaveKeyWithValue("nextRunAt", "2026-12-02T00:31:34Z"))
 	})
 })

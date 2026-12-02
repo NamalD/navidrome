@@ -29,6 +29,37 @@ const powerCurve = (t0, t1, from, to) => {
 
 const round = (x) => Math.round(x * 1e6) / 1e6
 
+// Smooth base fader lane for Track A when real drum-stem sidechain ducking drives `duckGain` directly:
+// holds full level across the first half while sidechain depth ramps in, then glides cleanly out on an
+// equal-power curve over the second half.
+export const duckBaseFader = (startT, endAt) => {
+  const mid = startT + Math.max(0, endAt - startT) * 0.5
+  return [
+    [round(startT), 1],
+    ...powerCurve(mid, endAt, 1, 0).map(([t, v]) => [round(t), round(v)]),
+  ]
+}
+
+// Smooth sidechain depth automation lane for the real-time drum envelope follower AudioWorklet:
+// ramps organically from 0 to `depth` across the first 55% of the transition (matching Showcase 2B/3),
+// holds through handover, and resets to 0 right after `endAt`.
+export const duckDepthLane = (startT, endAt, depth = 0.72) => {
+  const d = Math.max(0, endAt - startT)
+  const rampEnd = startT + d * 0.55
+  const clamped = Math.max(0.25, Math.min(0.9, depth))
+  const points = [[round(startT), 0]]
+  for (let i = 1; i <= CURVE_POINTS; i++) {
+    const x = i / CURVE_POINTS
+    points.push([
+      round(startT + x * (rampEnd - startT)),
+      round(clamped * Math.pow(x, 1.5)),
+    ])
+  }
+  points.push([round(endAt), round(clamped)])
+  points.push([round(endAt + 0.02), 0])
+  return points
+}
+
 // Returns { type, endAt, a: lanes, b: { startAt, input, rate, semitones, ...lanes } }. Lanes are lists of
 // [time, value] points, each reached by a linear (or exponential, for sweepFreq) ramp from the one before.
 export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {

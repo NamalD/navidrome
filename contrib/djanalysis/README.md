@@ -21,7 +21,7 @@ Per song, downloaded as the original file through the Subsonic `download` endpoi
 | `bar_vocal_ratio` | Per-bar 0..1 vocal prominence (from Demucs vocal stem RMS when `--stems` is used, else a spectral vocal-band tonality estimate) |
 | `phrases` | Bar indices where a section starts: peaks in bar-to-bar change of the band energies, at least 8 bars apart, snapped to 4-bar steps |
 | `sections` | Named phrase spans (`intro`, `verse`, `chorus`, `breakdown`, `drop`, `outro`) classified from energy, low-end, vocal ratio, and position |
-| `stems` | Optional (`--stems`, schema 3): intro/outro 45 s 2-stem clips (`intro_vocals`, `intro_inst`, `outro_vocals`, `outro_inst`) extracted via Demucs and uploaded to `/api/dj/upload/{id}/stems/{part}` |
+| `stems` | Optional (`--stems`, schema 3): lossless 16-bit FLAC intro/outro 45 s clips (`intro_vocals`, `intro_inst`, `intro_drums`, `outro_vocals`, `outro_inst`, `outro_drums`) extracted via 4-stem `htdemucs` and uploaded to `/api/dj/upload/{id}/stems/{part}` |
 | `embedding` | Mean Discogs-EffNet embedding (1280 numbers, unit length) for sound similarity, or null for audio under ~2 s; the player never gets it |
 | `source` | Song ID, file size, artist, title, album, duration |
 
@@ -50,6 +50,7 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 
 ```sh
 ~/hdd/djanalysis/venv/bin/python -m djanalysis run [--limit N] [--id SONG_ID] [--force] [--stems] [--ignore-game]
+~/hdd/djanalysis/venv/bin/python -m djanalysis status [--watch] [--offline] [--sync] [--json]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis regrid [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis upload
 journalctl --user -u djanalysis

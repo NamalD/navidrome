@@ -3,6 +3,7 @@ import { useMediaQuery } from '@material-ui/core'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 import { QualityInfo } from '../common'
+import { SongUnanalysedBadge } from '../common/DjAnalysisBadge'
 import { decisionService } from '../transcode'
 import useStyle from './styles'
 import { useDrag } from 'react-dnd'
@@ -68,6 +69,7 @@ const AudioTitle = React.memo(({ audioInfo, gainInfo, isMobile }) => {
             {...transcodeProps}
           />
         )}
+        {!audioInfo.isRadio && <SongUnanalysedBadge record={song} />}
       </span>
       {isMobile ? (
         <>

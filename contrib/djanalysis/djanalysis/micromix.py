@@ -416,8 +416,34 @@ process.stdout.write(JSON.stringify(out))
     return resolved
 
 
-def extract_drum_envelope(wav_path: Path, start_sec: float, dur_sec: float) -> np.ndarray | None:
-    """Optionally extracts 4-stem drums via Demucs on a short clip and returns a smooth 0..1 amplitude envelope."""
+def _drum_envelope_from_audio(drums: np.ndarray) -> np.ndarray:
+    """Computes a smooth 0..1 amplitude envelope (8 ms attack, 110 ms release, p97 normalized) from stereo drums."""
+    mono = np.mean(np.abs(drums), axis=1)
+    atk = math.exp(-1.0 / (0.008 * SR))
+    rel = math.exp(-1.0 / (0.110 * SR))
+    out = np.zeros(len(mono), dtype=np.float64)
+    v = 0.0
+    for i, s in enumerate(mono):
+        c = atk if s > v else rel
+        v = c * v + (1.0 - c) * float(s)
+        out[i] = v
+    p97 = float(np.percentile(out, 97)) + 1e-6
+    return np.clip(out / p97, 0.0, 1.0)
+
+
+def extract_drum_envelope(
+    wav_path: Path,
+    start_sec: float,
+    dur_sec: float,
+    song_id: str | None = None,
+) -> np.ndarray | None:
+    """Returns a smooth 0..1 drum amplitude envelope, reusing cached lossless `intro_drums.flac` when available."""
+    if song_id:
+        cached = STEMS_DIR / song_id / "intro_drums.flac"
+        if cached.exists():
+            info = sf.info(str(cached))
+            if start_sec + dur_sec <= info.duration + 0.25:
+                return _drum_envelope_from_audio(read_slice(cached, start_sec, dur_sec))
     demucs_bin = find_demucs()
     if not demucs_bin:
         return None
@@ -435,18 +461,7 @@ def extract_drum_envelope(wav_path: Path, start_sec: float, dur_sec: float) -> n
         if not drums_wav.exists():
             return None
         drums, _ = sf.read(str(drums_wav), dtype="float32", always_2d=True)
-        mono = np.mean(np.abs(drums), axis=1)
-        # Fast attack (8 ms), musical release (110 ms) envelope follower
-        atk = math.exp(-1.0 / (0.008 * SR))
-        rel = math.exp(-1.0 / (0.110 * SR))
-        out = np.zeros(len(mono), dtype=np.float64)
-        v = 0.0
-        for i, s in enumerate(mono):
-            c = atk if s > v else rel
-            v = c * v + (1.0 - c) * float(s)
-            out[i] = v
-        p95 = float(np.percentile(out, 97)) + 1e-6
-        return np.clip(out / p95, 0.0, 1.0)
+        return _drum_envelope_from_audio(drums)
 
 
 def render_pair_excerpt(
@@ -503,7 +518,7 @@ def render_pair_excerpt(
     drum_env = None
     drum_depth = 0.0
     if drum_duck and tl["type"] in ("duck", "blend", "filter"):
-        env_raw = extract_drum_envelope(wav_b, b_input, b_needed_ctx * b_rate)
+        env_raw = extract_drum_envelope(wav_b, b_input, b_needed_ctx * b_rate, song_id=item["to"])
         if env_raw is not None:
             # Resample envelope to match stretched B timing
             if abs(b_rate - 1.0) > 1e-4:
@@ -615,7 +630,9 @@ def render_chain_mix(
     if drum_duck_indices:
         for k in sorted(drum_duck_indices):
             if 0 <= k < m and items[k]["timeline"]["type"] in ("duck", "blend", "filter"):
-                env_raw = extract_drum_envelope(wavs[k + 1], b_in[k], (D[k] + 4.0) * b_rate[k])
+                env_raw = extract_drum_envelope(
+                    wavs[k + 1], b_in[k], (D[k] + 4.0) * b_rate[k], song_id=song_ids[k + 1]
+                )
                 if env_raw is not None:
                     if abs(b_rate[k] - 1.0) > 1e-4:
                         new_len = int(round(len(env_raw) / b_rate[k]))

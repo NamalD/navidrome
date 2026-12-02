@@ -494,8 +494,14 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		bInFull >= max(b.medianFull()-5.0, -11.0) &&
 		(b.effectiveMood() == nil || b.effectiveMood().Danceable >= 0.75)
 
+	preferDrumDuck := canDuck &&
+		b.hasIntroDrums() &&
+		inStart < b.Stems.IntroEnd &&
+		lastTransition == StemBlend &&
+		typeAllowed(allowedTypes, Duck)
+
 	flow, hasFlow := vocalFlowScore(a, b)
-	if hasBothStems && typeAllowed(allowedTypes, StemBlend) {
+	if hasBothStems && !preferDrumDuck && typeAllowed(allowedTypes, StemBlend) {
 		trType = StemBlend
 		switch {
 		case clash > 0.25 || (hasFlow && flow < 0.45 && clash > 0.18):
@@ -506,10 +512,10 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		default:
 			stemMode = "vocal_carry"
 		}
-	} else if canVocalTease && typeAllowed(allowedTypes, StemBlend) {
+	} else if canVocalTease && !preferDrumDuck && typeAllowed(allowedTypes, StemBlend) {
 		trType = StemBlend
 		stemMode = "vocal_tease"
-	} else if canDuck && (lastTransition == Blend || lastTransition == Filter || !typeAllowed(allowedTypes, Blend)) && typeAllowed(allowedTypes, Duck) {
+	} else if canDuck && (lastTransition == Blend || lastTransition == Filter || lastTransition == StemBlend || !typeAllowed(allowedTypes, Blend)) && typeAllowed(allowedTypes, Duck) {
 		trType = Duck
 		duckDepth = 0.72
 		if bars > 8 {

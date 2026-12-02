@@ -104,6 +104,7 @@ func (api *Router) routes() http.Handler {
 			api.addPluginRoute(r)
 			api.addMetadataRoute(r)
 			api.addStorageRoute(r)
+			api.addDJStatusRoute(r)
 			api.addDownloaderRoute(r)
 			api.RX(r, "/library", api.libs.NewRepository, true)
 		})

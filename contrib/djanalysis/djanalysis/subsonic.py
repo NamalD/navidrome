@@ -130,3 +130,8 @@ class Uploader:
         path = f"/{urllib.parse.quote(song_id, safe='')}/stems/{urllib.parse.quote(part, safe='')}"
         with urllib.request.urlopen(self._request("PUT", path, body, content_type="audio/flac"), timeout=120):
             pass
+
+    def put_status(self, payload: dict) -> None:
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        with urllib.request.urlopen(self._request("PUT", "/status", body), timeout=15):
+            pass

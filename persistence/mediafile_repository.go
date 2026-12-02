@@ -30,12 +30,13 @@ type dbMediaFile struct {
 	*model.MediaFile `structs:",flatten"`
 	Participants     string `structs:"-" json:"-"`
 	Tags             string `structs:"-" json:"-"`
-	// These are necessary to map the correct names (rg_*) to the correct fields (RG*)
+	// These are necessary to map the correct names (rg_*, dj_*) to the correct fields (RG*, DJ*)
 	// without using `db` struct tags in the model.MediaFile struct
 	RgAlbumGain *float64 `structs:"-" json:"-"`
 	RgAlbumPeak *float64 `structs:"-" json:"-"`
 	RgTrackGain *float64 `structs:"-" json:"-"`
 	RgTrackPeak *float64 `structs:"-" json:"-"`
+	DjAnalysed  bool     `structs:"-" json:"-"`
 }
 
 // String guards the promoted MediaFile.String(), which would dereference a nil MediaFile.
@@ -51,6 +52,7 @@ func (m *dbMediaFile) PostScan() error {
 	m.RGTrackPeak = m.RgTrackPeak
 	m.RGAlbumGain = m.RgAlbumGain
 	m.RGAlbumPeak = m.RgAlbumPeak
+	m.DJAnalysed = m.DjAnalysed
 	var err error
 	m.MediaFile.Participants, err = unmarshalParticipants(m.Participants)
 	if err != nil {
@@ -205,9 +207,11 @@ func (r *mediaFileRepository) UpdateProbeData(id string, data string) error {
 
 func (r *mediaFileRepository) selectMediaFile(options ...model.QueryOptions) SelectBuilder {
 	sql := r.newSelect(options...).Columns("media_file.*", "library.path as library_path", "library.name as library_name",
-		"coalesce("+dbFetchedLyricsTable+".fetched_lyrics, '') as fetched_lyrics").
+		"coalesce("+dbFetchedLyricsTable+".fetched_lyrics, '') as fetched_lyrics",
+		"case when "+dbDJAnalysisTable+".media_file_id is not null then 1 else 0 end as dj_analysed").
 		LeftJoin("library on media_file.library_id = library.id").
-		LeftJoin(dbFetchedLyricsTable + " on " + dbFetchedLyricsTable + ".media_file_id = media_file.id")
+		LeftJoin(dbFetchedLyricsTable + " on " + dbFetchedLyricsTable + ".media_file_id = media_file.id").
+		LeftJoin(dbDJAnalysisTable + " on " + dbDJAnalysisTable + ".media_file_id = media_file.id")
 	sql = r.withAnnotation(sql, "media_file.id")
 	sql = r.withBookmark(sql, "media_file.id")
 	return r.applyLibraryFilter(sql)

@@ -134,18 +134,56 @@ const fakeStretch = (nodes) => async () => {
   return node
 }
 
-const setup = () => {
+const setup = ({
+  fetchFn,
+  stemFetchFn,
+  createEnvelopeFollower,
+  onMixEvent,
+  decodeDrumBuffer,
+} = {}) => {
   const contexts = []
   const nodes = []
+  const envNodes = []
   const engine = new DjEngine({
     createContext: (rate) => {
       const ctx = new FakeContext(rate)
+      if (decodeDrumBuffer) {
+        const origDecode = ctx.decodeAudioData.bind(ctx)
+        ctx.decodeAudioData = (buf) => {
+          const bytes = new Uint8Array(buf)
+          if (bytes.length === 4 && bytes[0] === 0x44 && bytes[1] === 0x52) {
+            return Promise.resolve(decodeDrumBuffer())
+          }
+          return origDecode(buf)
+        }
+      }
       contexts.push(ctx)
       return ctx
     },
     createStretch: fakeStretch(nodes),
-    fetchFn: (url) => fakeFetch(silence, { chunk: 50000 })(),
+    createEnvelopeFollower:
+      createEnvelopeFollower ||
+      (async (_ctx, opts) => {
+        const depthParam = param(0)
+        const node = {
+          opts,
+          connectedTo: [],
+          disconnected: false,
+          parameters: new Map([['depth', depthParam]]),
+          connect(dest) {
+            this.connectedTo.push(dest)
+          },
+          disconnect() {
+            this.disconnected = true
+          },
+        }
+        envNodes.push(node)
+        return node
+      }),
+    fetchFn: fetchFn || ((url) => fakeFetch(silence, { chunk: 50000 })()),
+    stemFetchFn,
     timers: { setInterval: () => 1, clearInterval: () => {} },
+    onMixEvent,
   })
   const events = []
   for (const type of ['metadata', 'ready', 'ended', 'error']) {
@@ -162,7 +200,7 @@ const setup = () => {
     })
     engine.tick()
   }
-  return { engine, contexts, nodes, events, at }
+  return { engine, contexts, nodes, envNodes, events, at }
 }
 
 const track = (key, extra = {}) => ({
@@ -460,5 +498,171 @@ describe('DjEngine', () => {
     expect(events[0]).toEqual(['set', 20000, t0 + 12])
     expect(events[1]).toEqual(['set', 20000, t0 + 16])
     expect(events[2]).toEqual(['ramp', 3200, t0 + 20])
+  })
+
+  it('arms real-time drum-stem sidechain ducking when intro_drums is present and cleans up on handover', async () => {
+    const drumMarker = new Uint8Array([0x44, 0x52, 0x55, 0x4d])
+    const makePunchyDrums = () => {
+      const length = 10 * RATE
+      const data = new Float32Array(length)
+      for (let s = 0; s < length; s += Math.round(0.5 * RATE)) {
+        for (let i = 0; i < Math.round(0.06 * RATE) && s + i < length; i++) {
+          data[s + i] = 0.75 * Math.exp(-i / (0.02 * RATE))
+        }
+      }
+      return {
+        numberOfChannels: 2,
+        sampleRate: RATE,
+        length,
+        duration: 10,
+        getChannelData: () => data,
+      }
+    }
+    const stemRequests = []
+    const mixEvents = []
+    const h = setup({
+      stemFetchFn: async (url) => {
+        stemRequests.push(url)
+        return {
+          ok: true,
+          arrayBuffer: async () => drumMarker.buffer.slice(0),
+        }
+      },
+      decodeDrumBuffer: makePunchyDrums,
+      onMixEvent: (ev) => mixEvents.push(ev),
+    })
+
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    const duckPlan = {
+      ...blendPlan,
+      transition: {
+        ...blendPlan.transition,
+        type: 'duck',
+        duckDepth: 0.78,
+      },
+    }
+    const beatsBWithDrums = () =>
+      beatsB().then((doc) => ({
+        ...doc,
+        stems: {
+          intro_end: 45,
+          outro_start: 10,
+          parts: [
+            'intro_vocals',
+            'intro_inst',
+            'intro_drums',
+            'outro_vocals',
+            'outro_inst',
+            'outro_drums',
+          ],
+        },
+      }))
+
+    h.engine.setNext(
+      track('b', {
+        plan: duckPlan,
+        analysis: beatsBWithDrums,
+        stemUrl: (part) => `/api/dj/stems/b/${part}`,
+      }),
+    )
+    await h.at(t0 + 12)
+    await until(
+      () => h.envNodes.length > 0 && h.engine.current.stemBuses.length > 0,
+    )
+
+    expect(stemRequests).toEqual(['/api/dj/stems/b/intro_drums'])
+    // Envelope follower connected directly onto Track A's duckGain.gain AudioParam with smooth 0 -> 0.78 ramp.
+    const envNode = h.envNodes[0]
+    expect(envNode.opts.refLevel).toBeGreaterThan(0.05)
+    expect(envNode.connectedTo).toContain(h.engine.current.duckGain.gain)
+    const depthEvents = envNode.parameters.get('depth').events
+    expect(depthEvents[0][1]).toBe(0)
+    expect(depthEvents.some(([, v]) => Math.abs(v - 0.78) < 1e-4)).toBe(true)
+
+    // Drum stretch node scheduled sample-locked to warp[0] with semitones = 0.
+    const drumNode = h.engine.current.stemBuses[0].node
+    expect(drumNode.schedules[0]).toMatchObject({
+      semitones: 0,
+      active: true,
+    })
+    expect(drumNode.schedules[0].output).toBeCloseTo(t0 + 16, 2)
+
+    // Track A's fader was replaced with smooth base fade (no 16+ synthetic beat-dip points).
+    const faderEvents = h.engine.current.fader.gain.events
+    expect(faderEvents.length).toBeLessThanOrEqual(12)
+    expect(faderEvents.at(-1)[1]).toBeCloseTo(0, 5)
+    expect(mixEvents.some((e) => e.kind === 'drum_duck_armed')).toBe(true)
+
+    // Handover releases the drum stem and disconnects the envelope follower.
+    await h.at(t0 + 20)
+    expect(h.engine.currentKey).toBe('b')
+    expect(envNode.disconnected).toBe(true)
+  })
+
+  it('falls back to synthetic beat-synced ducking automatically when drum stems are absent or fail to load', async () => {
+    const stemRequests = []
+    const h = setup({
+      stemFetchFn: async (url) => {
+        stemRequests.push(url)
+        return { ok: false, status: 404 }
+      },
+    })
+
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    const duckPlan = {
+      ...blendPlan,
+      transition: {
+        ...blendPlan.transition,
+        type: 'duck',
+        duckDepth: 0.72,
+      },
+    }
+
+    // Track B has no `intro_drums` stem metadata: skips fetch and runs synthetic duck fader seamlessly.
+    h.engine.setNext(
+      track('b', {
+        plan: duckPlan,
+        analysis: beatsB,
+        stemUrl: (part) => `/api/dj/stems/b/${part}`,
+      }),
+    )
+    await h.at(t0 + 12)
+    expect(stemRequests).toHaveLength(0)
+    expect(h.envNodes).toHaveLength(0)
+    // Synthetic beat-synced duck lane has many beat-pumping points (> 15).
+    expect(h.engine.current.fader.gain.events.length).toBeGreaterThan(15)
+    await h.at(t0 + 20)
+    expect(h.engine.currentKey).toBe('b')
+
+    // When metadata advertises `intro_drums` but the server returns 404, fallback still runs cleanly.
+    const h404 = setup({
+      stemFetchFn: async (url) => {
+        stemRequests.push(url)
+        return { ok: false, status: 404 }
+      },
+    })
+    await startA(h404, { analysis: beatsA })
+    const t1 = h404.engine.current.segment.t0
+    const beatsB404 = () =>
+      beatsB().then((doc) => ({
+        ...doc,
+        stems: { intro_end: 45, outro_start: 10, parts: ['intro_drums'] },
+      }))
+    h404.engine.setNext(
+      track('b', {
+        plan: duckPlan,
+        analysis: beatsB404,
+        stemUrl: (part) => `/api/dj/stems/b/${part}`,
+      }),
+    )
+    await h404.at(t1 + 12)
+    await until(() => stemRequests.length === 1)
+    expect(stemRequests).toEqual(['/api/dj/stems/b/intro_drums'])
+    expect(h404.envNodes).toHaveLength(0)
+    expect(h404.engine.current.fader.gain.events.length).toBeGreaterThan(15)
+    await h404.at(t1 + 20)
+    expect(h404.engine.currentKey).toBe('b')
   })
 })

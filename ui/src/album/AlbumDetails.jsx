@@ -25,6 +25,7 @@ import subsonic from '../subsonic'
 import { Artwork } from '../common/Artwork'
 import useCoverPalette from '../common/useCoverPalette'
 import {
+  AlbumUnanalysedBadge,
   ArtistLinkField,
   CollapsibleComment,
   DurationField,
@@ -166,6 +167,9 @@ const useStyles = makeStyles(
       },
       externalLinks: {
         marginTop: theme.spacing(1.5),
+      },
+      unanalysedBadge: {
+        marginLeft: theme.spacing(1),
       },
     }
   },
@@ -360,6 +364,11 @@ const AlbumDetails = (props) => {
             </Typography>
             <Typography component={'div'} className={classes.recordMeta}>
               <Details />
+              <AlbumUnanalysedBadge
+                record={record}
+                variant="inline"
+                className={classes.unanalysedBadge}
+              />
             </Typography>
             {config.enableStarRating && (
               <div>

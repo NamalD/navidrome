@@ -12,7 +12,12 @@ import {
 import { createDecisionService } from '../../transcode/decisionService'
 import { fetchTranscodeDecision } from '../../transcode/fetchDecision'
 import { httpClient } from '../../dataProvider'
+import {
+  clientUniqueId,
+  clientUniqueIdHeader,
+} from '../../dataProvider/httpClient'
 import { REST_URL } from '../../consts'
+import { baseUrl } from '../../utils'
 import subsonic from '../../subsonic'
 import { addTracks, setDjMode, setTrack, syncQueue } from '../../actions'
 import { processSongsForPlayback } from '../../common/playbackActions'
@@ -107,7 +112,19 @@ export const saveMoodOverride = async (id, payload) => {
 }
 
 export const djStemUrl = (id, part) =>
-  `${REST_URL}/dj/stems/${encodeURIComponent(id)}/${encodeURIComponent(part)}`
+  baseUrl(
+    `${REST_URL}/dj/stems/${encodeURIComponent(id)}/${encodeURIComponent(part)}`,
+  )
+
+const fetchDjStem = (url, options = {}) => {
+  const headers = new Headers(options.headers || {})
+  headers.set(clientUniqueIdHeader, clientUniqueId)
+  const token = localStorage.getItem('token')
+  if (token) {
+    headers.set('X-ND-Authorization', `Bearer ${token}`)
+  }
+  return fetch(url, { ...options, headers })
+}
 
 // Asks the planner how to leave `current`: into a song of its choosing, or into `next` when given. Resolves to
 // the plan (with `from` set to `current`), or null when there is none (a song not analysed, nothing left).
@@ -280,7 +297,10 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
         body: JSON.stringify(event),
       }).catch(() => {})
     }
-    const engine = new DjEngine({ onMixEvent: reportMixEvent })
+    const engine = new DjEngine({
+      onMixEvent: reportMixEvent,
+      stemFetchFn: fetchDjStem,
+    })
     const keeper = createSessionKeeper()
     const resolveTrack = (src) => {
       const id = songIdFromStreamUrl(src)

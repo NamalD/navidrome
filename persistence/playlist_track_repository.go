@@ -111,6 +111,7 @@ func (r *playlistTrackRepository) Read(id string) (any, error) {
 			"rated_at",
 			"f.*",
 			"playlist_tracks.*",
+			"exists (select 1 from " + dbDJAnalysisTable + " dja where dja.media_file_id = f.id) as dj_analysed",
 		).
 		Join("media_file f on f.id = media_file_id").
 		Where(And{Eq{"playlist_id": r.playlistId}, Eq{"playlist_tracks.id": id}})
