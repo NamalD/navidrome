@@ -6,7 +6,8 @@ each could be offered upstream as a pull request.
 
 ## Branches
 
-- `main` (default): upstream's latest release tag we have taken, plus our commits. Every push builds and deploys it.
+- `main` (default): upstream's latest release tag we have taken, plus our commits. Every push that changes more than
+  Markdown files builds and deploys it.
 - `master`: mirrors upstream's `master`. Don't commit to it.
 
 Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
@@ -85,11 +86,15 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
 
 ## Build and deploy
 
-`.github/workflows/fork-deploy.yml` checks privacy/secrets and the web UI (lint, formatting, tests), runs the Go tests,
-builds the Docker image as `ghcr.io/<owner>/navidrome:<upstream version>-<short sha>` and deploys that tag to the
-configured server (via the `vps` GitHub Environment secrets/variables `VPS_HOST`, `VPS_USER`, `VPS_DEPLOY_KEY`, and
-`VPS_KNOWN_HOSTS`), rolling back if Navidrome doesn't answer. To roll back by hand, run the workflow with an older tag.
-Upstream's own workflows are disabled in this repository.
+`.github/workflows/fork-deploy.yml` runs four jobs at once: privacy/secrets and the web UI (lint, formatting, tests),
+the Go tests, the contrib tools' tests, and the Docker image build as `ghcr.io/<owner>/navidrome:<upstream
+version>-<short sha>`. When all four pass, it deploys that tag to the configured server (via the `vps` GitHub
+Environment secrets/variables `VPS_HOST`, `VPS_USER`, `VPS_DEPLOY_KEY`, and `VPS_KNOWN_HOSTS`), rolling back if
+Navidrome doesn't answer. A failed check leaves its image in the registry, never deployed. The image build keeps the
+Dockerfile's Go build and module caches in the Actions cache (`buildkit-cache-dance`), saved again when `go.sum` or the
+Dockerfile changes. Pushes that only change Markdown files don't run it; `fork-privacy.yml` checks every push for
+private details. Only one run waits at a time: a newer push replaces a waiting run, and its run deploys both commits.
+To roll back by hand, run the workflow with an older tag. Upstream's own workflows are disabled in this repository.
 
 ## Privacy and secrets
 

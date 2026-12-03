@@ -1,0 +1,18 @@
+# Runs the privacy and secrets check on every push to `main`, including the Markdown-only pushes that
+# fork-deploy.yml skips, since this repository is public.
+name: "Fork: Privacy check"
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check privacy and secrets
+        run: ./scripts/check-privacy.sh
