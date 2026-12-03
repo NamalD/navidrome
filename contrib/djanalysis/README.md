@@ -68,15 +68,15 @@ songs need analysing.
 hopped into double time or onto the off-beat nudged the count, and 171 songs came out over 1% fast (Born Slippy
 142.2 instead of 140); the grid is now the one most beats sit on, placed by time.
 
-## Lyric mood (lyrical DJ mode)
+## Lyric mood
 
-`lyrics` adds `lyrics_mood` to the cached analyses for the planner's lyrical mode (see FORK.md); the timer runs
+`lyrics` adds `lyrics_mood` to the cached analyses, which the planner weighs alongside the sound (see FORK.md); the timer runs
 it between `run` and `upload`. It reads every song's lyrics from Navidrome (`GET /api/dj/upload/lyrics`: tags
 first, else those Navidrome fetched) and, for each analysed song whose lyrics are new or changed:
 
 1. Cleans them: drops timestamps, section labels and any line repeated more than twice. A text that is only
-   "Instrumental" (or "No lyrics") counts as no lyrics; such songs get no lyric mood and lyrical mode never picks
-   them.
+   "Instrumental" (or "No lyrics") counts as no lyrics; such songs get no lyric mood and are compared on sound
+   alone.
 2. Sends them, 20 songs per call, to a writer: `claude -p` (default, model `sonnet`) or Antigravity's `agy -p`,
    on their subscription logins, chosen with `DJ_LYRICS_WRITER=claude|agy` (and `DJ_LYRICS_MODEL`) in `dj.env`
    or `--writer`/`--model`. It returns, in English whatever the song's language, valence and arousal (-1..1), a
@@ -91,15 +91,15 @@ goes to the writer again only when its lyrics change (or with `--force`). `uploa
 analyses.
 
 `lyrics-eval` compares ways of choosing the song whose lyrics best follow another: for 40 songs, each method's
-nearest song by another artist, by the description embedding (`desc`, what lyrical mode uses), the raw-lyrics
-embedding (`text`), valence/arousal alone (`va`), and the sound (`sound`, the normal mode). The proposals are
+nearest song by another artist, by the description embedding (`desc`, what the planner uses), the raw-lyrics
+embedding (`text`), valence/arousal alone (`va`), and the sound (`sound`). The proposals are
 shuffled into blind groups (`~/hdd/djanalysis/lyrics-eval/groups.json`). `--judge claude` has an LLM rank them;
 `--html` writes `rank.html` to rank them yourself, whose "Copy results" output goes to `--rankings FILE`. Each
 method scores the mean of 1 − (rank − 1)/(candidates − 1): 1 means always ranked first.
 
 Measured on 2026-12-03 (712 songs with a lyric mood, 40 groups, Claude Sonnet judging): `desc` 0.73, `text`
 0.60, `va` 0.38, `sound` 0.32. Mixing valence/arousal into `desc` (15%, 30% or 40%) lost to `desc` alone on a
-second set of 40 groups (0.38–0.39 against 0.66), so lyrical mode ranks by `desc` only. Claude also wrote the
+second set of 40 groups (0.38–0.39 against 0.66), so the planner compares lyrics by `desc` only. Claude also wrote the
 descriptions, which may favour `desc`; your own rankings are the independent check.
 
 Run the tests with `make test`, not a bare `uv run`: the Makefile points uv's venv and cache at `~/hdd`, and

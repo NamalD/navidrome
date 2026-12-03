@@ -5,32 +5,22 @@ import (
 	"sort"
 )
 
-// ModeLyrical is the planner mode that picks the next song by how close its lyrics' mood is to the songs just
-// played, instead of by how close it sounds. Tempo and key still count a little, so the mixer can blend; the
-// sound similarity, the audio mood penalties, the energy wave and mood walks are not used.
-const ModeLyrical = "lyrical"
-
-// minLyricalPool is the fewest songs with lyric mood a lyrical pick chooses among. With fewer left (or no lyric
-// mood to start from) the planner uses the normal mode for that pick, and the plan says so in Mode.
-const minLyricalPool = 20
-
-// Lyrical mode weights: lyric mood dominates; tempo and key only keep the transitions mixable.
-const (
-	lyricWeight = 0.70
-	lyricTempo  = 0.15
-	lyricKey    = 0.15
-	// lyricVocal scales the vocal clash left in the chosen transition (planTransition's penalty, up to 0.2).
-	lyricVocal = 0.5
-)
+// lyricShare is the part of the similarity weight lyric mood takes when both the session and the candidate have
+// one; the sound keeps the rest. A song without lyrics (or after a session without any) is compared on sound
+// alone. Lyric mood rides along the sound instead of replacing it: a planner mode that picked by lyric mood alone
+// (2026-12-03) put songs whose lyrics matched after songs that felt nothing alike (a furious hardcore song into a
+// loose, hazy rock one).
+const lyricShare = 1.0 / 3
 
 // LyricsMood is a song's lyric mood from contrib/djanalysis (`djanalysis lyrics`): an English description of the
 // feeling of its lyrics, written by an LLM, embedded; and the LLM's valence and arousal. Songs without lyrics
 // (instrumentals, or only an "Instrumental" placeholder) have none.
 //
-// Lyrical mode scores only the description embedding. In a blind comparison on the library (2026-12-03, Claude
-// ranking which candidate's lyrics follow an anchor best; `djanalysis lyrics-eval`), the embedding's nearest song
-// scored 0.66-0.73, the raw-lyrics embedding's 0.60, and mixing in valence/arousal closeness, even at 15%,
-// 0.38-0.57. Valence and arousal are kept for the feedback features and for display.
+// The planner compares songs by the description embedding. In a blind comparison on the library (2026-12-03,
+// Claude ranking which candidate's lyrics follow an anchor best; `djanalysis lyrics-eval`), the embedding's nearest
+// song scored 0.66-0.73, the raw-lyrics embedding's 0.60, and mixing valence/arousal closeness into the similarity,
+// even at 15%, 0.38-0.57. So valence is not part of the similarity; it guards against big emotional jumps instead
+// (valenceJumpPenalty). Arousal is kept for the feedback features and for display.
 type LyricsMood struct {
 	SHA256      string    `json:"sha256"`             // of the lyrics text it was made from
 	Valence     float64   `json:"valence"`            // -1 (despair) .. +1 (joy)
@@ -41,9 +31,42 @@ type LyricsMood struct {
 	Embedding   []float64 `json:"embedding"` // of Description (unit length after ParseAnalysis)
 }
 
-// hasLyricsMood reports whether a song can take part in a lyrical pick.
+// hasLyricsMood reports whether a song has a lyric mood to compare.
 func (a *Analysis) hasLyricsMood() bool {
 	return a.LyricsMood != nil && len(a.LyricsMood.Embedding) > 0
+}
+
+// The valence guard: a candidate whose lyric valence is far from the current song's loses score, so a boastful,
+// on-top song is not followed by a menacing, despairing one just because both are "aggressive" (2026-12-03:
+// HUMBLE. into Guillotine, picked by sound, valence +0.25 to -0.55; Disgruntled into Dark Distance, picked by
+// lyric mood, +0.05 to -0.85). Judged blind by Claude on the lyrics where the guard changed the first pick: picking
+// by sound, the guarded pick won 30 of 40; picking by lyric mood, 21 of 40 (no loss).
+const (
+	valenceJumpFree = 0.4  // a valence difference up to this costs nothing
+	valenceJumpFull = 0.8  // from this difference on, the full penalty applies
+	valenceJumpMax  = 0.25 // enough to drop a candidate well out of the top few
+)
+
+// valenceJumpPenalty is the valence guard's penalty for cand after the current song, or, when that has no lyric
+// mood (an instrumental), after the song before it. 0 when either side has no lyric mood.
+func valenceJumpPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
+	if !cand.hasLyricsMood() {
+		return 0
+	}
+	ref := lib[curID]
+	if ref == nil || !ref.hasLyricsMood() {
+		ref = nil
+		if n := len(history); n > 0 {
+			if h := lib[history[n-1]]; h != nil && h.hasLyricsMood() {
+				ref = h
+			}
+		}
+	}
+	if ref == nil {
+		return 0
+	}
+	d := math.Abs(cand.LyricsMood.Valence - ref.LyricsMood.Valence)
+	return valenceJumpMax * clamp01((d-valenceJumpFree)/(valenceJumpFull-valenceJumpFree))
 }
 
 // sessionLyrics is the lyric mood to stay close to: the current song's description embedding, with the recent
@@ -95,7 +118,33 @@ func rankOf(sorted []float64, sim float64) float64 {
 	return (float64(below) + float64(equal-1)/2) / float64(len(sorted)-1)
 }
 
-// lyricalTotal is a candidate's score in lyrical mode, before novelty and the spacing and short-track penalties.
-func lyricalTotal(lyric, tempo, key, vocalPenalty float64) float64 {
-	return math.Max(0, lyricWeight*lyric+lyricTempo*tempo+lyricKey*key-lyricVocal*vocalPenalty)
+// blendSimilarity is the similarity a candidate is scored on: its sound rank, with lyricShare of it taken by its
+// lyric rank when it has one (hasLyric).
+func blendSimilarity(soundRank, lyricRank float64, hasLyric bool) float64 {
+	if !hasLyric {
+		return soundRank
+	}
+	return (1-lyricShare)*soundRank + lyricShare*lyricRank
+}
+
+// lyricRanks ranks the candidates that have a lyric mood by its similarity to the session's (centroid), 0..1
+// among themselves; ok[i] is false for a candidate without one, or for all when centroid is nil.
+func lyricRanks(centroid []float64, cands []*Analysis) (ranks []float64, ok []bool) {
+	ranks, ok = make([]float64, len(cands)), make([]bool, len(cands))
+	if centroid == nil {
+		return ranks, ok
+	}
+	var sims []float64
+	for _, b := range cands {
+		if b.hasLyricsMood() {
+			sims = append(sims, cosine(centroid, b.LyricsMood.Embedding))
+		}
+	}
+	sort.Float64s(sims)
+	for i, b := range cands {
+		if b.hasLyricsMood() {
+			ranks[i], ok[i] = rankOf(sims, cosine(centroid, b.LyricsMood.Embedding)), true
+		}
+	}
+	return ranks, ok
 }

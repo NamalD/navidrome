@@ -1,4 +1,4 @@
-"""Lyric mood for the DJ mixer's lyrical mode (`djanalysis lyrics`).
+"""Lyric mood for the DJ planner (`djanalysis lyrics`).
 
 Per song with lyrics in Navidrome (GET /api/dj/upload/lyrics): the lyrics are cleaned, an LLM (Claude or
 Antigravity through their command-line tools, on the user's subscriptions) writes an English description of

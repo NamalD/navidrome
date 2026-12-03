@@ -81,7 +81,7 @@ type Analysis struct {
 	Mood          *Mood         `json:"mood,omitempty"`            // automatic Essentia mood probabilities
 	MoodOverride  *Mood         `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
 	Stems         *StemInfo     `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
-	LyricsMood    *LyricsMood   `json:"lyrics_mood,omitempty"`     // lyric mood (djanalysis lyrics), for lyrical mode
+	LyricsMood    *LyricsMood   `json:"lyrics_mood,omitempty"`     // lyric mood (djanalysis lyrics), weighed with the sound
 	Embedding     []float64     `json:"embedding"`
 	Source        struct {
 		Artist string `json:"artist"`

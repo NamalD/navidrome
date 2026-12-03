@@ -96,7 +96,9 @@ type Score struct {
 	Energy     float64 `json:"energy,omitempty"`
 	Novelty    float64 `json:"novelty,omitempty"`
 	VocalFlow  float64 `json:"vocalFlow,omitempty"` // 0..1 rhythmic vocal cadence alignment when both tracks carry vocals
-	Lyric      float64 `json:"lyric,omitempty"`     // 0..1 lyric mood closeness (lyrical mode only; Similarity is then 0)
+	Lyric      float64 `json:"lyric,omitempty"`     // rank of B's lyric mood among the candidates with one, 0..1
+	// ValenceJump is what the valence guard took off Total (0..0.25) for a big jump in lyric valence.
+	ValenceJump float64 `json:"valenceJump,omitempty"`
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -104,7 +106,6 @@ type Plan struct {
 	SongID     string     `json:"songId"`
 	Transition Transition `json:"transition"`
 	Score      Score      `json:"score"`
-	Mode       string     `json:"mode,omitempty"` // ModeLyrical when the pick was made by lyric mood
 	// Explain says why the song was picked; only when the request asked for it (Request.Explain).
 	Explain *Explanation `json:"explain,omitempty"`
 }
@@ -120,7 +121,6 @@ type Request struct {
 	AllowedTypes   []string              // optional allowlist of transition types (empty = all allowed)
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
-	Mode           string                // "" (by sound) or ModeLyrical (by lyric mood, when enough songs have it)
 	Explain        bool                  // fill Plan.Explain
 }
 
@@ -178,7 +178,8 @@ func Choose(lib map[string]*Analysis, req Request, rnd *rand.Rand, allowed func(
 	return &top[len(top)-1], nil
 }
 
-// Rank scores every song that may follow the current one, on sound similarity, tempo and key, best first.
+// Rank scores every song that may follow the current one, on sound and lyric mood similarity, tempo and key, best
+// first.
 func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	a := lib[req.Current]
 	if a == nil {
@@ -214,12 +215,12 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if req.Mode == ModeLyrical {
-		if plans, ok := rankLyrical(lib, req, a, cands, now); ok {
-			return plans, nil
-		}
-		req.Mode = ""
+	lyricCentroid, _ := sessionLyrics(lib, a, req.History)
+	candSongs := make([]*Analysis, len(cands))
+	for i, c := range cands {
+		candSongs[i] = c.b
 	}
+	lyricRank, hasLyric := lyricRanks(lyricCentroid, candSongs)
 	sims := make([]float64, len(cands))
 	for i, c := range cands {
 		sims[i] = c.sim
@@ -230,22 +231,21 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	for i, c := range cands {
 		// Similarity as a rank (ties share one), so it is comparable with the other scores whatever the
 		// embedding's spread.
-		rank := 0.5
-		if len(cands) > 1 {
-			below := sort.SearchFloat64s(sims, c.sim)
-			equal := sort.SearchFloat64s(sims, math.Nextafter(c.sim, math.Inf(1))) - below
-			rank = (float64(below) + float64(equal-1)/2) / float64(len(cands)-1)
-		}
+		rank := rankOf(sims, c.sim)
 		if len(c.b.Embedding) == 0 || len(centroid) == 0 {
 			rank = 0
 		}
-		p := planFor(a, c.id, c.b, req, rank, 0)
+		p := planFor(a, c.id, c.b, req, blendSimilarity(rank, lyricRank[i], hasLyric[i]), 0)
+		p.Score.Similarity, p.Score.Lyric = rank, lyricRank[i]
 		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
 		whiplash, short := moodWhiplashPenalty(lib, req.Current, req.History, c.b), shortTrackPenalty(c.b)
+		vPen := valenceJumpPenalty(lib, req.Current, req.History, c.b)
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
-		p.Score.Novelty = novAdj
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short)
+		p.Score.Novelty, p.Score.ValenceJump = novAdj, vPen
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen)
+		p.Explain.splitSound(rank, lyricRank[i], hasLyric[i])
 		p.Explain.adjustments(novAdj, divPen, whiplash, short)
+		p.Explain.valenceJump(vPen)
 		plans[i] = p
 	}
 	sortPlans(plans)
@@ -257,43 +257,6 @@ type rankCand struct {
 	id  string
 	b   *Analysis
 	sim float64
-}
-
-// rankLyrical is Rank in lyrical mode: candidates with lyric mood only, scored on the rank of their lyric mood's
-// similarity to the session (lyricalTotal), novelty, and artist/album spacing. ok is false when there is no lyric mood to start
-// from or fewer than minLyricalPool candidates have one; Rank then ranks by sound.
-func rankLyrical(lib map[string]*Analysis, req Request, a *Analysis, all []rankCand, now time.Time) ([]Plan, bool) {
-	centroid, ok := sessionLyrics(lib, a, req.History)
-	if !ok {
-		return nil, false
-	}
-	var cands []rankCand
-	for _, c := range all {
-		if c.b.hasLyricsMood() {
-			c.sim = cosine(centroid, c.b.LyricsMood.Embedding)
-			cands = append(cands, c)
-		}
-	}
-	if len(cands) < minLyricalPool {
-		return nil, false
-	}
-	sims := make([]float64, len(cands))
-	for i, c := range cands {
-		sims[i] = c.sim
-	}
-	sort.Float64s(sims)
-	plans := make([]Plan, len(cands))
-	for i, c := range cands {
-		p := planFor(a, c.id, c.b, req, rankOf(sims, c.sim), 0)
-		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
-		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
-		p.Score.Novelty = novAdj
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - shortTrackPenalty(c.b))
-		p.Explain.adjustments(novAdj, divPen, 0, shortTrackPenalty(c.b))
-		plans[i] = p
-	}
-	sortPlans(plans)
-	return plans, true
 }
 
 // sortPlans orders plans best first, by song ID among equals so the order is stable.
@@ -322,9 +285,8 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 	p := planFor(a, id, b, req, math.Max(0, cosine(a.Embedding, b.Embedding)), 0)
 	if p.Explain != nil {
 		for i, f := range p.Explain.Factors {
-			if f.Name == "sound" || f.Name == "lyrics" {
+			if f.Name == "sound" {
 				// PlanTo scores raw sound similarity to the song before, not a rank among candidates.
-				p.Explain.Factors[i].Name = "sound"
 				p.Explain.Factors[i].Label = fmt.Sprintf("Sounds like the song before it (similarity %.2f of 1)", *f.Score)
 			}
 		}
@@ -363,26 +325,19 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 		Energy:     b.trackEnergy(),
 		Total:      total,
 	}
-	mode := ""
-	if req.Mode == ModeLyrical {
-		// similarity is the lyric score here; the vocal flow alignment is about sound, so it is left out.
-		mode = ModeLyrical
-		sc.Similarity, sc.Lyric = 0, similarity
-		sc.Total = lyricalTotal(similarity, tempoScore, keyScore, vocalPenalty)
-	}
+
 	if hasFlow {
 		sc.VocalFlow = math.Round(flow*1000) / 1000
 	}
 	var explain *Explanation
 	if req.Explain {
-		explain = &Explanation{Mode: mode}
-		explain.baseFactors(a, b, req, similarity, tempoScore, keyScore, vocalPenalty, flowAdj, mode == ModeLyrical, semis, isBeatmatched)
+		explain = &Explanation{}
+		explain.baseFactors(a, b, req, similarity, tempoScore, keyScore, vocalPenalty, flowAdj, semis, isBeatmatched)
 	}
 	return Plan{
 		SongID:     id,
 		Transition: t,
 		Score:      sc,
-		Mode:       mode,
 		Explain:    explain,
 	}
 }

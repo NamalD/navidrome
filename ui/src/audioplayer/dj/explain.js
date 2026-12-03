@@ -14,9 +14,6 @@ export const describePick = (e) => {
     )
     return lines
   }
-  if (e.mode === 'lyrical') {
-    lines.push('Lyrical mode: songs are picked by the mood of their lyrics.')
-  }
   if (e.walk) {
     lines.push(`The set is following the "${e.walk}" mood walk.`)
   }

@@ -59,13 +59,8 @@ describe('describePick', () => {
       ),
     ).toContain('at random among the 5 best-scoring songs')
     expect(describePick({ how: 'queued' })[0]).toContain('You queued this song')
-    expect(
-      describePick({ how: 'set', mode: 'lyrical', walk: 'build' }),
-    ).toEqual(
-      expect.arrayContaining([
-        'Lyrical mode: songs are picked by the mood of their lyrics.',
-        'The set is following the "build" mood walk.',
-      ]),
+    expect(describePick({ how: 'set', walk: 'build' })).toEqual(
+      expect.arrayContaining(['The set is following the "build" mood walk.']),
     )
   })
 })

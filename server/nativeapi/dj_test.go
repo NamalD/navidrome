@@ -215,12 +215,6 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(get("current=nope").Code).To(Equal(http.StatusNotFound))
 		Expect(get("").Code).To(Equal(http.StatusBadRequest))
 		Expect(get("current=song-1&rate=abc").Code).To(Equal(http.StatusBadRequest))
-		Expect(get("current=song-1&mode=loud").Code).To(Equal(http.StatusBadRequest))
-		// Too few songs have a lyric mood: the pick goes by sound and says so by leaving mode out.
-		w = get("current=song-1&mode=lyrical")
-		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
-		Expect(w.Body.String()).To(ContainSubstring(`"songId":"song-2"`))
-		Expect(w.Body.String()).ToNot(ContainSubstring(`"mode"`))
 	})
 
 	It("answers 404 for a song that has not been analysed", func() {

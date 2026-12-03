@@ -3,7 +3,7 @@
 For each of N anchor songs with lyrics, every method proposes its nearest song by another artist (the planner
 spaces artists, so same-artist picks would never be played):
 
-- desc:  cosine of the LLM mood-description embeddings (what lyrical mode ranks by)
+- desc:  cosine of the LLM mood-description embeddings (what the planner compares lyrics by)
 - text:  cosine of the raw-lyrics embeddings
 - va:    distance in valence and arousal (arousal counting 0.4)
 - sound: cosine of the audio embeddings (the normal DJ mode)

@@ -31,14 +31,12 @@ type SetRequest struct {
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 	Trajectory     *Trajectory           // optional mood walk / energy curve to follow instead of the wave
-	Mode           string                // "" (by sound) or ModeLyrical (by lyric mood; Trajectory is then ignored)
 	Explain        bool                  // fill each planned track's Plan.Explain
 }
 
 // SetPlan is a multi-track rolling plan: Tracks[0] leaves Current, Tracks[1] leaves Tracks[0], etc.
 type SetPlan struct {
 	Tracks []Plan `json:"tracks"`
-	Mode   string `json:"mode,omitempty"` // ModeLyrical when the set was planned by lyric mood
 }
 
 // waveEnergy returns a target energy (0..1) for `step` in an endless set, anchored smoothly to the seed song's
@@ -131,26 +129,6 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	}}
 
 	traj := req.Trajectory
-	// Lyrical mode needs a lyric mood to start from and enough songs with one; otherwise the set goes by sound.
-	lyrical := false
-	if req.Mode == ModeLyrical {
-		if _, ok := sessionLyrics(lib, start, req.History); ok {
-			n := 0
-			for _, id := range pool {
-				if !baseExcluded[id] && lib[id].hasLyricsMood() {
-					n++
-				}
-			}
-			lyrical = n >= minLyricalPool
-		}
-	}
-	if lyrical {
-		traj = nil
-	}
-	mode := ""
-	if lyrical {
-		mode = ModeLyrical
-	}
 	for d := 0; d < count; d++ {
 		step := req.Step + d + 1
 		targetE := waveEnergy(seedEnergy, step)
@@ -170,11 +148,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 			energyDelta := targetE - a.trackEnergy()
 			centroid := sessionSound(lib, a, bm.history)
 			curPoint := a.point()
-			if lyrical {
-				// The beam's history always holds the lyric songs it picked, so the session is never empty here.
-				centroid, _ = sessionLyrics(lib, a, bm.history)
-				energyDelta = 0
-			}
+			lyricCentroid, _ := sessionLyrics(lib, a, bm.history)
 
 			type cand struct {
 				id    string
@@ -192,13 +166,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				if b == nil || bm.names[songName(b)] {
 					continue
 				}
-				if lyrical && !b.hasLyricsMood() {
-					continue
-				}
 				c := cand{id: id, b: b, sim: cosine(centroid, b.Embedding)}
-				if lyrical {
-					c.sim = cosine(centroid, b.LyricsMood.Embedding)
-				}
 				if traj != nil {
 					c.point = b.point()
 					c.along, _ = trajectoryAlong(curPoint, c.point, prevTarget, target)
@@ -231,27 +199,29 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				sims[i] = c.sim
 			}
 			sort.Float64s(sims)
+			candSongs := make([]*Analysis, len(cands))
+			for i, c := range cands {
+				candSongs[i] = c.b
+			}
+			lyricRank, hasLyric := lyricRanks(lyricCentroid, candSongs)
 
 			stepPlans := make([]Plan, 0, len(cands))
-			for _, c := range cands {
-				rank := 0.5
-				if len(cands) > 1 {
-					below := sort.SearchFloat64s(sims, c.sim)
-					equal := sort.SearchFloat64s(sims, math.Nextafter(c.sim, math.Inf(1))) - below
-					rank = (float64(below) + float64(equal-1)/2) / float64(len(cands)-1)
-				}
-				if !lyrical && (len(c.b.Embedding) == 0 || len(centroid) == 0) {
+			for i, c := range cands {
+				rank := rankOf(sims, c.sim)
+				if len(c.b.Embedding) == 0 || len(centroid) == 0 {
 					rank = 0
 				}
+				// Sound and lyric mood together (see blendSimilarity).
+				sim := blendSimilarity(rank, lyricRank[i], hasLyric[i])
 				p := planFor(a, c.id, c.b, Request{
 					Current:        bm.curID,
 					Rate:           bm.curRate,
 					Semitones:      bm.curSemis,
 					LastTransition: bm.lastTr,
 					AllowedTypes:   req.AllowedTypes,
-					Mode:           mode,
 					Explain:        req.Explain,
-				}, rank, energyDelta)
+				}, sim, energyDelta)
+				p.Score.Similarity, p.Score.Lyric = rank, lyricRank[i]
 
 				// Energy curve fit (1 when right on target, falling off smoothly with distance).
 				eFit := clamp01(1 - math.Abs(c.b.trackEnergy()-targetE)/0.45)
@@ -259,6 +229,8 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				spacingPen := diversityPenalty(lib, bm.curID, bm.history, req.Exclude, c.b)
 				// Prevent emotional/intensity whiplash (sharp single-step jumps, yo-yos, and short interludes).
 				moodPen := moodWhiplashPenalty(lib, bm.curID, bm.history, c.b) + shortTrackPenalty(c.b)
+				// Keep big jumps in lyric valence out.
+				vPen := valenceJumpPenalty(lib, bm.curID, bm.history, c.b)
 				// Novelty vs familiarity balance + recent-play cooldown.
 				novAdj := noveltyAdjustment(req.Stats, now, bm.curID, bm.history, c.id)
 				// Avoid repeating non-blend exits back-to-back.
@@ -267,31 +239,28 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 					varPen = 0.06
 				}
 
-				p.Score.Novelty = novAdj
+				p.Score.Novelty, p.Score.ValenceJump = novAdj, vPen
 				e := p.Explain
 				var keyText string
-				if e != nil && !lyrical {
-					// The set scores sound, tempo and key with its own weights, replacing planFor's total.
+				if e != nil {
+					// The set scores sound, lyrics, tempo and key with its own weights, replacing planFor's total.
 					keyText = e.label("key")
 					e.Factors = e.Factors[:0]
 				}
-				if lyrical {
-					// planFor's total is already lyricalTotal; the audio mood whiplash and energy wave don't apply.
-					p.Score.Total = clamp01(p.Score.Total + novAdj - spacingPen - shortTrackPenalty(c.b) - varPen)
-					e.adjustments(novAdj, spacingPen, 0, shortTrackPenalty(c.b))
-				} else if traj == nil {
+				if traj == nil {
 					p.Score.Total = clamp01(
-						0.38*p.Score.Similarity +
+						0.38*sim +
 							0.25*p.Score.Tempo +
 							0.22*p.Score.Key +
 							0.15*eFit +
 							novAdj -
 							spacingPen -
 							moodPen -
-							varPen,
+							varPen -
+							vPen,
 					)
 					if e != nil {
-						e.weighted("sound", soundLabel(p.Score.Similarity), p.Score.Similarity, 0.38)
+						e.similarityFactors(rank, lyricRank[i], hasLyric[i], 0.38)
 						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.25)
 						e.weighted("key", keyText, p.Score.Key, 0.22)
 						e.weighted("energy", fmt.Sprintf("Energy %.2f, the set's wave aims for %.2f here", c.b.trackEnergy(), targetE), eFit, 0.15)
@@ -300,7 +269,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				} else {
 					candPoint := c.point
 					p.Score.Total = clamp01(
-						0.28*p.Score.Similarity +
+						0.28*sim +
 							0.20*p.Score.Tempo +
 							0.17*p.Score.Key +
 							0.35*trajectoryFit(candPoint, target) +
@@ -308,19 +277,19 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							spacingPen -
 							moodPen -
 							varPen -
+							vPen -
 							trajectoryStepPenalty(curPoint, candPoint, prevTarget, target),
 					)
 					if e != nil {
-						e.weighted("sound", soundLabel(p.Score.Similarity), p.Score.Similarity, 0.28)
+						e.similarityFactors(rank, lyricRank[i], hasLyric[i], 0.28)
 						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.20)
 						e.weighted("key", keyText, p.Score.Key, 0.17)
 						e.weighted("trajectory", "Fits where the mood walk should be at this step", trajectoryFit(candPoint, target), 0.35)
 						e.adjust("trajectoryStep", "Steps backwards along the walk, or leaps ahead", -trajectoryStepPenalty(curPoint, candPoint, prevTarget, target))
 					}
 				}
-				if e != nil && !lyrical {
-					e.adjustments(novAdj, spacingPen, moodPen-shortTrackPenalty(c.b), shortTrackPenalty(c.b))
-				}
+				e.adjustments(novAdj, spacingPen, moodPen-shortTrackPenalty(c.b), shortTrackPenalty(c.b))
+				e.valenceJump(vPen)
 				e.adjust("repeatExit", "Same kind of exit as the last mix", -varPen)
 				stepPlans = append(stepPlans, p)
 			}
@@ -406,7 +375,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				p.Explain.SetRank, p.Explain.PickedFrom = i+1, from
 			}
 		}
-		return &SetPlan{Tracks: beams[i].plans, Mode: mode}
+		return &SetPlan{Tracks: beams[i].plans}
 	}
 	if rnd == nil {
 		return explained(0, 1), nil

@@ -77,14 +77,10 @@ func (api *Router) addDJStatusRoute(r chi.Router) {
 //
 //	GET  /dj/analysis/{id}
 //	GET  /dj/next?current=<id>&rate=<rate>&semitones=<n>&exclude=<id>...&history=<id>...[&next=<id>][&lastTransition=<t>]
-//	     [&mode=lyrical]
 //	GET  /dj/set?current=<id>&count=<n>&rate=<rate>&semitones=<n>&step=<n>&exclude=<id>...&history=<id>...
-//	     [&walk=<preset>&walkOrigin=<id>&walkStart=<n>&walkLength=<n>][&mode=lyrical]
+//	     [&walk=<preset>&walkOrigin=<id>&walkStart=<n>&walkLength=<n>]
 //	POST /dj/sequence
 //	GET  /dj/stems/{id}/{part}
-//
-// mode=lyrical picks by lyric mood instead of sound (a walk is then ignored); the answer's "mode" says whether it
-// did, since it falls back to sound when too few songs have a lyric mood.
 func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Get("/dj/analysis/{id}", api.getDJAnalysis)
 	r.Put("/dj/analysis/{id}/mood", api.putDJMood)
@@ -105,14 +101,10 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		Exclude:        splitIDs(q["exclude"]),
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
-		Mode:           q.Get("mode"), Explain: q.Get("explain") == "1",
+		Explain:        q.Get("explain") == "1",
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
-		return
-	}
-	if !validDJMode(req.Mode) {
-		http.Error(w, "bad mode", http.StatusBadRequest)
 		return
 	}
 	if v := q.Get("rate"); v != "" {
@@ -208,15 +200,10 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 		Exclude:        splitIDs(q["exclude"]),
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
-		Mode:           q.Get("mode"),
 		Explain:        q.Get("explain") == "1",
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
-		return
-	}
-	if !validDJMode(req.Mode) {
-		http.Error(w, "bad mode", http.StatusBadRequest)
 		return
 	}
 	if v := q.Get("rate"); v != "" {
@@ -403,11 +390,6 @@ func djTrajectory(songs map[string]*djmix.Analysis, walk string, q url.Values) (
 		return nil, http.StatusInternalServerError, "Internal server error"
 	}
 	return traj, 0, ""
-}
-
-// validDJMode reports whether mode is a planner mode: "" (by sound) or djmix.ModeLyrical (by lyric mood).
-func validDJMode(mode string) bool {
-	return mode == "" || mode == djmix.ModeLyrical
 }
 
 func writePlanErrorOrJSON(w http.ResponseWriter, r *http.Request, payload any, err error) {

@@ -18,7 +18,7 @@ const runnersUp = 3
 // Factor is one part of a song's score: a weighted score (Weight × Score) or a signed adjustment (Score nil).
 // Points is what it added to the total (negative for a penalty).
 type Factor struct {
-	Name   string   `json:"name"`  // sound, lyrics, tempo, key, energy, trajectory, vocalClash, vocalFlow, novelty, spacing, moodJump, shortTrack, repeatExit, trajectoryStep
+	Name   string   `json:"name"`  // sound, lyrics, tempo, key, energy, trajectory, vocalClash, vocalFlow, novelty, spacing, moodJump, valenceJump, shortTrack, repeatExit, trajectoryStep
 	Label  string   `json:"label"` // what it measures, in words, with the numbers behind it
 	Score  *float64 `json:"score,omitempty"`
 	Weight float64  `json:"weight,omitempty"`
@@ -37,7 +37,6 @@ type Alternative struct {
 // (Request.Explain, SetRequest.Explain).
 type Explanation struct {
 	How          string        `json:"how"`
-	Mode         string        `json:"mode,omitempty"`
 	Walk         string        `json:"walk,omitempty"`         // the mood walk preset the set followed, if any
 	Step         int           `json:"step,omitempty"`         // 1 for the first song of a set, 2 for the next...
 	Rank         int           `json:"rank,omitempty"`         // 1 = the best-scoring song at this point
@@ -156,17 +155,11 @@ func (e *Explanation) label(name string) string {
 	return ""
 }
 
-// baseFactors are planFor's: by sound (or, in lyrical mode, lyric mood), tempo and key, then the vocal clash left
-// in the chosen transition and how well the two songs' vocal rhythms line up.
-func (e *Explanation) baseFactors(a, b *Analysis, req Request, similarity, tempo, key, vocalPenalty, flowAdj float64, lyrical bool, keyShift int, pitched bool) {
+// baseFactors are planFor's: by similarity (all of it named sound; Rank and PlanSet split off the lyrics' part),
+// tempo and key, then the vocal clash left in the chosen transition and how well the two songs' vocal rhythms line
+// up.
+func (e *Explanation) baseFactors(a, b *Analysis, req Request, similarity, tempo, key, vocalPenalty, flowAdj float64, keyShift int, pitched bool) {
 	keyText := keyLabel(a, b, req.Semitones, keyShift, pitched)
-	if lyrical {
-		e.weighted("lyrics", lyricsLabel(similarity), similarity, lyricWeight)
-		e.weighted("tempo", tempoLabel(a, b), tempo, lyricTempo)
-		e.weighted("key", keyText, key, lyricKey)
-		e.adjust("vocalClash", "Vocals overlap in the mix", -lyricVocal*vocalPenalty)
-		return
-	}
 	e.weighted("sound", soundLabel(similarity), similarity, 0.45)
 	e.weighted("tempo", tempoLabel(a, b), tempo, 0.30)
 	e.weighted("key", keyText, key, 0.25)
@@ -176,6 +169,33 @@ func (e *Explanation) baseFactors(a, b *Analysis, req Request, similarity, tempo
 	} else {
 		e.adjust("vocalFlow", "Vocal rhythms don't line up", flowAdj)
 	}
+}
+
+// similarityFactors adds the similarity part of a score (weight of the total): the sound's rank, and, when the
+// candidate has a lyric mood (hasLyric), the lyrics' rank taking lyricShare of the weight (see blendSimilarity).
+func (e *Explanation) similarityFactors(sound, lyric float64, hasLyric bool, weight float64) {
+	if !hasLyric {
+		e.weighted("sound", soundLabel(sound), sound, weight)
+		return
+	}
+	e.weighted("sound", soundLabel(sound), sound, weight*(1-lyricShare))
+	e.weighted("lyrics", lyricsLabel(lyric), lyric, weight*lyricShare)
+}
+
+// splitSound replaces baseFactors' single sound factor with similarityFactors' sound and lyrics.
+func (e *Explanation) splitSound(sound, lyric float64, hasLyric bool) {
+	if e == nil || len(e.Factors) == 0 || e.Factors[0].Name != "sound" {
+		return
+	}
+	weight, rest := e.Factors[0].Weight, append([]Factor{}, e.Factors[1:]...)
+	e.Factors = e.Factors[:0]
+	e.similarityFactors(sound, lyric, hasLyric, weight)
+	e.Factors = append(e.Factors, rest...)
+}
+
+// valenceJump adds the valence guard's penalty (valenceJumpPenalty), if any.
+func (e *Explanation) valenceJump(penalty float64) {
+	e.adjust("valenceJump", "Lyrics swing far between sad and happy from the song before", -penalty)
 }
 
 // adjustments are the session-level adjustments Rank and PlanSet add on top of a song's score.

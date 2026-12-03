@@ -18,7 +18,7 @@ func withLyrics(a *Analysis, axis int, valence, arousal float64) *Analysis {
 	return a
 }
 
-var _ = Describe("Lyrical mode", func() {
+var _ = Describe("Lyric mood in the planner", func() {
 	// lyricLib: the current song is melancholy (lyric axis 0, valence -0.7) and sounds like sound 0.
 	// "lyricTwin" has the same lyric mood but another sound; "soundTwin" sounds the same but its lyrics are joyful;
 	// "instrumental" sounds the same and has no lyrics. fillers are songs with lyrics far from both.
@@ -35,83 +35,102 @@ var _ = Describe("Lyrical mode", func() {
 		}
 		return lib
 	}
+	score := func(ranked []Plan, id string) Score {
+		for _, p := range ranked {
+			if p.SongID == id {
+				return p.Score
+			}
+		}
+		Fail("no plan for " + id)
+		return Score{}
+	}
 
-	It("ranks by sound without the mode", func() {
-		lib := lyricLib(minLyricalPool)
+	It("prefers, of two songs that sound alike, the one whose lyric mood is closer", func() {
+		lib := lyricLib(10)
+		lib["sameMood"] = withLyrics(song("Same mood", 120, 64, cMajor, 0), 0, -0.6, -0.3)
+		lib["otherMood"] = withLyrics(song("Other mood", 120, 64, cMajor, 0), 6, -0.6, -0.3) // same valence: no guard
 		ranked, err := Rank(lib, Request{Current: "cur"})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ranked[0].SongID).To(BeElementOf("soundTwin", "instrumental"))
-		Expect(ranked[0].Mode).To(BeEmpty())
+		same, other := score(ranked, "sameMood"), score(ranked, "otherMood")
+		Expect(same.Similarity).To(Equal(other.Similarity))
+		Expect(same.Lyric).To(BeNumerically(">", other.Lyric))
+		Expect(same.Total).To(BeNumerically(">", other.Total))
+
+		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 1}, nil, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(set.Tracks[0].SongID).ToNot(Equal("otherMood"))
 	})
 
-	It("ranks by lyric mood in lyrical mode, leaving out songs without lyrics", func() {
-		lib := lyricLib(minLyricalPool)
-		ranked, err := Rank(lib, Request{Current: "cur", Mode: ModeLyrical})
+	It("still weighs the sound above the lyric mood", func() {
+		lib := lyricLib(10)
+		lib["soundAlike"] = withLyrics(song("Sound alike", 120, 64, cMajor, 0), 6, -0.6, -0.3)
+		ranked, err := Rank(lib, Request{Current: "cur"})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ranked[0].SongID).To(Equal("lyricTwin"))
-		Expect(ranked[0].Mode).To(Equal(ModeLyrical))
-		Expect(ranked[0].Score.Lyric).To(BeNumerically(">", 0.9))
-		Expect(ranked[0].Score.Similarity).To(BeZero())
-		ids := make([]string, len(ranked))
-		for i, p := range ranked {
-			ids[i] = p.SongID
+		// lyricTwin matches the lyric mood but not the sound; soundAlike the sound but not the lyric mood.
+		Expect(score(ranked, "soundAlike").Total).To(BeNumerically(">", score(ranked, "lyricTwin").Total))
+	})
+
+	It("compares a song without lyrics on sound alone", func() {
+		lib := lyricLib(10)
+		ranked, err := Rank(lib, Request{Current: "cur"})
+		Expect(err).ToNot(HaveOccurred())
+		inst := score(ranked, "instrumental")
+		Expect(inst.Lyric).To(BeZero())
+		Expect(inst.Similarity).To(BeNumerically(">", 0.9))
+		Expect(ranked[0].SongID).To(Equal("instrumental")) // soundTwin sounds the same but loses to the valence guard
+	})
+
+	It("explains the sound and the lyrics as separate parts of the score, and the valence guard", func() {
+		lib := lyricLib(10)
+		factors := func(e *Explanation) map[string]Factor {
+			m := map[string]Factor{}
+			for _, f := range e.Factors {
+				m[f.Name] = f
+			}
+			return m
 		}
-		Expect(ids).ToNot(ContainElement("instrumental"))
-		Expect(ids).To(ContainElement("soundTwin"))
-		Expect(ids[len(ids)-1]).To(Equal("soundTwin")) // joyful lyrics after melancholy ones come last
-	})
-
-	It("starts from the latest song with lyrics when the current one has none", func() {
-		lib := lyricLib(minLyricalPool)
-		ranked, err := Rank(lib, Request{Current: "instrumental", History: []string{"cur"}, Exclude: []string{"cur"}, Mode: ModeLyrical})
+		ranked, err := Rank(lib, Request{Current: "cur", Explain: true})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ranked[0].SongID).To(Equal("lyricTwin"))
-		Expect(ranked[0].Mode).To(Equal(ModeLyrical))
-	})
-
-	It("falls back to sound when no song so far has lyrics", func() {
-		lib := lyricLib(minLyricalPool)
-		ranked, err := Rank(lib, Request{Current: "instrumental", Mode: ModeLyrical})
+		for _, p := range ranked {
+			f := factors(p.Explain)
+			switch p.SongID {
+			case "instrumental":
+				Expect(f["sound"].Weight).To(Equal(0.45))
+				Expect(f).ToNot(HaveKey("lyrics"))
+			case "soundTwin":
+				Expect(f["sound"].Weight + f["lyrics"].Weight).To(BeNumerically("~", 0.45, 1e-9))
+				Expect(f["valenceJump"].Points).To(Equal(-valenceJumpMax))
+			}
+		}
+		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 2, Explain: true}, nil, nil)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ranked[0].Mode).To(BeEmpty())
-	})
-
-	It("falls back to sound when fewer than minLyricalPool candidates have lyrics", func() {
-		lib := lyricLib(minLyricalPool - 3) // lyricTwin + soundTwin + fillers = minLyricalPool-1
-		ranked, err := Rank(lib, Request{Current: "cur", Mode: ModeLyrical})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(ranked[0].Mode).To(BeEmpty())
-		Expect(ranked[0].SongID).To(BeElementOf("soundTwin", "instrumental"))
-	})
-
-	It("plans a set by lyric mood with only songs that have lyrics, ignoring a walk", func() {
-		lib := lyricLib(minLyricalPool + 4)
-		traj, err := NewTrajectory(WalkUpbeat, lib["cur"], 0, 4)
-		Expect(err).ToNot(HaveOccurred())
-		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 4, Mode: ModeLyrical, Trajectory: traj}, nil, nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(set.Mode).To(Equal(ModeLyrical))
-		Expect(set.Tracks).To(HaveLen(4))
-		Expect(set.Tracks[0].SongID).To(Equal("lyricTwin"))
 		for _, p := range set.Tracks {
-			Expect(lib[p.SongID].hasLyricsMood()).To(BeTrue(), p.SongID)
-			Expect(p.Mode).To(Equal(ModeLyrical))
+			f := factors(p.Explain)
+			if lib[p.SongID].hasLyricsMood() {
+				Expect(f["sound"].Weight + f["lyrics"].Weight).To(BeNumerically("~", 0.38, 1e-9))
+			}
 		}
 	})
 
-	It("plans a set by sound when too few songs have lyrics", func() {
-		lib := lyricLib(2)
-		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 2, Mode: ModeLyrical}, nil, nil)
+	It("uses the latest song with lyrics when the current one has none", func() {
+		lib := lyricLib(10)
+		lib["sameMood"] = withLyrics(song("Same mood", 120, 64, cMajor, 0), 0, -0.6, -0.3)
+		lib["otherMood"] = withLyrics(song("Other mood", 120, 64, cMajor, 0), 6, -0.6, -0.3)
+		ranked, err := Rank(lib, Request{Current: "instrumental", History: []string{"cur"}, Exclude: []string{"cur"}})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(set.Mode).To(BeEmpty())
+		Expect(score(ranked, "sameMood").Lyric).To(BeNumerically(">", score(ranked, "otherMood").Lyric))
 	})
 
-	It("reads the lyric mood from an analysis document, at unit length", func() {
-		a, err := ParseAnalysis([]byte(`{"schema":3,"embedding":[3,4],"lyrics_mood":{"sha256":"x","valence":-0.5,"arousal":0.1,"embedding":[0,2]}}`))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(a.hasLyricsMood()).To(BeTrue())
-		Expect(a.LyricsMood.Embedding).To(Equal([]float64{0, 1}))
-		Expect(a.LyricsMood.Valence).To(Equal(-0.5))
+	It("guards against big jumps in lyric valence, from the previous song when the current one has none", func() {
+		lib := lyricLib(0)
+		// lib["cur"] has valence -0.7.
+		at := func(v float64) *Analysis { return withLyrics(song("x", 120, 64, cMajor, 1), 0, v, 0) }
+		Expect(valenceJumpPenalty(lib, "cur", nil, at(-0.4))).To(BeZero())                        // 0.3 apart
+		Expect(valenceJumpPenalty(lib, "cur", nil, at(-0.1))).To(BeNumerically("~", 0.125, 1e-9)) // 0.6
+		Expect(valenceJumpPenalty(lib, "cur", nil, at(0.5))).To(Equal(valenceJumpMax))            // 1.2
+		Expect(valenceJumpPenalty(lib, "cur", nil, lib["instrumental"])).To(BeZero())
+		Expect(valenceJumpPenalty(lib, "instrumental", nil, at(0.5))).To(BeZero())
+		Expect(valenceJumpPenalty(lib, "instrumental", []string{"cur"}, at(0.5))).To(Equal(valenceJumpMax))
 	})
 
 	It("records lyric mood in the features a rating is stored with", func() {
@@ -123,5 +142,13 @@ var _ = Describe("Lyrical mode", func() {
 		p = PairFeaturesFor(lib["cur"], lib["instrumental"])
 		Expect(p.LyricSimilarity).To(BeNil())
 		Expect(p.To.LyricValence).To(BeNil())
+	})
+
+	It("reads the lyric mood from an analysis document, at unit length", func() {
+		a, err := ParseAnalysis([]byte(`{"schema":3,"embedding":[3,4],"lyrics_mood":{"sha256":"x","valence":-0.5,"arousal":0.1,"embedding":[0,2]}}`))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.hasLyricsMood()).To(BeTrue())
+		Expect(a.LyricsMood.Embedding).To(Equal([]float64{0, 1}))
+		Expect(a.LyricsMood.Valence).To(Equal(-0.5))
 	})
 })
