@@ -64,7 +64,7 @@ jobs:
         working-directory: contrib/djanalysis
         run: |
           python3 -m venv /tmp/djanalysis-venv
-          /tmp/djanalysis-venv/bin/pip install --quiet numpy pytest
+          /tmp/djanalysis-venv/bin/pip install --quiet numpy pytest soundfile
           /tmp/djanalysis-venv/bin/python -m pytest -q
       - name: Work out the version
         id: version
