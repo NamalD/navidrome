@@ -26,8 +26,11 @@ const useStyles = makeStyles(
     return {
       group: {
         display: 'inline-flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 6,
+        minWidth: 0,
+        maxWidth: '100%',
         flexShrink: 0,
       },
       pair: {
@@ -75,6 +78,8 @@ const useStyles = makeStyles(
         display: 'inline-flex',
         alignItems: 'center',
         gap: 4,
+        minWidth: 0,
+        maxWidth: '100%',
         flexShrink: 0,
         whiteSpace: 'nowrap',
         border: `1px solid ${alpha(theme.palette.text.primary, isDark ? 0.14 : 0.12)}`,

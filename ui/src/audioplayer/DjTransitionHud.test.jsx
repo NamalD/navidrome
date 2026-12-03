@@ -162,4 +162,46 @@ describe('<DjTransitionHud />', () => {
       screen.getByText('Not supported in this browser'),
     ).toBeInTheDocument()
   })
+
+  it('uses a dynamic wrapping flex pill so controls never clip', () => {
+    renderHud({
+      djStatus: {
+        active: true,
+        currentBpm: 84,
+        prevItem: { trackId: 'p-1', song: { title: 'Prev Song' } },
+        nextItem: {
+          trackId: 'n-1',
+          name: 'Incoming Song',
+          song: { title: 'Incoming Song' },
+        },
+        transition: { type: 'fade', outStart: 180, outEnd: 200 },
+        rateMix: () => {},
+        feedbackFor: () => null,
+        moodForTrack: () => ({
+          mood: { sad: 0.8, relaxed: 0.7 },
+          autoMood: { sad: 0.8, relaxed: 0.7 },
+          isOverride: false,
+        }),
+        updateTrackMood: () => {},
+        walk: { preset: 'arc', length: 12 },
+        walkStep: 0,
+        canWalk: true,
+        chooseWalk: () => {},
+      },
+      currentItem: { trackId: 'c-1', song: { title: 'Current Song' } },
+      currentTime: 60,
+      isPlaying: true,
+    })
+
+    const hud = screen.getByTestId('dj-transition-hud')
+    const styles = window.getComputedStyle(hud)
+    expect(styles.display).toBe('inline-flex')
+    expect(styles.flexWrap).toBe('wrap')
+    expect(styles.width).toBe('fit-content')
+    expect(styles.maxWidth).toBe('min(100%, 1400px)')
+    expect(screen.getByText('Next: Incoming Song')).toBeInTheDocument()
+    expect(screen.getByTestId('dj-walk-trigger')).toHaveTextContent(
+      'Warm-up → peak → cool-down · 0/12',
+    )
+  })
 })

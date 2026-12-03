@@ -32,7 +32,12 @@ const useStyles = makeStyles(
         lineHeight: 1.4,
         cursor: 'pointer',
         whiteSpace: 'nowrap',
+        minWidth: 0,
+        maxWidth: '100%',
         flexShrink: 0,
+        '& svg': {
+          flexShrink: 0,
+        },
         transition: 'background-color 140ms ease, border-color 140ms ease',
         '&:hover': {
           backgroundColor: alpha(
@@ -42,6 +47,11 @@ const useStyles = makeStyles(
           borderColor: alpha(theme.palette.primary.main, 0.5),
           color: theme.palette.text.primary,
         },
+      },
+      triggerLabel: {
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
       },
       triggerOverride: {
         borderColor: alpha(theme.palette.primary.main, 0.55),
@@ -201,7 +211,7 @@ const DjMoodEditor = ({
         aria-label={`Edit mood tags: ${summary}`}
         data-testid={`dj-mood-pill-${trackId}`}
       >
-        <span>{summary}</span>
+        <span className={classes.triggerLabel}>{summary}</span>
         <RiEdit2Line size={10} aria-hidden="true" />
       </button>
       <Popover

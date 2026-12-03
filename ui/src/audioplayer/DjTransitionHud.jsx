@@ -14,11 +14,16 @@ const useStyles = makeStyles(
     return {
       pill: {
         display: 'inline-flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
-        gap: 10,
-        maxWidth: 'min(520px, calc(100vw - 48px))',
-        padding: '5px 12px 5px 8px',
-        borderRadius: 999,
+        rowGap: 6,
+        columnGap: 8,
+        width: 'fit-content',
+        minWidth: 0,
+        maxWidth: 'min(100%, 1400px)',
+        boxSizing: 'border-box',
+        padding: '5px 12px 5px 10px',
+        borderRadius: 18,
         backgroundColor: alpha(
           theme.palette.background.paper,
           isDark ? 0.86 : 0.92,
@@ -99,10 +104,18 @@ const useStyles = makeStyles(
         objectFit: 'cover',
         display: 'block',
       },
+      lead: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 8,
+        minWidth: 0,
+        maxWidth: '100%',
+        flex: '0 1 auto',
+      },
       textGroup: {
         display: 'flex',
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
         minWidth: 0,
         overflow: 'hidden',
       },
@@ -119,6 +132,8 @@ const useStyles = makeStyles(
         whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
+        minWidth: 0,
+        maxWidth: 320,
         color: theme.palette.text.primary,
       },
       badge: {
@@ -134,6 +149,9 @@ const useStyles = makeStyles(
         ),
         flexShrink: 0,
         whiteSpace: 'nowrap',
+        maxWidth: '100%',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
       },
       crossfadeWrap: {
         position: 'relative',
@@ -226,54 +244,56 @@ const DjTransitionHud = ({
       role="status"
       aria-live="polite"
     >
-      {isMixing ? (
-        <span className={classes.dualCovers}>
-          <span className={classes.miniCover}>
-            {currentItem?.cover ? (
-              <img
-                src={currentItem.cover}
-                alt=""
-                className={classes.miniCoverImg}
-              />
-            ) : (
-              <RiMusic2Line size={12} />
-            )}
+      <div className={classes.lead}>
+        {isMixing ? (
+          <span className={classes.dualCovers}>
+            <span className={classes.miniCover}>
+              {currentItem?.cover ? (
+                <img
+                  src={currentItem.cover}
+                  alt=""
+                  className={classes.miniCoverImg}
+                />
+              ) : (
+                <RiMusic2Line size={12} />
+              )}
+            </span>
+            <span className={clsx(classes.miniCover, classes.miniCoverOverlap)}>
+              {nextItem?.cover ? (
+                <img
+                  src={nextItem.cover}
+                  alt=""
+                  className={classes.miniCoverImg}
+                />
+              ) : (
+                <RiMusic2Line size={12} />
+              )}
+            </span>
           </span>
-          <span className={clsx(classes.miniCover, classes.miniCoverOverlap)}>
-            {nextItem?.cover ? (
-              <img
-                src={nextItem.cover}
-                alt=""
-                className={classes.miniCoverImg}
-              />
-            ) : (
-              <RiMusic2Line size={12} />
+        ) : (
+          <RiDiscLine
+            size={16}
+            className={clsx(
+              classes.discIcon,
+              isWarning && classes.statusWarning,
+              (!isPlaying || isWarning) && classes.discPaused,
             )}
-          </span>
-        </span>
-      ) : (
-        <RiDiscLine
-          size={16}
-          className={clsx(
-            classes.discIcon,
-            isWarning && classes.statusWarning,
-            (!isPlaying || isWarning) && classes.discPaused,
-          )}
-        />
-      )}
+          />
+        )}
 
-      <div className={classes.textGroup}>
-        <span
-          className={clsx(
-            classes.statusLabel,
-            isWarning && classes.statusWarning,
-          )}
-        >
-          {isMixing ? 'Mixing' : 'DJ'}
-        </span>
-        <span className={classes.nextTitle} title={message}>
-          {message}
-        </span>
+        <div className={classes.textGroup}>
+          <span
+            className={clsx(
+              classes.statusLabel,
+              isWarning && classes.statusWarning,
+            )}
+          >
+            {isMixing ? 'Mixing' : 'DJ'}
+          </span>
+          <span className={classes.nextTitle} title={message}>
+            {message}
+          </span>
+        </div>
       </div>
 
       {isMixing && (

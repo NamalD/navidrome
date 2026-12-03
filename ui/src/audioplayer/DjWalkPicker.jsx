@@ -51,7 +51,12 @@ const useStyles = makeStyles(
         lineHeight: 1.4,
         cursor: 'pointer',
         whiteSpace: 'nowrap',
+        minWidth: 0,
+        maxWidth: '100%',
         flexShrink: 0,
+        '& svg': {
+          flexShrink: 0,
+        },
         transition: 'background-color 140ms ease, border-color 140ms ease',
         '&:hover': {
           backgroundColor: alpha(
@@ -61,6 +66,11 @@ const useStyles = makeStyles(
           borderColor: alpha(theme.palette.primary.main, 0.5),
           color: theme.palette.text.primary,
         },
+      },
+      triggerLabel: {
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
       },
       triggerActive: {
         borderColor: alpha(theme.palette.primary.main, 0.55),
@@ -182,7 +192,7 @@ const DjWalkPicker = ({
         data-testid="dj-walk-trigger"
       >
         <RiRouteLine size={10} aria-hidden="true" />
-        <span>{summary}</span>
+        <span className={classes.triggerLabel}>{summary}</span>
       </button>
       <Popover
         open={Boolean(anchorEl)}
