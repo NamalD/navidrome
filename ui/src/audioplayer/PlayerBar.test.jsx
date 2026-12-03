@@ -268,4 +268,20 @@ describe('<PlayerBar />', () => {
       'song-1',
     )
   })
+
+  it('links the artist name in the player bar to the artist page', () => {
+    useGetOne.mockReturnValue({
+      data: {
+        id: 'song-1',
+        artistId: 'artist-m83',
+        participants: {
+          artist: [{ id: 'artist-m83', name: 'M83' }],
+        },
+      },
+      loading: false,
+    })
+    renderBar()
+    const artistLink = screen.getByRole('link', { name: 'M83' })
+    expect(artistLink).toHaveAttribute('href', '/artist/artist-m83/show')
+  })
 })

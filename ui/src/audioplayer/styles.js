@@ -8,9 +8,6 @@ const useStyle = makeStyles(
       minWidth: 0,
       textDecoration: 'none',
       color: theme.palette.text.primary,
-      '&:hover $songTitle': {
-        textDecoration: 'underline',
-      },
       '&:hover $qualityInfo': {
         opacity: 1,
       },
@@ -27,9 +24,17 @@ const useStyle = makeStyles(
       lineHeight: 1.3,
       letterSpacing: '-0.01em',
       color: theme.palette.text.primary,
+      textDecoration: 'none',
+      minWidth: 0,
       whiteSpace: 'nowrap',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
+      '&:hover': {
+        textDecoration: 'underline',
+      },
+      '&:focus-visible': {
+        textDecoration: 'underline',
+      },
     },
     songInfo: {
       display: 'block',
@@ -40,6 +45,19 @@ const useStyle = makeStyles(
       whiteSpace: 'nowrap',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
+    },
+    metaLink: {
+      color: 'inherit',
+      textDecoration: 'none',
+      transition: 'color 120ms ease',
+      '&:hover': {
+        color: theme.palette.text.primary,
+        textDecoration: 'underline',
+      },
+      '&:focus-visible': {
+        color: theme.palette.text.primary,
+        textDecoration: 'underline',
+      },
     },
     songAlbum: {
       fontStyle: 'normal',

@@ -507,6 +507,7 @@ const PlayerBar = ({
             {currentItem && (
               <AudioTitle
                 audioInfo={currentItem}
+                songRecord={songRecord}
                 gainInfo={gainInfo}
                 isMobile={false}
               />

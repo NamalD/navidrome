@@ -756,11 +756,16 @@ const MobilePlayer = ({
             >
               <div
                 className={classes.sheetMeta}
-                onClick={() => setExpanded(false)}
+                onClick={(e) => {
+                  if (e.target.closest('a')) {
+                    setExpanded(false)
+                  }
+                }}
               >
                 {currentItem && (
                   <AudioTitle
                     audioInfo={currentItem}
+                    songRecord={songRecord}
                     gainInfo={gainInfo}
                     isMobile
                   />
