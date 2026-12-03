@@ -141,6 +141,7 @@ const Player = () => {
   }, [playerState.queue, playerState.savedPlayIndex])
 
   const djMode = useSelector((state) => state.settings.djMode || false)
+  const debugMode = useSelector((state) => Boolean(state.settings.debugMode))
   // In DJ mode the mixer chooses each next song, so endless play stands aside.
   useEndlessPlay(playerState, { disabled: djMode })
 
@@ -326,6 +327,7 @@ const Player = () => {
     audioInstance,
     playerState,
     enabled: djMode,
+    explain: debugMode,
   })
   const dj = djStatus.active
 

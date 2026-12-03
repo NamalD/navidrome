@@ -649,6 +649,8 @@
         "gaplessPlayback": "Gapless playback",
         "gaplessPlaybackHelp": "Plays each song straight into the next, with no gap between tracks. Turn off if playback misbehaves in this browser.",
         "gaplessNotAvailable": "This browser can't play gaplessly",
+        "debugMode": "Debug mode",
+        "debugModeHelp": "Shows why the app decided what it did. In DJ mode, a Why? button in the play queue explains why the DJ picked each song it planned while this was on.",
         "lastfmNotConfigured": "Last.fm API-Key is not configured",
         "lastfmScrobbling": "Scrobble to Last.fm",
         "listenBrainzScrobbling": "Scrobble to ListenBrainz",

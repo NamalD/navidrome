@@ -2,6 +2,7 @@ package djmix
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -104,6 +105,8 @@ type Plan struct {
 	Transition Transition `json:"transition"`
 	Score      Score      `json:"score"`
 	Mode       string     `json:"mode,omitempty"` // ModeLyrical when the pick was made by lyric mood
+	// Explain says why the song was picked; only when the request asked for it (Request.Explain).
+	Explain *Explanation `json:"explain,omitempty"`
 }
 
 // Request describes the mix so far.
@@ -118,6 +121,7 @@ type Request struct {
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 	Mode           string                // "" (by sound) or ModeLyrical (by lyric mood, when enough songs have it)
+	Explain        bool                  // fill Plan.Explain
 }
 
 var ErrNotAnalysed = errors.New("the current song has not been analysed")
@@ -133,11 +137,27 @@ func Choose(lib map[string]*Analysis, req Request, rnd *rand.Rand, allowed func(
 		return nil, err
 	}
 	var top []Plan
-	for _, p := range ranked {
-		if allowed == nil || allowed(p.SongID) {
-			top = append(top, p)
-			if len(top) == topChoices {
-				break
+	if req.Explain {
+		// Rank and list runners-up among the songs this user could get, not the whole analysed library.
+		visible := ranked[:0:0]
+		for _, p := range ranked {
+			if allowed == nil || allowed(p.SongID) {
+				visible = append(visible, p)
+			}
+		}
+		for i := range visible {
+			rankAgainst(lib, visible, i)
+			visible[i].Explain.How = HowNext
+			visible[i].Explain.PickedFrom = min(topChoices, len(visible))
+		}
+		top = visible[:min(topChoices, len(visible))]
+	} else {
+		for _, p := range ranked {
+			if allowed == nil || allowed(p.SongID) {
+				top = append(top, p)
+				if len(top) == topChoices {
+					break
+				}
 			}
 		}
 	}
@@ -221,10 +241,11 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		}
 		p := planFor(a, c.id, c.b, req, rank, 0)
 		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
-		moodPen := moodWhiplashPenalty(lib, req.Current, req.History, c.b) + shortTrackPenalty(c.b)
+		whiplash, short := moodWhiplashPenalty(lib, req.Current, req.History, c.b), shortTrackPenalty(c.b)
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
 		p.Score.Novelty = novAdj
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - moodPen)
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short)
+		p.Explain.adjustments(novAdj, divPen, whiplash, short)
 		plans[i] = p
 	}
 	sortPlans(plans)
@@ -268,6 +289,7 @@ func rankLyrical(lib map[string]*Analysis, req Request, a *Analysis, all []rankC
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
 		p.Score.Novelty = novAdj
 		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - shortTrackPenalty(c.b))
+		p.Explain.adjustments(novAdj, divPen, 0, shortTrackPenalty(c.b))
 		plans[i] = p
 	}
 	sortPlans(plans)
@@ -298,6 +320,17 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 		req.Rate = 1
 	}
 	p := planFor(a, id, b, req, math.Max(0, cosine(a.Embedding, b.Embedding)), 0)
+	if p.Explain != nil {
+		for i, f := range p.Explain.Factors {
+			if f.Name == "sound" || f.Name == "lyrics" {
+				// PlanTo scores raw sound similarity to the song before, not a rank among candidates.
+				p.Explain.Factors[i].Name = "sound"
+				p.Explain.Factors[i].Label = fmt.Sprintf("Sounds like the song before it (similarity %.2f of 1)", *f.Score)
+			}
+		}
+		p.Explain.How = HowQueued
+		p.Explain.Total = round3(p.Score.Total)
+	}
 	return &p, nil
 }
 
@@ -340,11 +373,17 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 	if hasFlow {
 		sc.VocalFlow = math.Round(flow*1000) / 1000
 	}
+	var explain *Explanation
+	if req.Explain {
+		explain = &Explanation{Mode: mode}
+		explain.baseFactors(a, b, req, similarity, tempoScore, keyScore, vocalPenalty, flowAdj, mode == ModeLyrical, semis, isBeatmatched)
+	}
 	return Plan{
 		SongID:     id,
 		Transition: t,
 		Score:      sc,
 		Mode:       mode,
+		Explain:    explain,
 	}
 }
 

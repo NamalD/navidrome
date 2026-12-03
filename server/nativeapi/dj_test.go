@@ -186,8 +186,29 @@ var _ = Describe("DJ analysis endpoints", func() {
 			Expect(plan.Transition.Type).To(Equal("blend"))
 			Expect(plan.Transition.Rate).To(BeNumerically("~", 124.0/126, 1e-9))
 		}
+		Expect(get("current=song-1").Body.String()).ToNot(ContainSubstring(`"explain"`))
+		w := get("current=song-1&explain=1")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var explained struct {
+			Explain struct {
+				How        string `json:"how"`
+				Rank       int    `json:"rank"`
+				Candidates int    `json:"candidates"`
+				Factors    []struct {
+					Name string `json:"name"`
+				} `json:"factors"`
+			} `json:"explain"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &explained)).To(Succeed())
+		// "gone" is analysed but not in this user's library, so it isn't counted.
+		Expect(explained.Explain.How).To(Equal("next"))
+		Expect(explained.Explain.Rank).To(Equal(1))
+		Expect(explained.Explain.Candidates).To(Equal(1))
+		Expect(explained.Explain.Factors).ToNot(BeEmpty())
 		Expect(get("current=song-1&exclude=song-2").Code).To(Equal(http.StatusNotFound))
-		w := get("current=song-2&next=song-1")
+		w = get("current=song-2&next=song-1&explain=1")
+		Expect(w.Body.String()).To(ContainSubstring(`"how":"queued"`))
+		w = get("current=song-2&next=song-1")
 		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
 		Expect(w.Body.String()).To(ContainSubstring(`"songId":"song-1"`))
 		Expect(get("current=song-1&next=gone").Code).To(Equal(http.StatusNotFound))

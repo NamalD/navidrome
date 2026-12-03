@@ -175,6 +175,14 @@ browser session; the stored ratings don't change when it ends. Code: `db/dj_feed
 `persistence/dj_feedback_repository.go`, `server/nativeapi/dj_feedback.go`, `ui/src/audioplayer/DjFeedback.jsx`,
 `ui/src/audioplayer/dj/feedback.js`.
 
+**Debug mode** (Personal settings, saved per browser in `settings.debugMode`) makes the parts of the app that support
+it explain their decisions. In DJ mode the player then adds `explain=1` to `GET /api/dj/next` and `GET /api/dj/set`,
+and each plan comes back with `explain` (`core/djmix/explain.go`): the parts of the song's score with their points
+(they add up to the score before it is clamped to 0..1), its rank among the songs in the user's library that could
+come next at that point, the three best of those it beat, and for sets the step and which of the best planned runs
+was picked. A "Why?" button on each planned song in the play queue shows it. Songs planned while Debug mode was off,
+or ordered by Smart DJ Order, have no explanation.
+
 ## Taking a new upstream release
 
 ```sh

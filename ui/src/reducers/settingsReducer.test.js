@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { settingsReducer } from './settingsReducer'
 import {
   SET_SIDEBAR_PLAYLISTS_FAVOURITES,
+  setDebugMode,
   setDjMode,
   setEndlessPlay,
   setSidebarPlaylistsOnlyFavourites,
@@ -55,5 +56,11 @@ describe('settingsReducer', () => {
     const initial = settingsReducer(undefined, { type: 'UNKNOWN' })
     expect(initial.djMode).toBe(false)
     expect(settingsReducer(initial, setDjMode(true)).djMode).toBe(true)
+  })
+
+  it('keeps Debug mode off until turned on', () => {
+    const initial = settingsReducer(undefined, { type: 'UNKNOWN' })
+    expect(initial.debugMode).toBe(false)
+    expect(settingsReducer(initial, setDebugMode(true)).debugMode).toBe(true)
   })
 })

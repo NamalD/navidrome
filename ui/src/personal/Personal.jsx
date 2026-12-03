@@ -10,6 +10,7 @@ import { ListenBrainzScrobbleToggle } from './ListenBrainzScrobbleToggle'
 import config from '../config'
 import { ReplayGainToggle } from './ReplayGainToggle'
 import { GaplessPlaybackToggle } from './GaplessPlaybackToggle'
+import { DebugModeToggle } from './DebugModeToggle'
 
 const useStyles = makeStyles({
   root: { marginTop: '1em' },
@@ -31,6 +32,7 @@ const Personal = () => {
         <NotificationsToggle />
         {config.lastFMEnabled && <LastfmScrobbleToggle />}
         {config.listenBrainzEnabled && <ListenBrainzScrobbleToggle />}
+        <DebugModeToggle />
       </SimpleForm>
     </Card>
   )

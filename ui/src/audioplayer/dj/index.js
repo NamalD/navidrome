@@ -137,6 +137,7 @@ export const fetchPlan = async ({
   exclude = [],
   history = [],
   lastTransition = '',
+  explain = false,
 }) => {
   const params = new URLSearchParams({
     current,
@@ -147,6 +148,8 @@ export const fetchPlan = async ({
   if (exclude.length) params.set('exclude', exclude.join(','))
   if (history.length) params.set('history', history.slice(-5).join(','))
   if (lastTransition) params.set('lastTransition', lastTransition)
+  // Debug mode: the planner says why it picked each song (Plan.explain).
+  if (explain) params.set('explain', '1')
   try {
     const { json } = await httpClient(`${REST_URL}/dj/next?${params}`)
     return { ...json, from: current }
@@ -166,6 +169,7 @@ export const fetchSet = async ({
   history = [],
   lastTransition = '',
   walk = null,
+  explain = false,
 }) => {
   const params = new URLSearchParams({
     current,
@@ -178,6 +182,8 @@ export const fetchSet = async ({
   if (exclude.length) params.set('exclude', exclude.join(','))
   if (history.length) params.set('history', history.slice(-6).join(','))
   if (lastTransition) params.set('lastTransition', lastTransition)
+  // Debug mode: the planner says why it picked each song (Plan.explain).
+  if (explain) params.set('explain', '1')
   try {
     const { json } = await httpClient(`${REST_URL}/dj/set?${params}`)
     return Array.isArray(json?.tracks) ? json.tracks : null
@@ -234,11 +240,18 @@ export const startDjMix = (dispatch, record) => {
 // In endless mode it keeps a rolling 3-track lookahead via GET /api/dj/set (the rest of the walk, up to 16 tracks,
 // while a mood walk chosen with `chooseWalk` is under way); for user-queued tracks it plans
 // transitions cleanly and exposes `smartOrderQueue` (POST /api/dj/sequence) for one-click Smart DJ Order.
-export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
+export const useDjPlayback = ({
+  audioInstance,
+  playerState,
+  enabled,
+  explain = false,
+}) => {
   const dispatch = useDispatch()
   const engineRef = useRef(null)
   const latest = useRef(playerState)
   latest.current = playerState
+  const explainRef = useRef(explain)
+  explainRef.current = explain
   const plans = useRef(new Map())
   const picking = useRef(new Set())
   const autoExtended = useRef(false)
@@ -433,6 +446,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       exclude: ps.queue.map((i) => i.trackId),
       history,
       lastTransition: lastTransition.current,
+      explain: explainRef.current,
     }
 
     if (nextId) {
@@ -496,6 +510,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       history: tailHistory,
       lastTransition: lastTransition.current,
       walk: currentWalk,
+      explain: explainRef.current,
     })
       .then(async (tracks) => {
         if (gen !== walkGen.current) return // planned for a walk since replaced
@@ -839,6 +854,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       feedbackFor,
       rateMix,
       commentMix,
+      debugMode: Boolean(explain),
     }),
     [
       enabled,
@@ -860,6 +876,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       feedbackFor,
       rateMix,
       commentMix,
+      explain,
     ],
   )
 }

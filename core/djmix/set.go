@@ -1,6 +1,7 @@
 package djmix
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"math/rand/v2"
@@ -31,6 +32,7 @@ type SetRequest struct {
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
 	Trajectory     *Trajectory           // optional mood walk / energy curve to follow instead of the wave
 	Mode           string                // "" (by sound) or ModeLyrical (by lyric mood; Trajectory is then ignored)
+	Explain        bool                  // fill each planned track's Plan.Explain
 }
 
 // SetPlan is a multi-track rolling plan: Tracks[0] leaves Current, Tracks[1] leaves Tracks[0], etc.
@@ -248,6 +250,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 					LastTransition: bm.lastTr,
 					AllowedTypes:   req.AllowedTypes,
 					Mode:           mode,
+					Explain:        req.Explain,
 				}, rank, energyDelta)
 
 				// Energy curve fit (1 when right on target, falling off smoothly with distance).
@@ -265,9 +268,17 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				}
 
 				p.Score.Novelty = novAdj
+				e := p.Explain
+				var keyText string
+				if e != nil && !lyrical {
+					// The set scores sound, tempo and key with its own weights, replacing planFor's total.
+					keyText = e.label("key")
+					e.Factors = e.Factors[:0]
+				}
 				if lyrical {
 					// planFor's total is already lyricalTotal; the audio mood whiplash and energy wave don't apply.
 					p.Score.Total = clamp01(p.Score.Total + novAdj - spacingPen - shortTrackPenalty(c.b) - varPen)
+					e.adjustments(novAdj, spacingPen, 0, shortTrackPenalty(c.b))
 				} else if traj == nil {
 					p.Score.Total = clamp01(
 						0.38*p.Score.Similarity +
@@ -279,6 +290,13 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							moodPen -
 							varPen,
 					)
+					if e != nil {
+						e.weighted("sound", soundLabel(p.Score.Similarity), p.Score.Similarity, 0.38)
+						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.25)
+						e.weighted("key", keyText, p.Score.Key, 0.22)
+						e.weighted("energy", fmt.Sprintf("Energy %.2f, the set's wave aims for %.2f here", c.b.trackEnergy(), targetE), eFit, 0.15)
+						e.TargetEnergy = scorePtr(targetE)
+					}
 				} else {
 					candPoint := c.point
 					p.Score.Total = clamp01(
@@ -292,7 +310,18 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							varPen -
 							trajectoryStepPenalty(curPoint, candPoint, prevTarget, target),
 					)
+					if e != nil {
+						e.weighted("sound", soundLabel(p.Score.Similarity), p.Score.Similarity, 0.28)
+						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.20)
+						e.weighted("key", keyText, p.Score.Key, 0.17)
+						e.weighted("trajectory", "Fits where the mood walk should be at this step", trajectoryFit(candPoint, target), 0.35)
+						e.adjust("trajectoryStep", "Steps backwards along the walk, or leaps ahead", -trajectoryStepPenalty(curPoint, candPoint, prevTarget, target))
+					}
 				}
+				if e != nil && !lyrical {
+					e.adjustments(novAdj, spacingPen, moodPen-shortTrackPenalty(c.b), shortTrackPenalty(c.b))
+				}
+				e.adjust("repeatExit", "Same kind of exit as the last mix", -varPen)
 				stepPlans = append(stepPlans, p)
 			}
 
@@ -304,6 +333,12 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 			})
 
 			limit := min(beamBranch, len(stepPlans))
+			if req.Explain {
+				for i := range limit {
+					rankAgainst(lib, stepPlans, i)
+					stepPlans[i].Explain.How, stepPlans[i].Explain.Step = HowSet, d+1
+				}
+			}
 			for _, p := range stepPlans[:limit] {
 				ex := make(map[string]bool, len(bm.excluded)+1)
 				maps.Copy(ex, bm.excluded)
@@ -365,8 +400,16 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	}
 	// Weighted random pick among the top 3 complete beams for freshness across sessions.
 	k := min(3, len(beams))
+	explained := func(i, from int) *SetPlan {
+		for _, p := range beams[i].plans {
+			if p.Explain != nil {
+				p.Explain.SetRank, p.Explain.PickedFrom = i+1, from
+			}
+		}
+		return &SetPlan{Tracks: beams[i].plans, Mode: mode}
+	}
 	if rnd == nil {
-		return &SetPlan{Tracks: beams[0].plans, Mode: mode}, nil
+		return explained(0, 1), nil
 	}
 	var sum float64
 	for i := 0; i < k; i++ {
@@ -376,10 +419,10 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 	for i := 0; i < k; i++ {
 		pick -= weight(beams[i].score / float64(len(beams[i].plans)))
 		if pick <= 0 {
-			return &SetPlan{Tracks: beams[i].plans, Mode: mode}, nil
+			return explained(i, k), nil
 		}
 	}
-	return &SetPlan{Tracks: beams[k-1].plans, Mode: mode}, nil
+	return explained(k-1, k), nil
 }
 
 // SequenceRequest asks the planner to reorder TrackIDs into the smoothest DJ set ("Smart DJ Order").

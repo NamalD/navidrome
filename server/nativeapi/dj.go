@@ -105,7 +105,7 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		Exclude:        splitIDs(q["exclude"]),
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
-		Mode:           q.Get("mode"),
+		Mode:           q.Get("mode"), Explain: q.Get("explain") == "1",
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
@@ -209,6 +209,7 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
 		Mode:           q.Get("mode"),
+		Explain:        q.Get("explain") == "1",
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
@@ -268,6 +269,13 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 	req.Stats = stats
 	req.Now = time.Now()
 	set, err := djmix.PlanSet(songs, req, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())), allowed)
+	if err == nil && set != nil && req.Trajectory != nil {
+		for _, p := range set.Tracks {
+			if p.Explain != nil {
+				p.Explain.Walk = q.Get("walk")
+			}
+		}
+	}
 	if err == nil && set != nil && len(set.Tracks) > 0 {
 		entries := make([]djLogEntry, 0, len(set.Tracks))
 		prevID := req.Current

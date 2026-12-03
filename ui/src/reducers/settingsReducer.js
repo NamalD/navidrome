@@ -1,4 +1,5 @@
 import {
+  SET_DEBUG_MODE,
   SET_DJ_MODE,
   SET_ENDLESS_PLAY,
   SET_GAPLESS_PLAYBACK,
@@ -18,6 +19,8 @@ const initialState = {
   gaplessPlayback: true,
   // Songs mix into each other, beatmatched, with the mixer choosing what comes next (audioplayer/dj).
   djMode: false,
+  // Shows how the app reached its decisions, such as why the DJ picked each song (audioplayer/DjExplanation).
+  debugMode: false,
 }
 
 export const settingsReducer = (previousState = initialState, payload) => {
@@ -58,6 +61,11 @@ export const settingsReducer = (previousState = initialState, payload) => {
       return {
         ...previousState,
         gaplessPlayback: data,
+      }
+    case SET_DEBUG_MODE:
+      return {
+        ...previousState,
+        debugMode: Boolean(data),
       }
     case SET_DJ_MODE:
       return {

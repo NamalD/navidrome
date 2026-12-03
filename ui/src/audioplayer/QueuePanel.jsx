@@ -17,6 +17,7 @@ import { SongUnanalysedBadge } from '../common/DjAnalysisBadge'
 import { SongContextMenu } from '../common/SongContextMenu'
 import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { formatTransitionSummary } from './djTransitionUtils'
+import DjExplanation from './DjExplanation'
 import DjFeedback from './DjFeedback'
 import DjMoodEditor from './DjMoodEditor'
 import EqualizerBars from './EqualizerBars'
@@ -606,6 +607,25 @@ const QueuePanel = ({
                         DJ · {djTransitionBadge}
                       </span>
                     )}
+                    {djStatus?.active &&
+                      djStatus?.debugMode &&
+                      prevItem?.trackId &&
+                      item.trackId &&
+                      djStatus.planForPair?.(
+                        prevItem.trackId,
+                        item.trackId,
+                      ) && (
+                        <DjExplanation
+                          plan={djStatus.planForPair(
+                            prevItem.trackId,
+                            item.trackId,
+                          )}
+                          fromTitle={
+                            prevItem.song?.title || prevItem.name || ''
+                          }
+                          toTitle={title}
+                        />
+                      )}
                     {djStatus?.active &&
                       djStatus?.rateMix &&
                       activeIndex >= 0 &&
