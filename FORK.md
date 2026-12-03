@@ -188,7 +188,10 @@ it explain their decisions. In DJ mode the player then adds `explain=1` to `GET 
 and each plan comes back with `explain` (`core/djmix/explain.go`): the parts of the song's score with their points
 (they add up to the score before it is clamped to 0..1), its rank among the songs in the user's library that could
 come next at that point, the three best of those it beat, and for sets the step and which of the best planned runs
-was picked. A "Why?" button on each planned song in the play queue shows it. Songs planned while Debug mode was off,
+was picked. Under the sound part it names both songs' likeliest Discogs styles, the styles they share and their six
+audio moods (from the song before; the score itself compares with the blend of recent songs), and under the lyrics
+part both songs' lyric mood descriptions, or why lyrics weren't compared. A "Why?" button on each planned song in
+the play queue shows it. Songs planned while Debug mode was off,
 or ordered by Smart DJ Order, have no explanation.
 
 ## Taking a new upstream release

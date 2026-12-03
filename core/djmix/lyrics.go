@@ -47,22 +47,24 @@ const (
 	valenceJumpMax  = 0.25 // enough to drop a candidate well out of the top few
 )
 
-// valenceJumpPenalty is the valence guard's penalty for cand after the current song, or, when that has no lyric
-// mood (an instrumental), after the song before it. 0 when either side has no lyric mood.
-func valenceJumpPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
-	if !cand.hasLyricsMood() {
-		return 0
+// lyricRef is the song a candidate's lyrics are set against: the current song, or, when that has no lyric mood
+// (an instrumental), the song before it. nil when neither has one.
+func lyricRef(lib map[string]*Analysis, curID string, history []string) *Analysis {
+	if ref := lib[curID]; ref != nil && ref.hasLyricsMood() {
+		return ref
 	}
-	ref := lib[curID]
-	if ref == nil || !ref.hasLyricsMood() {
-		ref = nil
-		if n := len(history); n > 0 {
-			if h := lib[history[n-1]]; h != nil && h.hasLyricsMood() {
-				ref = h
-			}
+	if n := len(history); n > 0 {
+		if h := lib[history[n-1]]; h != nil && h.hasLyricsMood() {
+			return h
 		}
 	}
-	if ref == nil {
+	return nil
+}
+
+// valenceJumpPenalty is the valence guard's penalty for cand after lyricRef. 0 when either has no lyric mood.
+func valenceJumpPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
+	ref := lyricRef(lib, curID, history)
+	if ref == nil || !cand.hasLyricsMood() {
 		return 0
 	}
 	d := math.Abs(cand.LyricsMood.Valence - ref.LyricsMood.Valence)

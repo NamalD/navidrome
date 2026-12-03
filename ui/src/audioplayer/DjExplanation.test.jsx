@@ -25,10 +25,16 @@ const setPlan = {
       {
         name: 'sound',
         label:
-          'Sounds like the set so far (closer than 92% of the songs it could pick)',
+          'Sound (style and texture): closer to the set so far than 92% of the other songs it could pick',
         score: 0.92,
         weight: 0.38,
         points: 0.35,
+        details: ['Styles in both: IDM, Glitch'],
+      },
+      {
+        name: 'lyrics',
+        label: 'Lyrics not compared: Song B has no lyric mood',
+        points: 0,
       },
       {
         name: 'tempo',
@@ -80,6 +86,12 @@ describe('<DjExplanation />', () => {
     )
     expect(screen.getByTestId('dj-explain-factor-spacing')).toHaveTextContent(
       '−0.10',
+    )
+    expect(screen.getByTestId('dj-explain-details-sound')).toHaveTextContent(
+      'Styles in both: IDM, Glitch',
+    )
+    expect(screen.getByTestId('dj-explain-factor-lyrics')).toHaveTextContent(
+      /Lyrics not compared: Song B has no lyric mood\s*–$/,
     )
     expect(pop).toHaveTextContent('0.71 of 1')
     expect(pop).toHaveTextContent('Artist C - Song C (0.74)')

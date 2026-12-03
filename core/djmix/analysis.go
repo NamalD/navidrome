@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"sync/atomic"
 )
 
@@ -48,6 +49,34 @@ type Mood struct {
 	Danceable  float64 `json:"danceable"`
 }
 
+// Style is one of a song's likeliest Discogs styles from djanalysis (Essentia's genre_discogs400 head on the same
+// sound embedding), stored as ["Genre---Style", probability]. Only Explanation uses it; the planner does not score it.
+type Style struct {
+	Name string  // "Electronic---IDM"
+	P    float64 // mean probability over the song, 0..1
+}
+
+// UnmarshalJSON reads ["Genre---Style", probability]. Anything else leaves the style empty instead of failing,
+// so a malformed style never costs a song its analysis.
+func (s *Style) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if json.Unmarshal(b, &raw) != nil || len(raw) != 2 ||
+		json.Unmarshal(raw[0], &s.Name) != nil || json.Unmarshal(raw[1], &s.P) != nil {
+		*s = Style{}
+	}
+	return nil
+}
+
+func (s Style) MarshalJSON() ([]byte, error) { return json.Marshal([]any{s.Name, s.P}) }
+
+// short is the style without its genre ("IDM" for "Electronic---IDM").
+func (s Style) short() string {
+	if i := strings.LastIndex(s.Name, "---"); i >= 0 {
+		return s.Name[i+3:]
+	}
+	return s.Name
+}
+
 // VocalCadence stores rhythmic vocal flow/cadence fingerprints folded onto the bar subdivision grid
 // (16th-note histograms for intro/outro/full vocal bars, syllable onset rate per beat, and triplet feel).
 type VocalCadence struct {
@@ -82,6 +111,7 @@ type Analysis struct {
 	MoodOverride  *Mood         `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
 	Stems         *StemInfo     `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
 	LyricsMood    *LyricsMood   `json:"lyrics_mood,omitempty"`     // lyric mood (djanalysis lyrics), weighed with the sound
+	Styles        []Style       `json:"styles,omitempty"`          // likeliest Discogs styles; only explains picks
 	Embedding     []float64     `json:"embedding"`
 	Source        struct {
 		Artist string `json:"artist"`

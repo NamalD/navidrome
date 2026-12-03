@@ -80,8 +80,23 @@ var _ = Describe("Lyric mood in the planner", func() {
 		Expect(ranked[0].SongID).To(Equal("instrumental")) // soundTwin sounds the same but loses to the valence guard
 	})
 
+	It("reads styles as [name, probability] and skips a malformed one without losing the song", func() {
+		a, err := ParseAnalysis([]byte(`{"schema":2,"bpm":120,"styles":[["Rock---Grunge",0.22],["bad"],["Rock---Nu Metal",0.25]]}`))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.Styles).To(HaveLen(3))
+		Expect(a.Styles[0]).To(Equal(Style{"Rock---Grunge", 0.22}))
+		Expect(a.Styles[1].Name).To(BeEmpty())
+		Expect(styleList(a.Styles)).To(Equal("Grunge 22%, Nu Metal 25%"))
+	})
+
 	It("explains the sound and the lyrics as separate parts of the score, and the valence guard", func() {
 		lib := lyricLib(10)
+		lib["cur"].Styles = []Style{{"Electronic---IDM", 0.4}, {"Electronic---Glitch", 0.2}}
+		lib["cur"].Mood = &Mood{Danceable: 0.6}
+		lib["cur"].LyricsMood.Description = "Numb dread."
+		lib["soundTwin"].Styles = []Style{{"Electronic---Techno", 0.3}, {"Electronic---IDM", 0.2}}
+		lib["soundTwin"].Mood = &Mood{Danceable: 0.9}
+		lib["soundTwin"].LyricsMood.Description = "Giddy joy."
 		factors := func(e *Explanation) map[string]Factor {
 			m := map[string]Factor{}
 			for _, f := range e.Factors {
@@ -96,10 +111,23 @@ var _ = Describe("Lyric mood in the planner", func() {
 			switch p.SongID {
 			case "instrumental":
 				Expect(f["sound"].Weight).To(Equal(0.45))
-				Expect(f).ToNot(HaveKey("lyrics"))
+				Expect(f["lyrics"].Label).To(Equal("Lyrics not compared: Instrumental has no lyric mood (no lyrics in Navidrome, marked instrumental, or not described yet)"))
+				Expect(f["lyrics"].Points).To(BeZero())
+				Expect(f["sound"].Details).To(ContainElement("Styles: not analysed yet for one or both songs"))
 			case "soundTwin":
 				Expect(f["sound"].Weight + f["lyrics"].Weight).To(BeNumerically("~", 0.45, 1e-9))
+				Expect(f["sound"].Details).To(ContainElements(
+					"Styles of Current: IDM 40%, Glitch 20%",
+					"Styles of Sound twin: Techno 30%, IDM 20%",
+					"Styles in both: IDM",
+					HavePrefix("Audio mood, Current → Sound twin: danceable 0.60 → 0.90,"),
+				))
+				Expect(f["lyrics"].Details).To(Equal([]string{
+					"Current (valence -0.70, sad −1 to happy +1): Numb dread.",
+					"Sound twin (valence +0.80, sad −1 to happy +1): Giddy joy.",
+				}))
 				Expect(f["valenceJump"].Points).To(Equal(-valenceJumpMax))
+				Expect(f["valenceJump"].Label).To(Equal("Lyrics swing far between sad and happy: valence -0.70 (Current) → +0.80 (Sound twin)"))
 			}
 		}
 		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 2, Explain: true}, nil, nil)

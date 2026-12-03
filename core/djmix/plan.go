@@ -216,6 +216,7 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		now = time.Now()
 	}
 	lyricCentroid, _ := sessionLyrics(lib, a, req.History)
+	ref := lyricRef(lib, req.Current, req.History)
 	candSongs := make([]*Analysis, len(cands))
 	for i, c := range cands {
 		candSongs[i] = c.b
@@ -243,9 +244,9 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
 		p.Score.Novelty, p.Score.ValenceJump = novAdj, vPen
 		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen)
-		p.Explain.splitSound(rank, lyricRank[i], hasLyric[i])
+		p.Explain.splitSound(a, c.b, ref, rank, lyricRank[i], hasLyric[i])
 		p.Explain.adjustments(novAdj, divPen, whiplash, short)
-		p.Explain.valenceJump(vPen)
+		p.Explain.valenceJump(vPen, ref, c.b)
 		plans[i] = p
 	}
 	sortPlans(plans)
@@ -287,7 +288,8 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 		for i, f := range p.Explain.Factors {
 			if f.Name == "sound" {
 				// PlanTo scores raw sound similarity to the song before, not a rank among candidates.
-				p.Explain.Factors[i].Label = fmt.Sprintf("Sounds like the song before it (similarity %.2f of 1)", *f.Score)
+				p.Explain.Factors[i].Label = fmt.Sprintf("Sound (style and texture) next to the song before: similarity %.2f of 1", *f.Score)
+				p.Explain.Factors[i].Details = soundDetails(a, b)[1:]
 			}
 		}
 		p.Explain.How = HowQueued

@@ -149,6 +149,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 			centroid := sessionSound(lib, a, bm.history)
 			curPoint := a.point()
 			lyricCentroid, _ := sessionLyrics(lib, a, bm.history)
+			ref := lyricRef(lib, bm.curID, bm.history)
 
 			type cand struct {
 				id    string
@@ -260,7 +261,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							vPen,
 					)
 					if e != nil {
-						e.similarityFactors(rank, lyricRank[i], hasLyric[i], 0.38)
+						e.similarityFactors(a, c.b, ref, rank, lyricRank[i], hasLyric[i], 0.38)
 						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.25)
 						e.weighted("key", keyText, p.Score.Key, 0.22)
 						e.weighted("energy", fmt.Sprintf("Energy %.2f, the set's wave aims for %.2f here", c.b.trackEnergy(), targetE), eFit, 0.15)
@@ -281,7 +282,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							trajectoryStepPenalty(curPoint, candPoint, prevTarget, target),
 					)
 					if e != nil {
-						e.similarityFactors(rank, lyricRank[i], hasLyric[i], 0.28)
+						e.similarityFactors(a, c.b, ref, rank, lyricRank[i], hasLyric[i], 0.28)
 						e.weighted("tempo", tempoLabel(a, c.b), p.Score.Tempo, 0.20)
 						e.weighted("key", keyText, p.Score.Key, 0.17)
 						e.weighted("trajectory", "Fits where the mood walk should be at this step", trajectoryFit(candPoint, target), 0.35)
@@ -289,7 +290,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 					}
 				}
 				e.adjustments(novAdj, spacingPen, moodPen-shortTrackPenalty(c.b), shortTrackPenalty(c.b))
-				e.valenceJump(vPen)
+				e.valenceJump(vPen, ref, c.b)
 				e.adjust("repeatExit", "Same kind of exit as the last mix", -varPen)
 				stepPlans = append(stepPlans, p)
 			}

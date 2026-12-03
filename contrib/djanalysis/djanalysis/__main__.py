@@ -537,8 +537,11 @@ def status_cmd(args: argparse.Namespace) -> int:
 
 
 def mood_pass(args: argparse.Namespace) -> int:
-    """Computes Essentia Discogs-EffNet mood probabilities for cached songs missing `mood` (CPU-only, no GPU)."""
-    from .analyse import Models, embedding_and_mood
+    """Computes Essentia Discogs-EffNet mood probabilities and Discogs styles for cached songs missing either
+    (CPU-only, no GPU)."""
+    from .analyse import STYLE_HEAD, Models, embedding_mood_styles
+
+    want_styles = STYLE_HEAD.exists()
 
     CACHE.mkdir(parents=True, exist_ok=True)
     TMP.mkdir(parents=True, exist_ok=True)
@@ -556,15 +559,16 @@ def mood_pass(args: argparse.Namespace) -> int:
             data = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        if args.force or not data.get("mood"):
+        if args.force or not data.get("mood") or (want_styles and "styles" not in data):
             todo.append((s, p, data))
     if args.limit:
         todo = todo[: args.limit]
-    print(f"{len(songs)} songs, {len(todo)} need mood tags", flush=True)
+    print(f"{len(songs)} songs, {len(todo)} need mood tags or styles", flush=True)
     if not todo or args.dry_run:
         return 0
 
     effnet, heads = Models.load_effnet_and_moods()
+    style_head = Models.load_style_head()
     if not heads:
         print("no mood head .pb files found in ~/hdd/djanalysis/models; run `make setup` first", flush=True)
         return 1
@@ -576,7 +580,7 @@ def mood_pass(args: argparse.Namespace) -> int:
         with tempfile.TemporaryDirectory(dir=TMP) as tmp:
             try:
                 f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
-                emb, mood = embedding_and_mood(effnet, heads, f)
+                emb, mood, styles = embedding_mood_styles(effnet, heads, style_head, f)
             except Exception as e:
                 failed += 1
                 print(f"[{n}/{len(todo)}] FAILED mood {label}: {e}", flush=True)
@@ -585,11 +589,14 @@ def mood_pass(args: argparse.Namespace) -> int:
             data["embedding"] = emb
         if mood:
             data["mood"] = mood
+        if style_head is not None:
+            data["styles"] = styles or []
         tmp_out = out.with_suffix(".json.tmp")
         tmp_out.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
         tmp_out.replace(out)
         top = ", ".join(f"{k}={v:.2f}" for k, v in (mood or {}).items() if v >= 0.5) or "neutral"
-        print(f"[{n}/{len(todo)}] (mood) {label}: {top}", flush=True)
+        style = ", ".join(s.split("---")[-1] for s, _ in (styles or [])[:3])
+        print(f"[{n}/{len(todo)}] (mood) {label}: {top}; {style}", flush=True)
     print(f"done in {time.time() - start:.0f}s, {failed} failed", flush=True)
     return 1 if failed else 0
 
@@ -730,7 +737,7 @@ def main() -> int:
     r.add_argument("--ignore-game", action="store_true", help="run even if a game is using the GPU")
     r.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="torch device for beat_this (auto falls back to cpu when VRAM < 1 GB)")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")
-    m = sub.add_parser("mood", help="populate Essentia mood classification tags on cached analyses (CPU-only)")
+    m = sub.add_parser("mood", help="populate Essentia mood tags and Discogs styles on cached analyses (CPU-only)")
     m.add_argument("--limit", type=int, default=0)
     m.add_argument("--id", action="append", default=[])
     m.add_argument("--force", action="store_true")

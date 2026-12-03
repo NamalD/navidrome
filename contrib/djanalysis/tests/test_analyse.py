@@ -15,6 +15,7 @@ from djanalysis.analyse import (
     band_energies,
     extract_intro_outro_stems,
     mood_from_frames,
+    styles_from_frames,
     upgrade_to_v2,
     vocal_cadence,
     vocal_ratios,
@@ -79,6 +80,18 @@ def test_mood_from_frames_averages_positive_class_probabilities():
     mood = mood_from_frames(frames, heads)
     assert mood == {"sad": 0.8, "happy": 0.15}
     assert mood_from_frames(frames, {}) is None
+
+
+def test_styles_from_frames_keeps_the_likeliest_styles_above_the_floor():
+    frames = np.ones((3, 1280), dtype=np.float32)
+    labels = [f"G---S{i}" for i in range(10)]
+    probs = np.array([0.01, 0.3, 0.02, 0.5, 0.04, 0.2, 0.06, 0.1, 0.07, 0.08])
+    head = (lambda x: np.tile(probs, (len(x), 1)), labels)
+    assert styles_from_frames(frames, head) == [
+        ["G---S3", 0.5], ["G---S1", 0.3], ["G---S5", 0.2], ["G---S7", 0.1], ["G---S9", 0.08], ["G---S8", 0.07],
+    ]
+    assert styles_from_frames(frames, None) is None
+    assert styles_from_frames(np.zeros((0, 1280)), head) is None
 
 
 def test_vocal_cadence_captures_straight_vs_triplet_flow_and_skips_instrumentals():

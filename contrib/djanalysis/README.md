@@ -23,6 +23,8 @@ Per song, downloaded as the original file through the Subsonic `download` endpoi
 | `sections` | Named phrase spans (`intro`, `verse`, `chorus`, `breakdown`, `drop`, `outro`) classified from energy, low-end, vocal ratio, and position |
 | `stems` | Optional (`--stems`, schema 3): lossless 16-bit FLAC intro/outro 45 s clips (`intro_vocals`, `intro_inst`, `intro_drums`, `outro_vocals`, `outro_inst`, `outro_drums`) extracted via 4-stem `htdemucs` and uploaded to `/api/dj/upload/{id}/stems/{part}` |
 | `embedding` | Mean Discogs-EffNet embedding (1280 numbers, unit length) for sound similarity, or null for audio under ~2 s; the player never gets it |
+| `mood` | Mean probability (0..1) of Essentia's six Discogs-EffNet mood heads: `sad`, `happy`, `relaxed`, `aggressive`, `party`, `danceable` |
+| `styles` | The song's likeliest Discogs styles, up to 6 at or above 0.05, as `[["Electronic---IDM", 0.19], ...]`, from Essentia's `genre_discogs400` head on the same embedding frames. Only explains picks in the player's Debug mode; the planner does not score them |
 | `source` | Song ID, file size, artist, title, album, duration |
 
 A song is analysed again when its file size or `SCHEMA_VERSION` changes. allin1 (learned section labels) was left
@@ -52,6 +54,7 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 ~/hdd/djanalysis/venv/bin/python -m djanalysis run [--limit N] [--id SONG_ID] [--force] [--stems] [--ignore-game]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis status [--watch] [--offline] [--sync] [--json]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis regrid [--dry-run]
+~/hdd/djanalysis/venv/bin/python -m djanalysis mood [--limit N] [--id SONG_ID] [--force] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics [--limit N] [--id SONG_ID] [--force] [--writer claude|agy] [--model M] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics-eval [--judge claude|agy] [--html] [--rankings FILE] [--new]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis upload
@@ -62,6 +65,9 @@ The timer runs both every three hours. `run` won't start, and stops within ten s
 GPU (a Proton `.exe` or anything under `steamapps` in `nvidia-smi`), exiting 75; the next timer run carries on.
 The whole library (657 songs) took 46 minutes, about 4 s a song, mostly CPU. `run -n` only reports how many
 songs need analysing.
+
+`mood` fills in `mood` and `styles` for cached analyses missing either, re-running only the Discogs-EffNet model
+(CPU, about 4–5 s a song including the download); `run` already adds both for new songs. The timer doesn't run it.
 
 `regrid` refits every cached analysis's `bpm` and `grid` from its stored beats, with no audio and no GPU; run it
 (then `upload`) after changing `fit_grid`. The first version counted beat intervals, so each place the tracker

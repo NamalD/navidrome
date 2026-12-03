@@ -10,6 +10,7 @@ accompaniment, and drums) via 4-stem `htdemucs`.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -29,6 +30,13 @@ HOME = Path(os.environ.get("DJANALYSIS_HOME", Path.home() / "hdd" / "djanalysis"
 KEYFINDER = HOME / "keyfinder-pcm"
 MODELS_DIR = HOME / "models"
 EFFNET = MODELS_DIR / "discogs-effnet-bs64-1.pb"
+# Essentia's Discogs style head: 400 Discogs "Genre---Style" labels from the same embeddings. Only for explaining
+# picks ("both IDM, Glitch"); the planner does not score it. A song keeps its STYLE_TOP likeliest styles at or above
+# STYLE_MIN.
+STYLE_HEAD = MODELS_DIR / "genre_discogs400-discogs-effnet-1.pb"
+STYLE_LABELS = MODELS_DIR / "genre_discogs400-discogs-effnet-1.json"
+STYLE_TOP = 6
+STYLE_MIN = 0.05
 # Essentia Discogs-EffNet classification heads: (output_field, model_slug, positive_class_index).
 # Class indices match each model's published schema JSON on essentia.upf.edu/models/classification-heads/.
 MOOD_HEADS = [
@@ -67,6 +75,19 @@ class Models:
     beats: object
     effnet: object
     mood_heads: dict[str, tuple[object, int]]
+    style_head: tuple[object, list[str]] | None = None
+
+    @classmethod
+    def load_style_head(cls) -> tuple[object, list[str]] | None:
+        """The Discogs style head and its labels, or None when `make setup` has not downloaded them."""
+        import essentia.standard as es
+
+        if not (STYLE_HEAD.exists() and STYLE_LABELS.exists()):
+            return None
+        head = es.TensorflowPredict2D(
+            graphFilename=str(STYLE_HEAD), input="serving_default_model_Placeholder", output="PartitionedCall:0"
+        )
+        return head, json.loads(STYLE_LABELS.read_text())["classes"]
 
     @classmethod
     def load_effnet_and_moods(cls) -> tuple[object, dict[str, tuple[object, int]]]:
@@ -99,6 +120,7 @@ class Models:
             beats=Audio2Beats(checkpoint_path="final0", device=device, dbn=False),
             effnet=effnet,
             mood_heads=heads,
+            style_head=cls.load_style_head(),
         )
 
 
@@ -489,15 +511,37 @@ def mood_from_frames(frames: np.ndarray, heads: dict[str, tuple[object, int]]) -
     return out or None
 
 
-def embedding_and_mood(effnet: object, heads: dict[str, tuple[object, int]], path: Path) -> tuple[list[float] | None, dict[str, float] | None]:
-    """Computes the unit-length mean Discogs-EffNet embedding and per-mood probabilities in a single pass."""
+def styles_from_frames(frames: np.ndarray, style_head: tuple[object, list[str]] | None) -> list[list] | None:
+    """The song's likeliest Discogs styles as [["Electronic---IDM", 0.19], ...], best first: the style head's mean
+    probability over the frames, the top STYLE_TOP at or above STYLE_MIN. None without the head or frames."""
+    if style_head is None or frames.ndim != 2 or len(frames) == 0:
+        return None
+    head, labels = style_head
+    p = np.asarray(head(np.ascontiguousarray(frames, dtype=np.float32)), dtype=float)
+    if p.ndim != 2 or p.shape[1] != len(labels):
+        return None
+    mean = p.mean(axis=0)
+    top = [i for i in np.argsort(-mean)[:STYLE_TOP] if mean[i] >= STYLE_MIN]
+    return [[labels[i], round(float(mean[i]), 3)] for i in top]
+
+
+def embedding_mood_styles(effnet: object, heads: dict[str, tuple[object, int]],
+                          style_head: tuple[object, list[str]] | None,
+                          path: Path) -> tuple[list[float] | None, dict[str, float] | None, list[list] | None]:
+    """Computes the unit-length mean Discogs-EffNet embedding, per-mood probabilities and the likeliest styles in
+    a single pass over the audio."""
     frames = np.asarray(effnet(decode(path, 16000)))
     if frames.ndim != 2 or len(frames) == 0:
-        return None, None
+        return None, None, None
     v = frames.mean(axis=0)
     v = v / (np.linalg.norm(v) + 1e-12)
     emb = [round(float(x), 5) for x in v]
-    mood = mood_from_frames(frames, heads)
+    return emb, mood_from_frames(frames, heads), styles_from_frames(frames, style_head)
+
+
+def embedding_and_mood(effnet: object, heads: dict[str, tuple[object, int]], path: Path) -> tuple[list[float] | None, dict[str, float] | None]:
+    """Computes the unit-length mean Discogs-EffNet embedding and per-mood probabilities in a single pass."""
+    emb, mood, _ = embedding_mood_styles(effnet, heads, None, path)
     return emb, mood
 
 
@@ -558,7 +602,7 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
     cadence = vocal_cadence(audio, bars, vocals, bpb=bpb, vocal_audio=vocal_audio) if bars else None
     sections = music.classify_sections(energy, phrases, vocals) if len(bars) else []
-    emb, mood = embedding_and_mood(models.effnet, models.mood_heads, path)
+    emb, mood, styles = embedding_mood_styles(models.effnet, models.mood_heads, models.style_head, path)
 
     doc = {
         "schema": STEM_SCHEMA_VERSION if stems_meta else SCHEMA_VERSION,
@@ -585,6 +629,8 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
         doc["vocal_cadence"] = cadence
     if mood:
         doc["mood"] = mood
+    if styles:
+        doc["styles"] = styles
     if stems_meta:
         doc["stems"] = stems_meta
     return doc

@@ -18,6 +18,9 @@ setup:
 	for m in $(MOOD_HEADS); do \
 		[ -f $(HOME_DIR)/models/$$m-discogs-effnet-1.pb ] || curl -sSfL -o $(HOME_DIR)/models/$$m-discogs-effnet-1.pb $(HEADS_BASE)/$$m/$$m-discogs-effnet-1.pb; \
 	done
+	for f in pb json; do \
+		[ -f $(HOME_DIR)/models/genre_discogs400-discogs-effnet-1.$$f ] || curl -sSfL -o $(HOME_DIR)/models/genre_discogs400-discogs-effnet-1.$$f $(HEADS_BASE)/genre_discogs400/genre_discogs400-discogs-effnet-1.$$f; \
+	done
 
 test:
 	uv run pytest -q

@@ -103,7 +103,7 @@ var _ = Describe("Explanations", func() {
 		p, err := PlanTo(lib(), Request{Current: "t0", Explain: true}, "t1")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Explain.How).To(Equal(HowQueued))
-		Expect(p.Explain.Factors[0].Label).To(HavePrefix("Sounds like the song before it"))
+		Expect(p.Explain.Factors[0].Label).To(HavePrefix("Sound (style and texture) next to the song before: similarity"))
 		Expect(math.Abs(factorSum(p.Explain) - p.Score.Total)).To(BeNumerically("<", 0.005))
 	})
 

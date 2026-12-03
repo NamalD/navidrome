@@ -76,6 +76,13 @@ const useStyles = makeStyles(
         backgroundColor: alpha(theme.palette.text.primary, 0.12),
         overflow: 'hidden',
       },
+      details: {
+        margin: '0 0 4px',
+        paddingLeft: 14,
+        color: theme.palette.text.secondary,
+        fontSize: '0.72rem',
+        lineHeight: 1.35,
+      },
       barFill: { height: '100%', backgroundColor: accent },
       barFillNeg: { backgroundColor: theme.palette.error.main },
       points: {
@@ -167,41 +174,54 @@ const DjExplanation = ({ plan, fromTitle = '', toTitle = '', className }) => {
             ))}
             <div className={classes.heading}>Its score</div>
             {factors.map((f) => (
-              <div
-                key={`${f.name}-${f.label}`}
-                className={classes.factor}
-                data-testid={`dj-explain-factor-${f.name}`}
-              >
-                <span>
-                  {f.label}
-                  {f.weight > 0 && f.score !== undefined && (
-                    <span className={classes.songs}>
-                      {' '}
-                      ({f.score.toFixed(2)} × {f.weight.toFixed(2)})
-                    </span>
-                  )}
-                </span>
-                <span className={classes.bar}>
+              <React.Fragment key={`${f.name}-${f.label}`}>
+                <div
+                  className={classes.factor}
+                  data-testid={`dj-explain-factor-${f.name}`}
+                >
+                  <span>
+                    {f.label}
+                    {f.weight > 0 && f.score !== undefined && (
+                      <span className={classes.songs}>
+                        {' '}
+                        ({f.score.toFixed(2)} × {f.weight.toFixed(2)})
+                      </span>
+                    )}
+                  </span>
+                  <span className={classes.bar}>
+                    <span
+                      className={clsx(
+                        classes.barFill,
+                        f.points < 0 && classes.barFillNeg,
+                      )}
+                      style={{
+                        display: 'block',
+                        width: `${Math.round((Math.abs(f.points) / maxAbs) * 100)}%`,
+                      }}
+                    />
+                  </span>
                   <span
                     className={clsx(
-                      classes.barFill,
-                      f.points < 0 && classes.barFillNeg,
+                      classes.points,
+                      f.points < 0 && classes.negative,
                     )}
-                    style={{
-                      display: 'block',
-                      width: `${Math.round((Math.abs(f.points) / maxAbs) * 100)}%`,
-                    }}
-                  />
-                </span>
-                <span
-                  className={clsx(
-                    classes.points,
-                    f.points < 0 && classes.negative,
-                  )}
-                >
-                  {signed(f.points)}
-                </span>
-              </div>
+                  >
+                    {f.score === undefined && f.points === 0
+                      ? '–'
+                      : signed(f.points)}
+                  </span>
+                </div>
+                {f.details?.length > 0 && (
+                  <ul
+                    className={classes.details}
+                    data-testid={`dj-explain-details-${f.name}`}
+                  >
+                    {f.details.map((d) => (
+                      <li key={d}>{d}</li>
+                    ))}
+                  </ul>
+                )}
+              </React.Fragment>
             ))}
             <div className={classes.total}>
               <span>Score</span>
