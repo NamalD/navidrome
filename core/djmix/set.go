@@ -322,14 +322,10 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				if len(hist) > 8 {
 					hist = hist[len(hist)-8:]
 				}
-				// Settled playback rate after handover: returns to 1.0 when ReturnBars > 0 or non-blend.
-				nextRate := p.Transition.Rate
-				if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != Duck && p.Transition.Type != StemBlend) {
-					nextRate = 1.0
-				}
+				// The player returns every song to its recorded tempo after the handover.
 				nextBeams = append(nextBeams, beam{
 					curID:    p.SongID,
-					curRate:  nextRate,
+					curRate:  1.0,
 					curSemis: p.Transition.Semitones,
 					lastTr:   p.Transition.Type,
 					history:  hist,
@@ -596,11 +592,7 @@ func Sequence(lib map[string]*Analysis, req SequenceRequest) (*SequenceResult, e
 			Transition: p.Transition,
 			Score:      p.Score,
 		})
-		if p.Transition.ReturnBars > 0 || (p.Transition.Type != Blend && p.Transition.Type != Filter && p.Transition.Type != Duck && p.Transition.Type != StemBlend) {
-			curRate = 1.0
-		} else {
-			curRate = p.Transition.Rate
-		}
+		curRate = 1.0 // the player returns every song to its recorded tempo after the handover
 		curSemis = p.Transition.Semitones
 		lastTr = p.Transition.Type
 	}

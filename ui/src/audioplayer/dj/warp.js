@@ -12,8 +12,8 @@
 // `beatsPerBar`). The incoming deck plays at the rate that makes its grid's period match the playing song's,
 // from its bar start nearest the plan's start, at the playing song's bar start nearest the plan's.
 //
-// After the handover (`endAt`), when `returnBars > 0`, stepped bar-spaced segments ease B's rate smoothly back
-// towards 1.0 so the song plays at its recorded tempo once A is gone.
+// After the handover (`endAt`), B returns to exactly 1.0 so the song plays at its recorded tempo once A is gone:
+// stepped bar-spaced segments ease it back, or it steps straight there when it was within SNAP_RATE.
 
 const SNAP = 0.2 // of a beat: how far off the grid a detected beat may be and still count
 const MAX_SNAP = 0.08 // seconds a transition point may be from a detected beat
@@ -22,6 +22,8 @@ const MAX_RMS = 0.045 // seconds: beats scattered more than this around the grid
 const BEFORE_BEATS = 32 // beats of the playing song before the blend that count towards its grid
 const AFTER_BEATS = 64 // beats of the next song after the blend that count towards its grid
 const ANCHORS = 16 // beats tried as the grid's starting point
+const SNAP_RATE = 0.005 // a locked rate this close to 1.0 steps straight back to it at the handover
+const RETURN_BARS = 8 // bars to ease back to 1.0 when the plan gave none (as core/djmix's defaultReturn)
 
 // Index of the value in sorted `xs` nearest to `x`.
 export const nearestIndex = (xs, x) => {
@@ -164,8 +166,8 @@ export const tempoReturnSegments = ({
 }
 
 // Returns [{ t, input, rate }]: from context time t the incoming deck plays from song time `input` at `rate`;
-// after `endAt`, either carries on at `rateB` (when returnBars === 0) or eases back to `1.0` over `returnBars`
-// bars; plus `lock` ({ a, b }) and optional `loopA` ({ start, end }) snapped onto A's grid.
+// after `endAt` it returns to `1.0`, stepping when within SNAP_RATE and otherwise easing over `returnBars` bars
+// (RETURN_BARS when 0); plus `lock` ({ a, b }) and optional `loopA` ({ start, end }) snapped onto A's grid.
 export const beatWarp = ({
   aBeats,
   bBeats,
@@ -234,19 +236,22 @@ export const beatWarp = ({
   const t = beatB < 0 ? tA - beatB / rate : tA
   const inAtEnd = inputB + (endAt - t) * rate
 
+  // After the handover B always ends at exactly 1.0, so the rest of the song plays untouched (the stretch node
+  // passes the decoded audio straight through at rate 1). Within SNAP_RATE of 1.0 it steps there at the
+  // handover, where the change is too small to hear; further off it eases back over the bars.
   const out = [{ t, input: inputB, rate }]
-  if (returnBars > 0 && Math.abs(rate - 1) > 0.005) {
+  if (Math.abs(rate - 1) > SNAP_RATE) {
     out.push(
       ...tempoReturnSegments({
         tStart: endAt,
         inStart: inAtEnd,
         startRate: rate,
         barPeriod: gb.period * bpb,
-        returnBars,
+        returnBars: returnBars > 0 ? returnBars : RETURN_BARS,
       }),
     )
   } else {
-    out.push({ t: endAt, input: inAtEnd, rate: rateB })
+    out.push({ t: endAt, input: inAtEnd, rate: 1 })
   }
 
   out.lock = {

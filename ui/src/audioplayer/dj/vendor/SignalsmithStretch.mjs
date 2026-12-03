@@ -2,6 +2,12 @@
 // with the fix from upstream PR #30 (https://github.com/Signalsmith-Audio/signalsmith-stretch/pull/30) applied:
 // in 1.3.2 the worklet throws "RangeError: offset is out of bounds" and goes silent once its read window spans
 // two pieces added with addBuffers() (issues #22, #38). Go back to the npm package once a release has the fix.
+//
+// Also patched here (not upstream): a direct path. While the scheduled segment plays buffered audio at exactly
+// rate 1 with no transposition, formant shift or loop, the node outputs the buffered samples themselves instead
+// of the stretcher's resynthesis, so a song back at its recorded speed and key plays bit-for-bit as decoded. It
+// crossfades between the two over DIRECT_FADE_SECONDS at each switch. The stretcher keeps running underneath,
+// so its output is ready the moment the schedule needs it again. Search for "direct path" to find the changes.
 let module = {}, exports = {};
 
 var SignalsmithStretch = (() => {
@@ -38,6 +44,13 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			
 			this.timeIntervalSamples = sampleRate*0.1;
 			this.timeIntervalCounter = 0;
+
+			// direct path: see the note at the top of this file
+			this.directFadeSamples = Math.max(1, Math.round(sampleRate*0.03)); // DIRECT_FADE_SECONDS = 0.03
+			this.directMix = 0; // 0 = stretcher output, 1 = buffered samples
+			this.directOffset = 0; // buffered sample index = currentFrame + directOffset
+			this.directPrev = null; // the segment before timeMap[0], still playing until timeMap[0].output
+			this.directBuffers = [];
 			
 			this.timeMap = [{
 				active: false,
@@ -249,7 +262,7 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 
 			let outputTime = currentTime + this.outputLatencySeconds;
 			while (this.timeMap.length > 1 && this.timeMap[1].output <= outputTime) {
-				this.timeMap.shift();
+				this.directPrev = this.timeMap.shift();
 			}
 			let currentMapSegment = this.timeMap[0];
 
@@ -346,12 +359,73 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			
 			// Re-fetch in case the memory changed (even though there *shouldn't* be any allocations)
 			memory = wasmModule.exports ? wasmModule.exports.memory.buffer : wasmModule.HEAP8.buffer;
+			let direct = this.directStep(inputs);
 			outputList[0].forEach((channelBuffer, c) => {
 				let buffer = new Float32Array(memory, this.buffersOut[c], outputBlockSize);
 				channelBuffer.set(buffer);
+				if (direct) direct(channelBuffer, c);
 			});
 			
 			return true;
+		}
+
+		// direct path: the segment heard now (the stretcher works outputLatency ahead, so timeMap[0] may not have
+		// started yet), whether it can play the buffered samples untouched, and a function that writes them into
+		// an output channel over the stretcher's output, crossfading. Null when the block is all stretcher output.
+		directStep(inputs) {
+			let heard = this.directPrev;
+			for (let segment of this.timeMap) {
+				if (segment.output > currentTime) break;
+				heard = segment;
+			}
+			let untouched = !inputs?.length && heard && heard.active && heard.rate === 1
+				&& !heard.semitones && !heard.formantSemitones && !(heard.loopEnd > heard.loopStart);
+			if (untouched) {
+				this.directOffset = Math.round((heard.input - heard.output)*sampleRate);
+			} else if (this.directMix <= 0) {
+				return null;
+			}
+			// While fading out, the last untouched mapping carries on, so the fade has the audio it was playing.
+			let target = untouched ? 1 : 0;
+			let from = this.directMix;
+			let step = 1/this.directFadeSamples;
+			let start = currentFrame + this.directOffset - this.audioBuffersStart;
+			return (channelBuffer, c) => {
+				let length = channelBuffer.length;
+				let raw = this.directBuffers[c];
+				if (!raw || raw.length !== length) raw = this.directBuffers[c] = new Float32Array(length);
+				this.readBuffered(raw, c, start);
+				if (from === target) {
+					channelBuffer.set(raw);
+					return;
+				}
+				let m = from;
+				for (let i = 0; i < length; i++) {
+					m = target > m ? Math.min(target, m + step) : Math.max(target, m - step);
+					channelBuffer[i] += (raw[i] - channelBuffer[i])*m;
+				}
+				this.directMix = m;
+			};
+		}
+
+		// direct path: copies channel c of the buffered audio from sample `start` (counted from audioBuffersStart)
+		// into `out`, with silence where nothing is buffered.
+		readBuffered(out, c, start) {
+			out.fill(0);
+			let length = out.length;
+			let pieceStart = 0;
+			for (let piece of this.audioBuffers) {
+				let pieceLength = piece[0].length;
+				let pieceEnd = pieceStart + pieceLength;
+				if (pieceEnd > start) {
+					if (pieceStart >= start + length) break;
+					let from = Math.max(start, pieceStart);
+					let to = Math.min(start + length, pieceEnd);
+					let channel = piece[c%piece.length];
+					out.set(channel.subarray(from - pieceStart, to - pieceStart), from - start);
+				}
+				pieceStart = pieceEnd;
+			}
 		}
 	}
 

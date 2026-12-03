@@ -294,7 +294,10 @@ describe('DjEngine', () => {
     await h.at(t0 + 20)
     expect(h.events.at(-1)).toEqual(['ended', { key: 'a', continued: true }])
     expect(h.engine.currentKey).toBe('b')
-    expect(h.engine.currentRate).toBe(1.02)
+    // B starts easing back to its recorded tempo; the transposition stays.
+    expect(h.engine.currentRate).toBeLessThan(1.02)
+    expect(h.engine.currentRate).toBeGreaterThan(1)
+    expect(h.engine.targetRate).toBe(1)
     expect(h.engine.currentSemitones).toBe(1)
     expect(h.engine.currentTime).toBeCloseTo(1 + 4 * 1.02)
     expect(h.engine.acceptContinuation('b')).toBe(true)
@@ -309,12 +312,13 @@ describe('DjEngine', () => {
     await h.engine.play()
     await until(() => h.engine.current.segment)
     const t0 = h.engine.current.segment.t0
-    // The plan says 1.02 (from overall BPMs), but the beats say both songs are at 120: the warp plays B at 1.
+    // The plan says 1.02 (from overall BPMs), but the beats say both songs are at 120: the warp plays B at 1,
+    // and B stays at exactly 1 after the handover instead of going to the plan's rate.
     h.engine.setNext(track('b', { analysis, plan: blendPlan }))
     await h.at(t0 + 12)
     expect(h.engine.mix.timeline.lock).not.toBeNull()
     const segs = h.engine.incoming.segments
-    expect(segs.map((s) => s.rate)).toEqual([1, 1.02])
+    expect(segs.map((s) => s.rate)).toEqual([1, 1])
     expect(segs[0].t0).toBeCloseTo(t0 + 16)
     expect(segs[1].t0).toBeCloseTo(t0 + 20)
     expect(segs[1].in0).toBeCloseTo(5)
@@ -327,7 +331,7 @@ describe('DjEngine', () => {
     expect(h.nodes[1].schedules.some((x) => 'outputTime' in x)).toBe(false)
     await h.at(t0 + 20)
     expect(h.engine.currentKey).toBe('b')
-    expect(h.engine.currentRate).toBe(1.02)
+    expect(h.engine.currentRate).toBe(1)
   })
 
   it('echoes out instead of blending when the beats cannot be locked', async () => {

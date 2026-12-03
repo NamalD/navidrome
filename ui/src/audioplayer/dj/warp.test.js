@@ -92,8 +92,10 @@ describe('beatWarp', () => {
       const beatA = args.aTimeOf(((64 + bar * 4) * 60) / 140)
       expect(Math.abs(heard - beatA)).toBeLessThan(0.002)
     }
-    // After the blend, B goes on at the plan's rate.
-    expect(warp[1]).toMatchObject({ t: args.endAt, rate: 1 })
+    // After the blend, B eases back to its recorded tempo (8 bars when the plan gives no returnBars).
+    expect(warp[1].t).toBe(args.endAt)
+    expect(warp).toHaveLength(9)
+    expect(warp.at(-1).rate).toBe(1)
     expect(Math.abs(warp.lock.a.moved)).toBeLessThan(0.011) // off the frame-rounded beat onto the true one
   })
 
@@ -149,6 +151,18 @@ describe('beatWarp', () => {
     for (let i = 1; i < warp.length; i++) {
       expect(warp[i].rate).toBeLessThan(warp[i - 1].rate)
     }
+  })
+
+  it('steps B straight back to exactly 1.0 at the handover when it was within 0.5%', () => {
+    const a = grid(140, 200)
+    const b = grid(140.5, 200, 0.3)
+    // The plan's rate is off, so carrying on at it after the handover would keep B stretched.
+    const args = setup(a, b, { rateB: 1.01 })
+    const warp = beatWarp({ ...args, returnBars: 4 })
+    expect(warp[0].rate).toBeCloseTo(140 / 140.5, 4)
+    expect(warp).toHaveLength(2)
+    expect(warp[1].t).toBe(args.endAt)
+    expect(warp[1].rate).toBe(1)
   })
 
   it('aligns 3/4 waltz bars when beatsPerBar is 3', () => {

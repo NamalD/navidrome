@@ -64,8 +64,9 @@ type LoopSpec struct {
 
 // Transition says how the player moves from the current song (A) to the next (B). Times are seconds into
 // each song as recorded (the player maps them through its own rate). Rate and Semitones apply to B from
-// InStart on; when ReturnBars > 0, the player eases B's rate smoothly back to 1.0 over ReturnBars bars
-// once the transition finishes.
+// InStart on. Once the transition finishes the player returns B's rate to 1.0, easing it over ReturnBars bars
+// (stepping straight there when the rate is within 0.5% of 1.0), so the rest of B plays untouched; the
+// transposition stays.
 type Transition struct {
 	Type          string    `json:"type"`
 	OutStart      float64   `json:"outStart"` // in A: where the transition begins (a downbeat, for beat-aligned mixes)
