@@ -132,6 +132,18 @@ stereo reverb washes, echo-outs, phrase-aligned hard cuts, adaptive ambient cros
 blends (`PUT /api/dj/upload/{id}/stems/{part}` / `GET /api/dj/stems/{id}/{part}`). Analyses (schema 1–3) stay in memory
 and reload every 10 minutes. `next=<id>` plans the transition into that song instead of choosing one.
 
+**Lyrical mode.** "Lyrical" in the DJ panel's set-direction menu makes the planner pick songs by the mood of their
+lyrics instead of their sound, until another direction is chosen: `mode=lyrical` on `/api/dj/next` and
+`/api/dj/set`. Each candidate scores 70% on lyric mood (how close an LLM-written English description of its
+lyrics' feeling is to the recent songs', ranked among the candidates), 15% on tempo and 15% on key so the mixer can
+still blend; the sound similarity, the audio mood penalties, the energy wave and
+mood walks are left out, while artist/album spacing and novelty stay. Only songs with a lyric mood are picked, so
+instrumentals never are. When the songs so far have no lyrics, or fewer than 20 candidates have a lyric mood, the
+pick goes by sound and the answer has no `"mode"`. The lyric mood is the optional `lyrics_mood` object of a song's
+analysis, made on the desktop by `djanalysis lyrics` (see `contrib/djanalysis/README.md`) from
+`GET /api/dj/upload/lyrics` (every song's lyrics, from tags or fetched, behind the upload key); the player never
+gets its embedding. Code: `core/djmix/lyrics.go`, `server/nativeapi/dj_lyrics.go`, `ui/src/audioplayer/dj/walk.js`.
+
 The mixer is `ui/src/audioplayer/dj`: `engine.js` has the gapless engine's interface, so the same `<audio>` facade
 puts it behind the player. Each song plays on a deck (`deck.js`): its FLAC stream is decoded piece by piece into a
 signalsmith-stretch node (with vocal formant compensation on pitch shifts and native loop segments), then through a trim

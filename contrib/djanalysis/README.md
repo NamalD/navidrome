@@ -52,6 +52,8 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 ~/hdd/djanalysis/venv/bin/python -m djanalysis run [--limit N] [--id SONG_ID] [--force] [--stems] [--ignore-game]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis status [--watch] [--offline] [--sync] [--json]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis regrid [--dry-run]
+~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics [--limit N] [--id SONG_ID] [--force] [--writer claude|agy] [--model M] [--dry-run]
+~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics-eval [--judge claude|agy] [--html] [--rankings FILE] [--new]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis upload
 journalctl --user -u djanalysis
 ```
@@ -65,6 +67,40 @@ songs need analysing.
 (then `upload`) after changing `fit_grid`. The first version counted beat intervals, so each place the tracker
 hopped into double time or onto the off-beat nudged the count, and 171 songs came out over 1% fast (Born Slippy
 142.2 instead of 140); the grid is now the one most beats sit on, placed by time.
+
+## Lyric mood (lyrical DJ mode)
+
+`lyrics` adds `lyrics_mood` to the cached analyses for the planner's lyrical mode (see FORK.md); the timer runs
+it between `run` and `upload`. It reads every song's lyrics from Navidrome (`GET /api/dj/upload/lyrics`: tags
+first, else those Navidrome fetched) and, for each analysed song whose lyrics are new or changed:
+
+1. Cleans them: drops timestamps, section labels and any line repeated more than twice. A text that is only
+   "Instrumental" (or "No lyrics") counts as no lyrics; such songs get no lyric mood and lyrical mode never picks
+   them.
+2. Sends them, 20 songs per call, to a writer: `claude -p` (default, model `sonnet`) or Antigravity's `agy -p`,
+   on their subscription logins, chosen with `DJ_LYRICS_WRITER=claude|agy` (and `DJ_LYRICS_MODEL`) in `dj.env`
+   or `--writer`/`--model`. It returns, in English whatever the song's language, valence and arousal (-1..1), a
+   2–3 sentence description of the feeling that leaves the topic out, up to 4 theme words, and the language. The
+   lyrics are sent to Anthropic or Google. A failed call (e.g. a usage limit) stops the pass; the next run
+   carries on.
+3. Embeds the description (and, for `lyrics-eval` only, the cleaned lyrics) with Qwen3-Embedding-0.6B, cut to 256
+   numbers, on the GPU (on the CPU while a game runs). The model is downloaded once to `~/hdd/djanalysis/hf`.
+
+What the writer returned and both embeddings are kept in `~/hdd/djanalysis/lyrics/<song id>.json`, so a song
+goes to the writer again only when its lyrics change (or with `--force`). `upload` then sends the changed
+analyses.
+
+`lyrics-eval` compares ways of choosing the song whose lyrics best follow another: for 40 songs, each method's
+nearest song by another artist, by the description embedding (`desc`, what lyrical mode uses), the raw-lyrics
+embedding (`text`), valence/arousal alone (`va`), and the sound (`sound`, the normal mode). The proposals are
+shuffled into blind groups (`~/hdd/djanalysis/lyrics-eval/groups.json`). `--judge claude` has an LLM rank them;
+`--html` writes `rank.html` to rank them yourself, whose "Copy results" output goes to `--rankings FILE`. Each
+method scores the mean of 1 − (rank − 1)/(candidates − 1): 1 means always ranked first.
+
+Measured on 2026-12-03 (712 songs with a lyric mood, 40 groups, Claude Sonnet judging): `desc` 0.73, `text`
+0.60, `va` 0.38, `sound` 0.32. Mixing valence/arousal into `desc` (15%, 30% or 40%) lost to `desc` alone on a
+second set of 40 groups (0.38–0.39 against 0.66), so lyrical mode ranks by `desc` only. Claude also wrote the
+descriptions, which may favour `desc`; your own rankings are the independent check.
 
 Run the tests with `make test`, not a bare `uv run`: the Makefile points uv's venv and cache at `~/hdd`, and
 without it uv builds a 7 GB venv on `/home`.

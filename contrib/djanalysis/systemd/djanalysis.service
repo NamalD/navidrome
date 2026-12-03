@@ -9,7 +9,11 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=%h/code/navidrome/contrib/djanalysis
 Environment=TORCH_HOME=%h/hdd/djanalysis/torch
+# `lyrics` runs `claude` or `agy` from ~/.local/bin, which a user service's PATH may not hold after a reboot.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Nice=10
 # "-": upload what did get analysed even if some songs failed.
 ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis run
+# Lyric moods for lyrical DJ mode: only songs with new or changed lyrics go to the writer (DJ_LYRICS_WRITER).
+ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis lyrics
 ExecStart=%h/hdd/djanalysis/venv/bin/python -m djanalysis upload

@@ -70,6 +70,30 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(sums["song-1"]).To(HaveLen(64))
 	})
 
+	It("lists songs' lyrics, from tags first, else fetched, to the upload key only", func() {
+		tagged := `[{"lang":"eng","synced":true,"line":[{"start":1000,"value":"First line "},{"start":2000,"value":"Second line"}]},{"lang":"spa","line":[{"value":"Primera"}]}]`
+		fetched := `[{"lang":"xxx","line":[{"value":"Fetched words"}]}]`
+		ds.MockedMediaFile.(*tests.MockMediaFileRepo).SetData(model.MediaFiles{
+			{ID: "tagged", Lyrics: tagged, FetchedLyrics: fetched},
+			{ID: "fetched", Lyrics: "[]", FetchedLyrics: fetched},
+			{ID: "none", Lyrics: "[]"},
+			{ID: "blank", Lyrics: `[{"lang":"eng","line":[{"value":" "}]}]`},
+			{ID: "gone", Lyrics: tagged, Missing: true},
+		})
+
+		Expect(upload(http.MethodGet, "/dj/upload/lyrics", "", "").Code).To(Equal(http.StatusUnauthorized))
+		w := upload(http.MethodGet, "/dj/upload/lyrics", "", "s3cret")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var res map[string]djLyrics
+		Expect(json.Unmarshal(w.Body.Bytes(), &res)).To(Succeed())
+		Expect(res).To(HaveLen(2))
+		Expect(res["tagged"].Text).To(Equal("First line\nSecond line"))
+		Expect(res["tagged"].Lang).To(Equal("eng"))
+		Expect(res["tagged"].SHA256).To(HaveLen(64))
+		Expect(res["fetched"].Text).To(Equal("Fetched words"))
+		Expect(res["fetched"].SHA256).ToNot(Equal(res["tagged"].SHA256))
+	})
+
 	It("refuses uploads without the key or with a wrong one", func() {
 		Expect(upload(http.MethodPut, "/dj/upload/song-1", analysis, "").Code).To(Equal(http.StatusUnauthorized))
 		Expect(upload(http.MethodPut, "/dj/upload/song-1", analysis, "wrong").Code).To(Equal(http.StatusUnauthorized))
@@ -102,6 +126,15 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(json.Unmarshal(w.Body.Bytes(), &doc)).To(Succeed())
 		Expect(doc).To(HaveKeyWithValue("bpm", 120.5))
 		Expect(doc).ToNot(HaveKey("embedding"))
+
+		withLyrics := `{"schema":1,"bpm":120.5,"embedding":[0.1],"lyrics_mood":{"valence":-0.4,"embedding":[0.3,0.4]}}`
+		Expect(upload(http.MethodPut, "/dj/upload/song-1", withLyrics, "s3cret").Code).To(Equal(http.StatusNoContent))
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/analysis/song-1", &bytes.Buffer{}, userToken))
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		doc = nil
+		Expect(json.Unmarshal(w.Body.Bytes(), &doc)).To(Succeed())
+		Expect(doc).To(HaveKeyWithValue("lyrics_mood", map[string]any{"valence": -0.4}))
 
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/analysis/song-1", &bytes.Buffer{}, ""))
@@ -161,6 +194,12 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(get("current=nope").Code).To(Equal(http.StatusNotFound))
 		Expect(get("").Code).To(Equal(http.StatusBadRequest))
 		Expect(get("current=song-1&rate=abc").Code).To(Equal(http.StatusBadRequest))
+		Expect(get("current=song-1&mode=loud").Code).To(Equal(http.StatusBadRequest))
+		// Too few songs have a lyric mood: the pick goes by sound and says so by leaving mode out.
+		w = get("current=song-1&mode=lyrical")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		Expect(w.Body.String()).To(ContainSubstring(`"songId":"song-2"`))
+		Expect(w.Body.String()).ToNot(ContainSubstring(`"mode"`))
 	})
 
 	It("answers 404 for a song that has not been analysed", func() {

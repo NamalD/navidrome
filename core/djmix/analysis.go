@@ -81,6 +81,7 @@ type Analysis struct {
 	Mood          *Mood         `json:"mood,omitempty"`            // automatic Essentia mood probabilities
 	MoodOverride  *Mood         `json:"mood_override,omitempty"`   // user-corrected mood tags (takes precedence)
 	Stems         *StemInfo     `json:"stems,omitempty"`           // intro/outro stem clips (schema 3)
+	LyricsMood    *LyricsMood   `json:"lyrics_mood,omitempty"`     // lyric mood (djanalysis lyrics), for lyrical mode
 	Embedding     []float64     `json:"embedding"`
 	Source        struct {
 		Artist string `json:"artist"`
@@ -137,17 +138,25 @@ func ParseAnalysis(doc []byte) (*Analysis, error) {
 	if a.Schema < MinSupportedSchema || a.Schema > MaxSupportedSchema {
 		return nil, fmt.Errorf("analysis schema %d, want %d..%d", a.Schema, MinSupportedSchema, MaxSupportedSchema)
 	}
+	normalize(a.Embedding)
+	if a.LyricsMood != nil {
+		normalize(a.LyricsMood.Embedding)
+	}
+	return &a, nil
+}
+
+// normalize scales v to unit length in place (a zero vector stays as it is).
+func normalize(v []float64) {
 	var norm float64
-	for _, v := range a.Embedding {
-		norm += v * v
+	for _, x := range v {
+		norm += x * x
 	}
 	if norm > 0 {
 		norm = math.Sqrt(norm)
-		for i := range a.Embedding {
-			a.Embedding[i] /= norm
+		for i := range v {
+			v[i] /= norm
 		}
 	}
-	return &a, nil
 }
 
 // beatmatchable reports whether a song has a beat grid steady enough to blend on.

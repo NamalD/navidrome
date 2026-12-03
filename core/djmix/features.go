@@ -27,6 +27,8 @@ type SongFeatures struct {
 	SyllablesPerBeat float64  `json:"syllablesPerBeat,omitempty"`
 	TripletShare     float64  `json:"tripletShare,omitempty"`
 	HasStems         bool     `json:"hasStems,omitempty"`
+	LyricValence     *float64 `json:"lyricValence,omitempty"` // -1..1 from its lyric mood, when it has one
+	LyricArousal     *float64 `json:"lyricArousal,omitempty"`
 }
 
 // PairFeatures describe the move from song From into song To.
@@ -39,6 +41,7 @@ type PairFeatures struct {
 	SoundSimilarity  *float64      `json:"soundSimilarity,omitempty"`  // cosine of the sound embeddings, -1..1
 	VocalFlow        *float64      `json:"vocalFlow,omitempty"`        // 0..1 when both songs have vocal cadence
 	MoodDistance     *float64      `json:"moodDistance,omitempty"`     // distance between the effective moods
+	LyricSimilarity  *float64      `json:"lyricSimilarity,omitempty"`  // cosine of the lyric mood embeddings, -1..1
 }
 
 // FeaturesFor summarises one song's analysis; nil when a is nil.
@@ -74,6 +77,10 @@ func FeaturesFor(a *Analysis) *SongFeatures {
 		f.SyllablesPerBeat = round3(vc.SyllablesPerBeat)
 		f.TripletShare = round3(vc.TripletShare)
 	}
+	if a.hasLyricsMood() {
+		v, ar := round3(a.LyricsMood.Valence), round3(a.LyricsMood.Arousal)
+		f.LyricValence, f.LyricArousal = &v, &ar
+	}
 	return f
 }
 
@@ -98,6 +105,9 @@ func PairFeaturesFor(a, b *Analysis) PairFeatures {
 	}
 	if ma, mb := a.effectiveMood(), b.effectiveMood(); ma != nil && mb != nil {
 		p.MoodDistance = ptr(moodDistance(ma, mb))
+	}
+	if a.hasLyricsMood() && b.hasLyricsMood() {
+		p.LyricSimilarity = ptr(cosine(a.LyricsMood.Embedding, b.LyricsMood.Embedding))
 	}
 	return p
 }

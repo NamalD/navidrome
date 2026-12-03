@@ -49,6 +49,7 @@ var validStemParts = map[string]bool{
 // a key they don't exist.
 //
 //	GET /dj/upload                  {"<song id>": "<sha256 of the stored analysis>", ...}
+//	GET /dj/upload/lyrics           {"<song id>": {"sha256", "lang", "text"}, ...} for songs with lyrics
 //	PUT /dj/upload/status           current worker progress, last run summary, and next scheduled run
 //	PUT /dj/upload/{id}             the analysis JSON for song id
 //	PUT /dj/upload/{id}/stems/{part} optional intro/outro FLAC stem clip (Phase 3)
@@ -58,6 +59,7 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 	}
 	r.With(djUploadKeyMiddleware).Route("/dj/upload", func(r chi.Router) {
 		r.Get("/", api.getDJChecksums)
+		r.Get("/lyrics", api.getDJLyrics)
 		r.Put("/status", api.putDJStatus)
 		r.Put("/{id}", api.putDJAnalysis)
 		r.Put("/{id}/stems/{part}", api.putDJStem)
@@ -75,10 +77,14 @@ func (api *Router) addDJStatusRoute(r chi.Router) {
 //
 //	GET  /dj/analysis/{id}
 //	GET  /dj/next?current=<id>&rate=<rate>&semitones=<n>&exclude=<id>...&history=<id>...[&next=<id>][&lastTransition=<t>]
+//	     [&mode=lyrical]
 //	GET  /dj/set?current=<id>&count=<n>&rate=<rate>&semitones=<n>&step=<n>&exclude=<id>...&history=<id>...
-//	     [&walk=<preset>&walkOrigin=<id>&walkStart=<n>&walkLength=<n>]
+//	     [&walk=<preset>&walkOrigin=<id>&walkStart=<n>&walkLength=<n>][&mode=lyrical]
 //	POST /dj/sequence
 //	GET  /dj/stems/{id}/{part}
+//
+// mode=lyrical picks by lyric mood instead of sound (a walk is then ignored); the answer's "mode" says whether it
+// did, since it falls back to sound when too few songs have a lyric mood.
 func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Get("/dj/analysis/{id}", api.getDJAnalysis)
 	r.Put("/dj/analysis/{id}/mood", api.putDJMood)
@@ -99,9 +105,14 @@ func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {
 		Exclude:        splitIDs(q["exclude"]),
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
+		Mode:           q.Get("mode"),
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
+		return
+	}
+	if !validDJMode(req.Mode) {
+		http.Error(w, "bad mode", http.StatusBadRequest)
 		return
 	}
 	if v := q.Get("rate"); v != "" {
@@ -197,9 +208,14 @@ func (api *Router) getDJSet(w http.ResponseWriter, r *http.Request) {
 		Exclude:        splitIDs(q["exclude"]),
 		History:        splitIDs(q["history"]),
 		LastTransition: q.Get("lastTransition"),
+		Mode:           q.Get("mode"),
 	}
 	if req.Current == "" {
 		http.Error(w, "current is required", http.StatusBadRequest)
+		return
+	}
+	if !validDJMode(req.Mode) {
+		http.Error(w, "bad mode", http.StatusBadRequest)
 		return
 	}
 	if v := q.Get("rate"); v != "" {
@@ -379,6 +395,11 @@ func djTrajectory(songs map[string]*djmix.Analysis, walk string, q url.Values) (
 		return nil, http.StatusInternalServerError, "Internal server error"
 	}
 	return traj, 0, ""
+}
+
+// validDJMode reports whether mode is a planner mode: "" (by sound) or djmix.ModeLyrical (by lyric mood).
+func validDJMode(mode string) bool {
+	return mode == "" || mode == djmix.ModeLyrical
 }
 
 func writePlanErrorOrJSON(w http.ResponseWriter, r *http.Request, payload any, err error) {
@@ -675,7 +696,7 @@ func (api *Router) putDJMood(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.djLibrary.Invalidate()
-	delete(doc, "embedding")
+	stripPlannerOnly(doc)
 	writeJSON(w, r, doc)
 }
 
@@ -703,8 +724,23 @@ func (api *Router) getDJAnalysis(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	delete(doc, "embedding")
+	stripPlannerOnly(doc)
 	writeJSON(w, r, doc)
+}
+
+// stripPlannerOnly removes from an analysis document what only the planner reads (the sound embedding and the
+// lyric mood's embedding), before it is sent to the player.
+func stripPlannerOnly(doc map[string]json.RawMessage) {
+	delete(doc, "embedding")
+	if raw, ok := doc["lyrics_mood"]; ok {
+		var lm map[string]json.RawMessage
+		if json.Unmarshal(raw, &lm) == nil {
+			delete(lm, "embedding")
+			if b, err := json.Marshal(lm); err == nil {
+				doc["lyrics_mood"] = b
+			}
+		}
+	}
 }
 
 func (api *Router) putDJStatus(w http.ResponseWriter, r *http.Request) {

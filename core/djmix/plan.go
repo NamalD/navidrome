@@ -95,6 +95,7 @@ type Score struct {
 	Energy     float64 `json:"energy,omitempty"`
 	Novelty    float64 `json:"novelty,omitempty"`
 	VocalFlow  float64 `json:"vocalFlow,omitempty"` // 0..1 rhythmic vocal cadence alignment when both tracks carry vocals
+	Lyric      float64 `json:"lyric,omitempty"`     // 0..1 lyric mood closeness (lyrical mode only; Similarity is then 0)
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -102,6 +103,7 @@ type Plan struct {
 	SongID     string     `json:"songId"`
 	Transition Transition `json:"transition"`
 	Score      Score      `json:"score"`
+	Mode       string     `json:"mode,omitempty"` // ModeLyrical when the pick was made by lyric mood
 }
 
 // Request describes the mix so far.
@@ -115,6 +117,7 @@ type Request struct {
 	AllowedTypes   []string              // optional allowlist of transition types (empty = all allowed)
 	Stats          map[string]TrackStats // optional per-user play counts & last-played times
 	Now            time.Time             // reference clock for recent-play cooldown (defaults to time.Now())
+	Mode           string                // "" (by sound) or ModeLyrical (by lyric mood, when enough songs have it)
 }
 
 var ErrNotAnalysed = errors.New("the current song has not been analysed")
@@ -177,31 +180,31 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	}
 	centroid := sessionSound(lib, a, req.History)
 
-	type cand struct {
-		id  string
-		b   *Analysis
-		sim float64
-	}
-	var cands []cand
+	var cands []rankCand
 	for id, b := range lib {
 		if excluded[id] || playedNames[songName(b)] || b.Duration < 30 {
 			continue
 		}
-		cands = append(cands, cand{id: id, b: b, sim: cosine(centroid, b.Embedding)})
+		cands = append(cands, rankCand{id: id, b: b, sim: cosine(centroid, b.Embedding)})
 	}
 	if len(cands) == 0 {
 		return nil, ErrNoCandidates
+	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if req.Mode == ModeLyrical {
+		if plans, ok := rankLyrical(lib, req, a, cands, now); ok {
+			return plans, nil
+		}
+		req.Mode = ""
 	}
 	sims := make([]float64, len(cands))
 	for i, c := range cands {
 		sims[i] = c.sim
 	}
 	sort.Float64s(sims)
-
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
 
 	plans := make([]Plan, len(cands))
 	for i, c := range cands {
@@ -224,13 +227,61 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - moodPen)
 		plans[i] = p
 	}
+	sortPlans(plans)
+	return plans, nil
+}
+
+// rankCand is a song that may follow the current one, with its sound similarity to the session.
+type rankCand struct {
+	id  string
+	b   *Analysis
+	sim float64
+}
+
+// rankLyrical is Rank in lyrical mode: candidates with lyric mood only, scored on the rank of their lyric mood's
+// similarity to the session (lyricalTotal), novelty, and artist/album spacing. ok is false when there is no lyric mood to start
+// from or fewer than minLyricalPool candidates have one; Rank then ranks by sound.
+func rankLyrical(lib map[string]*Analysis, req Request, a *Analysis, all []rankCand, now time.Time) ([]Plan, bool) {
+	centroid, ok := sessionLyrics(lib, a, req.History)
+	if !ok {
+		return nil, false
+	}
+	var cands []rankCand
+	for _, c := range all {
+		if c.b.hasLyricsMood() {
+			c.sim = cosine(centroid, c.b.LyricsMood.Embedding)
+			cands = append(cands, c)
+		}
+	}
+	if len(cands) < minLyricalPool {
+		return nil, false
+	}
+	sims := make([]float64, len(cands))
+	for i, c := range cands {
+		sims[i] = c.sim
+	}
+	sort.Float64s(sims)
+	plans := make([]Plan, len(cands))
+	for i, c := range cands {
+		p := planFor(a, c.id, c.b, req, rankOf(sims, c.sim), 0)
+		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
+		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
+		p.Score.Novelty = novAdj
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - shortTrackPenalty(c.b))
+		plans[i] = p
+	}
+	sortPlans(plans)
+	return plans, true
+}
+
+// sortPlans orders plans best first, by song ID among equals so the order is stable.
+func sortPlans(plans []Plan) {
 	sort.Slice(plans, func(i, j int) bool {
 		if plans[i].Score.Total != plans[j].Score.Total {
 			return plans[i].Score.Total > plans[j].Score.Total
 		}
 		return plans[i].SongID < plans[j].SongID
 	})
-	return plans, nil
 }
 
 // PlanTo plans the transition from the current song into a given one (one the user queued), whatever its score.
@@ -279,6 +330,13 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 		Energy:     b.trackEnergy(),
 		Total:      total,
 	}
+	mode := ""
+	if req.Mode == ModeLyrical {
+		// similarity is the lyric score here; the vocal flow alignment is about sound, so it is left out.
+		mode = ModeLyrical
+		sc.Similarity, sc.Lyric = 0, similarity
+		sc.Total = lyricalTotal(similarity, tempoScore, keyScore, vocalPenalty)
+	}
 	if hasFlow {
 		sc.VocalFlow = math.Round(flow*1000) / 1000
 	}
@@ -286,6 +344,7 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 		SongID:     id,
 		Transition: t,
 		Score:      sc,
+		Mode:       mode,
 	}
 }
 

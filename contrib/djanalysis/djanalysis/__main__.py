@@ -2,6 +2,7 @@
 
     djanalysis run [--limit N] [--id SONG_ID ...] [--force] [--dry-run]
     djanalysis regrid [--dry-run]
+    djanalysis lyrics [--limit N] [--id SONG_ID ...] [--force] [--writer claude|agy] [--model M] [--dry-run]
     djanalysis upload
 
 Downloads each song that has no current analysis, analyses it on the GPU, saves the result as
@@ -36,6 +37,7 @@ from .status import (  # noqa: E402
 from .subsonic import Client, Uploader  # noqa: E402
 
 CACHE = HOME / "cache"
+LYRICS = HOME / "lyrics"
 STEMS = HOME / "stems"
 TMP = HOME / "tmp"
 EX_TEMPFAIL = 75
@@ -290,6 +292,149 @@ def regrid(args: argparse.Namespace) -> int:
     s = np.abs(np.array(shifts)) if shifts else np.zeros(1)
     print(f"{len(files)} analyses, {changed} {'would change' if args.dry_run else 'refitted'}; "
           f"BPM moved by a median {np.median(s) * 100:.2f}%, over 1% in {int((s > 0.01).sum())}")
+    return 0
+
+
+def lyrics_pass(args: argparse.Namespace) -> int:
+    """Adds `lyrics_mood` to cached analyses: songs whose lyrics are new or changed are described by the writer
+    (Claude or Antigravity), the descriptions embedded locally, and the analyses updated for `upload`."""
+    from . import lyrics as ly
+    from .subsonic import load_settings
+
+    settings = load_settings()
+    writer = args.writer or os.environ.get("DJ_LYRICS_WRITER") or settings.get("DJ_LYRICS_WRITER") or "claude"
+    model = args.model or os.environ.get("DJ_LYRICS_MODEL") or settings.get("DJ_LYRICS_MODEL") or None
+    if writer not in ly.WRITERS:
+        print(f"unknown writer {writer!r}; want one of {', '.join(ly.WRITERS)}", flush=True)
+        return 2
+    LYRICS.mkdir(parents=True, exist_ok=True)
+    remote = Uploader.from_settings().lyrics()
+    docs = {p.stem: p for p in CACHE.glob("*.json")}
+    ids = sorted(set(docs) & set(args.id)) if args.id else sorted(docs)
+
+    def load(path: Path) -> dict | None:
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def save(path: Path, data: dict) -> None:
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
+        tmp.replace(path)
+
+    entries: dict[str, dict] = {}
+    to_describe: list[dict] = []
+    for sid in ids:
+        lyr = remote.get(sid)
+        if not lyr:
+            continue
+        entry = load(LYRICS / f"{sid}.json")
+        if entry and entry.get("sha256") == lyr["sha256"] and not args.force:
+            entries[sid] = entry
+            continue
+        text = ly.clean(lyr["text"])
+        if text is None:
+            entries[sid] = {"sha256": lyr["sha256"], "instrumental": True}
+            save(LYRICS / f"{sid}.json", entries[sid])
+            continue
+        doc = load(docs[sid]) or {}
+        src = doc.get("source") or {}
+        to_describe.append({"id": sid, "artist": src.get("artist", ""), "title": src.get("title", ""),
+                            "lyrics": text, "sha256": lyr["sha256"], "clean": text})
+    if args.limit:
+        to_describe = to_describe[: args.limit]
+    print(f"{len(ids)} analysed songs, {sum(1 for i in ids if i in remote)} with lyrics, "
+          f"{len(to_describe)} to describe with {writer}", flush=True)
+    if args.dry_run:
+        return 0
+
+    failed = 0
+    done = 0
+    start = time.time()
+    for batch in ly.batches(to_describe):
+        try:
+            items = ly.describe(batch, writer, model, TMP / "lyrics-writer")
+        except ly.WriterError as e:
+            # Usually a usage limit or a network failure: keep what is done; the next run carries on.
+            print(f"writer failed, stopping: {e}", flush=True)
+            failed += len(batch)
+            break
+        for s in batch:
+            it = items.get(s["id"])
+            if it is None:
+                failed += 1
+                print(f"  no valid answer for {s['artist']} - {s['title']}", flush=True)
+                continue
+            entry = {"sha256": s["sha256"], "valence": it["valence"], "arousal": it["arousal"],
+                     "language": it["language"], "themes": it["themes"][:4], "description": it["description"],
+                     "instrumental": bool(it["instrumental"]), "lyrics": s["clean"], "writer": writer}
+            entries[s["id"]] = entry
+            save(LYRICS / f"{s['id']}.json", entry)
+        done += len(batch)
+        print(f"[{done}/{len(to_describe)}] described", flush=True)
+
+    to_embed = [sid for sid, e in entries.items()
+                if not e.get("instrumental") and e.get("embed_model") != ly.EMBED_MODEL]
+    if to_embed:
+        device = "cpu" if game_running() or (free_vram_mb() or 0) < 2048 else "cuda"
+        print(f"embedding {len(to_embed)} songs on {device}", flush=True)
+        embed = ly.Embedder(device)
+        for i in range(0, len(to_embed), 64):
+            chunk = to_embed[i:i + 64]
+            descs = embed([entries[s]["description"] for s in chunk], instruct=True)
+            texts = embed([entries[s].get("lyrics", "") for s in chunk], instruct=False)
+            for sid, d, t in zip(chunk, descs, texts):
+                entries[sid].update(desc_embedding=d, text_embedding=t, embed_model=ly.EMBED_MODEL)
+                save(LYRICS / f"{sid}.json", entries[sid])
+
+    changed = 0
+    for sid in ids:
+        doc = load(docs[sid])
+        if doc is not None and ly.apply_to_analysis(doc, entries.get(sid) if sid in remote else None):
+            save(docs[sid], doc)
+            changed += 1
+    print(f"done in {time.time() - start:.0f}s: {changed} analyses changed, {failed} songs not described",
+          flush=True)
+    return 1 if failed else 0
+
+
+def lyrics_eval_cmd(args: argparse.Namespace) -> int:
+    """Builds (or reuses) blind comparison groups of lyric-mood methods, and scores them by an LLM judge and/or
+    the listener's rankings from the HTML page."""
+    from . import lyrics_eval as ev
+
+    out_dir = HOME / "lyrics-eval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    songs: dict[str, dict] = {}
+    for f in LYRICS.glob("*.json"):
+        entry = json.loads(f.read_text())
+        doc_path = CACHE / f.name
+        if entry.get("instrumental") or not entry.get("desc_embedding") or not doc_path.exists():
+            continue
+        doc = json.loads(doc_path.read_text())
+        src = doc.get("source") or {}
+        songs[f.stem] = {"artist": src.get("artist", ""), "title": src.get("title", ""), "entry": entry,
+                         "audio": doc.get("embedding") or []}
+    groups_path = out_dir / "groups.json"
+    if groups_path.exists() and not args.new:
+        groups = json.loads(groups_path.read_text())
+    else:
+        groups = ev.build_groups(songs, args.anchors, args.seed)
+        groups_path.write_text(json.dumps(groups, indent=1))
+    print(f"{len(songs)} songs with lyric mood, {len(groups)} groups ({groups_path})", flush=True)
+    if args.html:
+        page = out_dir / "rank.html"
+        ev.write_html(groups, songs, page)
+        print(f"rank by hand: open {page}", flush=True)
+    if args.judge:
+        rankings = ev.judge(groups, songs, args.judge, args.model, TMP / "lyrics-writer")
+        (out_dir / f"judge-{args.judge}.json").write_text(json.dumps(rankings))
+        print(f"{args.judge} judge, {len(rankings)} groups ranked: {ev.score(groups, rankings)}", flush=True)
+    if args.rankings:
+        raw = json.loads(Path(args.rankings).read_text())
+        rankings = {int(k): v for k, v in raw.items()}
+        print(f"your rankings, {len(rankings)} groups: {ev.score(groups, rankings)}", flush=True)
     return 0
 
 
@@ -597,6 +742,22 @@ def main() -> int:
     c.add_argument("-n", "--dry-run", action="store_true")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")
+    ly = sub.add_parser("lyrics", help="describe lyric moods (Claude or Antigravity) and add them to cached analyses")
+    ly.add_argument("--limit", type=int, default=0, help="describe at most N songs")
+    ly.add_argument("--id", action="append", default=[])
+    ly.add_argument("--force", action="store_true", help="describe again even if the lyrics did not change")
+    ly.add_argument("--writer", choices=["claude", "agy"], default=None,
+                    help="who writes the descriptions (default DJ_LYRICS_WRITER, else claude)")
+    ly.add_argument("--model", default=None, help="writer model (default DJ_LYRICS_MODEL, else sonnet for claude)")
+    ly.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need describing")
+    le = sub.add_parser("lyrics-eval", help="compare lyric-mood methods blind (LLM judge and/or your rankings)")
+    le.add_argument("--anchors", type=int, default=40, help="songs to find a follower for")
+    le.add_argument("--seed", type=int, default=1)
+    le.add_argument("--new", action="store_true", help="build new groups instead of reusing the saved ones")
+    le.add_argument("--judge", choices=["claude", "agy"], default=None, help="have an LLM rank the groups")
+    le.add_argument("--model", default=None, help="judge model")
+    le.add_argument("--html", action="store_true", help="write a page to rank the groups by hand")
+    le.add_argument("--rankings", default=None, help="JSON copied from the page, to score your rankings")
     sub.add_parser("upload", help="send new and changed analyses to Navidrome")
     st = sub.add_parser("status", help="show local analysis progress, pending tracks, and next scheduled run")
     st.add_argument("-w", "--watch", action="store_true", help="refresh live every 2 seconds")
@@ -616,6 +777,8 @@ def main() -> int:
         "mood": mood_pass,
         "cadence": cadence_pass,
         "regrid": regrid,
+        "lyrics": lyrics_pass,
+        "lyrics-eval": lyrics_eval_cmd,
         "upload": upload,
         "status": status_cmd,
         "micromix": micromix_cmd,

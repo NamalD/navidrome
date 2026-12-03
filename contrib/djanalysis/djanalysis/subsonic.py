@@ -122,6 +122,11 @@ class Uploader:
         with urllib.request.urlopen(self._request("GET", "/"), timeout=60) as r:
             return json.load(r)
 
+    def lyrics(self) -> dict[str, dict]:
+        """Every song's lyrics Navidrome holds, from tags or fetched: {"<id>": {"sha256", "lang", "text"}}."""
+        with urllib.request.urlopen(self._request("GET", "/lyrics"), timeout=120) as r:
+            return json.load(r)
+
     def put(self, song_id: str, body: bytes) -> None:
         with urllib.request.urlopen(self._request("PUT", "/" + urllib.parse.quote(song_id, safe=""), body), timeout=60):
             pass

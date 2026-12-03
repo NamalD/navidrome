@@ -43,6 +43,25 @@ describe('<DjWalkPicker />', () => {
     expect(onChoose).toHaveBeenCalledWith('', 8)
   })
 
+  it('turns lyrical mode on, shows it without progress, and ignores re-picking it', () => {
+    const onChoose = vi.fn()
+    const { unmount } = wrap(<DjWalkPicker walk={null} onChoose={onChoose} />)
+    fireEvent.click(screen.getByTestId('dj-walk-trigger'))
+    fireEvent.click(screen.getByTestId('dj-walk-preset-lyrical'))
+    expect(onChoose).toHaveBeenCalledWith('lyrical', 12)
+    unmount()
+
+    onChoose.mockClear()
+    const lyrical = { preset: 'lyrical', length: 12, origin: 's1', start: 0 }
+    wrap(<DjWalkPicker walk={lyrical} walkStep={0} onChoose={onChoose} />)
+    const trigger = screen.getByTestId('dj-walk-trigger')
+    expect(trigger).toHaveTextContent(/^Lyrical$/)
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByTestId('dj-walk-length-8'))
+    fireEvent.click(screen.getByTestId('dj-walk-preset-lyrical'))
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
   it('is disabled while the playing song is not analysed', () => {
     wrap(<DjWalkPicker walk={null} onChoose={vi.fn()} disabled />)
     expect(screen.getByTestId('dj-walk-trigger')).toBeDisabled()

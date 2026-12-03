@@ -7,6 +7,7 @@ import {
   DEFAULT_WALK_LENGTH,
   WALK_LENGTHS,
   WALK_PRESETS,
+  isLyrical,
   walkLabel,
 } from './dj/walk'
 
@@ -133,9 +134,11 @@ const DjWalkPicker = ({
 
   if (!onChoose) return null
 
-  const summary = walk
-    ? `${walkLabel(walk.preset)} · ${walkStep}/${walk.length}`
-    : 'Default wave'
+  const summary = !walk
+    ? 'Default wave'
+    : isLyrical(walk)
+      ? walkLabel(walk.preset)
+      : `${walkLabel(walk.preset)} · ${walkStep}/${walk.length}`
 
   const handleOpen = (e) => {
     e.stopPropagation()
@@ -152,13 +155,21 @@ const DjWalkPicker = ({
     e.stopPropagation()
     setAnchorEl(null)
     const unchanged =
-      preset === (walk?.preset || '') && (!preset || length === walk.length)
+      preset === (walk?.preset || '') &&
+      (!preset || isLyrical(walk) || length === walk.length)
     if (!unchanged) onChoose(preset, length)
   }
 
   const groups = [
-    { title: 'Energy', presets: WALK_PRESETS.filter((p) => !p.mood) },
+    {
+      title: 'Energy',
+      presets: WALK_PRESETS.filter((p) => !p.mood && !p.lyrical),
+    },
     { title: 'Toward a mood', presets: WALK_PRESETS.filter((p) => p.mood) },
+    {
+      title: 'By lyrics (ignores the sound, until changed)',
+      presets: WALK_PRESETS.filter((p) => p.lyrical),
+    },
   ]
 
   return (
