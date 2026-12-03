@@ -1,5 +1,10 @@
 import { httpClient } from '../../dataProvider'
+import {
+  clientUniqueId,
+  clientUniqueIdHeader,
+} from '../../dataProvider/httpClient'
 import { REST_URL } from '../../consts'
+import { baseUrl } from '../../utils'
 
 // What a rating is about: the DJ's choice of the next song, or how the mix into it sounded.
 export const FEEDBACK_TARGETS = ['song', 'transition']
@@ -81,4 +86,29 @@ export const pairToRate = ({ current, nextItem, prevItem, isMixing }) => {
   }
   if (!prevItem?.trackId || prevItem.isRadio) return null
   return { fromId: prevItem.trackId, toId: current.trackId, during: 'after' }
+}
+
+// Downloads all the user's ratings as dj-feedback.jsonl (GET /api/dj/feedback, one rating per line). The
+// request carries the login token the way the player's other requests do, so a plain link wouldn't work.
+// Resolves to true when the file was handed to the browser.
+export const downloadFeedback = async () => {
+  try {
+    const headers = new Headers()
+    headers.set(clientUniqueIdHeader, clientUniqueId)
+    const token = localStorage.getItem('token')
+    if (token) headers.set('X-ND-Authorization', `Bearer ${token}`)
+    const res = await fetch(baseUrl(`${REST_URL}/dj/feedback`), { headers })
+    if (!res.ok) return false
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'dj-feedback.jsonl'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return true
+  } catch {
+    return false
+  }
 }

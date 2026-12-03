@@ -159,6 +159,29 @@ describe('<DjFeedback />', () => {
     )
   })
 
+  it('downloads all ratings with the login token', async () => {
+    localStorage.setItem('token', 'tok')
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['{}\n']),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    try {
+      renderIn(<Harness pair={pair} variant="compact" />)
+      fireEvent.click(screen.getByTestId('dj-feedback-open'))
+      fireEvent.click(await screen.findByTestId('dj-feedback-download'))
+      await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled())
+      const [url, opts] = fetchMock.mock.calls[0]
+      expect(url).toMatch(/\/api\/dj\/feedback$/)
+      expect(opts.headers.get('X-ND-Authorization')).toBe('Bearer tok')
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.removeItem('token')
+    }
+  })
+
   it('says so when a thumb could not be saved', async () => {
     renderIn(<Harness pair={pair} failRate />)
     fireEvent.click(screen.getByLabelText('Transition: thumbs up'))

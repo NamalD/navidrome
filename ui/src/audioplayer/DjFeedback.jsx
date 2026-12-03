@@ -9,7 +9,12 @@ import {
   RiThumbUpFill,
   RiThumbUpLine,
 } from 'react-icons/ri'
-import { FEEDBACK_LABELS, FEEDBACK_TARGETS, tagsFor } from './dj/feedback'
+import {
+  FEEDBACK_LABELS,
+  FEEDBACK_TARGETS,
+  downloadFeedback,
+  tagsFor,
+} from './dj/feedback'
 
 const SHORT_LABELS = { song: 'Song', transition: 'Mix' }
 const MAX_COMMENT = 2000
@@ -178,6 +183,18 @@ const useStyles = makeStyles(
       status: { fontSize: '0.68rem', color: theme.palette.text.secondary },
       statusError: { color: theme.palette.error.main },
       btn: { fontSize: '0.72rem', textTransform: 'none', minWidth: 0 },
+      download: {
+        display: 'block',
+        marginTop: 6,
+        padding: 0,
+        border: 'none',
+        background: 'none',
+        fontSize: '0.66rem',
+        color: theme.palette.text.secondary,
+        textDecoration: 'underline',
+        cursor: 'pointer',
+        '&:hover': { color: theme.palette.text.primary },
+      },
     }
   },
   { name: 'NDDjFeedback' },
@@ -471,11 +488,13 @@ const DjFeedback = ({
           <span
             className={clsx(
               classes.status,
-              status === 'error' && classes.statusError,
+              (status === 'error' || status === 'download-error') &&
+                classes.statusError,
             )}
           >
             {status === 'saving' && 'Saving…'}
             {status === 'error' && "Couldn't save. Try again."}
+            {status === 'download-error' && "Couldn't download ratings."}
             {!status && current?.id && 'Thumb saved'}
             {!status && !current?.id && 'Pick a thumb'}
           </span>
@@ -497,6 +516,16 @@ const DjFeedback = ({
             )}
           </span>
         </div>
+        <button
+          type="button"
+          className={classes.download}
+          onClick={async () => {
+            if (!(await downloadFeedback())) setStatus('download-error')
+          }}
+          data-testid="dj-feedback-download"
+        >
+          Download all ratings (.jsonl)
+        </button>
       </Popover>
     </>
   )
