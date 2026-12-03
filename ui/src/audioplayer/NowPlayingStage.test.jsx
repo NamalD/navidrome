@@ -35,6 +35,12 @@ vi.mock('../subsonic', () => ({
   },
 }))
 
+vi.mock('../common/SongContextMenu', () => ({
+  SongContextMenu: ({ record }) => (
+    <div data-testid="stage-context-menu">{record?.id}</div>
+  ),
+}))
+
 const theme = createTheme({ palette: { type: 'dark' } })
 
 const sampleItem = {
@@ -135,5 +141,14 @@ describe('<NowPlayingStage />', () => {
   it('renders nothing when closed', () => {
     renderStage({ open: false })
     expect(screen.queryByTestId('now-playing-stage')).toBeNull()
+  })
+
+  it('opens the song context menu when right-clicking track info on the stage', () => {
+    renderStage()
+    fireEvent.contextMenu(screen.getByText('Nights'), {
+      clientX: 250,
+      clientY: 420,
+    })
+    expect(screen.getByTestId('stage-context-menu')).toHaveTextContent('song-1')
   })
 })

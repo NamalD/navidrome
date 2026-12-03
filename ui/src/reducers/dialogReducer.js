@@ -127,6 +127,7 @@ export const expandInfoDialogReducer = (
   previousState = {
     open: false,
     record: undefined,
+    recordType: undefined,
   },
   payload,
 ) => {
@@ -137,12 +138,14 @@ export const expandInfoDialogReducer = (
         ...previousState,
         open: true,
         record: payload.record,
+        recordType: payload.recordType,
       }
     case EXTENDED_INFO_CLOSE:
       return {
         ...previousState,
         open: false,
         record: undefined,
+        recordType: undefined,
       }
     default:
       return previousState

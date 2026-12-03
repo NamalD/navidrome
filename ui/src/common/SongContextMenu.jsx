@@ -8,7 +8,7 @@ import {
   useDataProvider,
 } from 'react-admin'
 import { IconButton, Menu, MenuItem } from '@material-ui/core'
-import { makeStyles } from '@material-ui/core/styles'
+import { makeStyles, useTheme } from '@material-ui/core/styles'
 import MoreVertIcon from '@material-ui/icons/MoreVert'
 import { MdQuestionMark } from 'react-icons/md'
 import clsx from 'clsx'
@@ -60,20 +60,32 @@ export const SongContextMenu = ({
   showLove,
   onAddToPlaylist,
   className,
+  headless,
+  anchorPosition: anchorPositionProp,
+  onClose,
+  onAction,
 }) => {
   const classes = useStyles()
+  const theme = useTheme()
   const dispatch = useDispatch()
   const translate = useTranslate()
   const notify = useNotify()
   const dataProvider = useDataProvider()
   const [anchorEl, setAnchorEl] = useState(null)
-  const [anchorPosition, setAnchorPosition] = useState(null)
+  const [internalAnchorPosition, setInternalAnchorPosition] = useState(null)
   const [playlistAnchorEl, setPlaylistAnchorEl] = useState(null)
   const [playlists, setPlaylists] = useState([])
   const [playlistsLoaded, setPlaylistsLoaded] = useState(false)
   const { permissions } = usePermissions()
   const redirect = useRedirect()
   const rowMenuRef = useContext(SongRowMenuContext)
+  const menuZIndex = (theme?.zIndex?.modal ?? 1300) + 30
+  const songId = record?.mediaFileId || record?.id
+
+  useEffect(() => {
+    setPlaylists([])
+    setPlaylistsLoaded(false)
+  }, [songId])
 
   const options = {
     playNow: {
@@ -148,7 +160,10 @@ export const SongContextMenu = ({
     },
     download: {
       enabled: config.enableDownloads,
-      label: `${translate('ra.action.download')} (${formatBytes(record.size)})`,
+      label:
+        record?.size != null
+          ? `${translate('ra.action.download')} (${formatBytes(record.size)})`
+          : translate('ra.action.download'),
       action: (record) =>
         dispatch(openDownloadMenu(record, DOWNLOAD_MENU_SONG)),
     },
@@ -157,11 +172,21 @@ export const SongContextMenu = ({
       label: translate('resources.song.actions.info'),
       action: async (record) => {
         let fullRecord = record
+        const id = record.mediaFileId ?? record.id
+        if (!record.missing && !record.path && dataProvider?.getOne) {
+          try {
+            const res = await dataProvider.getOne('song', { id })
+            if (res?.data) {
+              fullRecord = { ...record, ...res.data }
+            }
+          } catch {
+            // Fall back to the available record fields
+          }
+        }
         if (permissions === 'admin' && !record.missing) {
           try {
-            let id = record.mediaFileId ?? record.id
             const data = await dataProvider.inspect(id)
-            fullRecord = { ...record, rawTags: data.data.rawTags }
+            fullRecord = { ...fullRecord, rawTags: data.data.rawTags }
           } catch (error) {
             notify(
               translate('ra.notification.http_error') + ': ' + error.message,
@@ -174,16 +199,15 @@ export const SongContextMenu = ({
           }
         }
 
-        dispatch(openExtendedInfoDialog(fullRecord))
+        dispatch(openExtendedInfoDialog(fullRecord, 'song'))
       },
     },
   }
 
   const loadPlaylists = useCallback(() => {
-    if (!playlistsLoaded && record) {
-      const id = record.mediaFileId || record.id
+    if (!playlistsLoaded && record && songId && dataProvider?.getPlaylists) {
       dataProvider
-        .getPlaylists(id)
+        .getPlaylists(songId)
         .then((res) => {
           setPlaylists(res.data)
           setPlaylistsLoaded(true)
@@ -195,7 +219,13 @@ export const SongContextMenu = ({
           setPlaylistsLoaded(true)
         })
     }
-  }, [dataProvider, playlistsLoaded, record])
+  }, [dataProvider, playlistsLoaded, record, songId])
+
+  useEffect(() => {
+    if (anchorPositionProp && record && !record.missing) {
+      loadPlaylists()
+    }
+  }, [anchorPositionProp, loadPlaylists, record])
 
   const openAtPosition = useCallback(
     (left, top) => {
@@ -203,14 +233,14 @@ export const SongContextMenu = ({
         return
       }
       setAnchorEl(null)
-      setAnchorPosition({ left, top })
+      setInternalAnchorPosition({ left, top })
       loadPlaylists()
     },
     [loadPlaylists, record],
   )
 
   useEffect(() => {
-    if (!rowMenuRef) {
+    if (!rowMenuRef || headless) {
       return undefined
     }
     rowMenuRef.current = openAtPosition
@@ -219,10 +249,10 @@ export const SongContextMenu = ({
         rowMenuRef.current = null
       }
     }
-  }, [rowMenuRef, openAtPosition])
+  }, [rowMenuRef, openAtPosition, headless])
 
   const handleClick = (e) => {
-    setAnchorPosition(null)
+    setInternalAnchorPosition(null)
     setAnchorEl(e.currentTarget)
     loadPlaylists()
     e.stopPropagation()
@@ -230,7 +260,7 @@ export const SongContextMenu = ({
 
   const handleItemClick = (e) => {
     e.preventDefault()
-    const key = e.target.getAttribute('value')
+    const key = e.currentTarget.getAttribute('value')
     const action = options[key].action
 
     if (key === 'showInPlaylist') {
@@ -239,8 +269,11 @@ export const SongContextMenu = ({
     } else {
       // For other actions, close the main menu
       setAnchorEl(null)
-      setAnchorPosition(null)
+      setInternalAnchorPosition(null)
+      setPlaylistAnchorEl(null)
+      onClose?.()
       action(record)
+      onAction?.(key)
     }
     e.stopPropagation()
   }
@@ -254,18 +287,21 @@ export const SongContextMenu = ({
 
   const handleMainMenuClose = (e) => {
     setAnchorEl(null)
-    setAnchorPosition(null)
+    setInternalAnchorPosition(null)
     setPlaylistAnchorEl(null) // Close both menus
+    onClose?.()
     e?.stopPropagation?.()
   }
 
   const handlePlaylistClick = (id, e) => {
     e.stopPropagation()
     redirect(`/playlist/${id}/show`)
-    handlePlaylistClose()
+    handleMainMenuClose(e)
+    onAction?.('showInPlaylist')
   }
 
-  const open = Boolean(anchorEl || anchorPosition)
+  const effectiveAnchorPosition = anchorPositionProp || internalAnchorPosition
+  const open = Boolean(anchorEl || effectiveAnchorPosition)
 
   if (!record) {
     return null
@@ -273,21 +309,18 @@ export const SongContextMenu = ({
 
   const present = !record.missing
 
-  return (
-    <span className={clsx(classes.noWrap, className)}>
-      <LoveButton
-        record={record}
-        resource={resource}
-        visible={config.enableFavourites && showLove && present}
-      />
-      <MoreButton record={record} onClick={handleClick} info={options.info} />
+  const menus = (
+    <>
       <Menu
         id={'menu' + record.id}
-        anchorReference={anchorPosition ? 'anchorPosition' : 'anchorEl'}
-        anchorEl={anchorEl}
-        anchorPosition={anchorPosition || undefined}
+        anchorReference={
+          effectiveAnchorPosition ? 'anchorPosition' : 'anchorEl'
+        }
+        anchorEl={effectiveAnchorPosition ? null : anchorEl}
+        anchorPosition={effectiveAnchorPosition || undefined}
         open={open}
         onClose={handleMainMenuClose}
+        style={{ zIndex: menuZIndex }}
         onContextMenu={(e) => {
           e.preventDefault()
           handleMainMenuClose(e)
@@ -321,6 +354,7 @@ export const SongContextMenu = ({
         anchorEl={playlistAnchorEl}
         open={Boolean(playlistAnchorEl)}
         onClose={handlePlaylistClose}
+        style={{ zIndex: menuZIndex + 1 }}
         anchorOrigin={{
           vertical: 'top',
           horizontal: 'right',
@@ -336,6 +370,22 @@ export const SongContextMenu = ({
           </MenuItem>
         ))}
       </Menu>
+    </>
+  )
+
+  if (headless) {
+    return menus
+  }
+
+  return (
+    <span className={clsx(classes.noWrap, className)}>
+      <LoveButton
+        record={record}
+        resource={resource}
+        visible={config.enableFavourites && showLove && present}
+      />
+      <MoreButton record={record} onClick={handleClick} info={options.info} />
+      {menus}
     </span>
   )
 }
@@ -345,6 +395,13 @@ SongContextMenu.propTypes = {
   record: PropTypes.object.isRequired,
   onAddToPlaylist: PropTypes.func,
   showLove: PropTypes.bool,
+  headless: PropTypes.bool,
+  anchorPosition: PropTypes.shape({
+    left: PropTypes.number,
+    top: PropTypes.number,
+  }),
+  onClose: PropTypes.func,
+  onAction: PropTypes.func,
 }
 
 SongContextMenu.defaultProps = {
@@ -352,5 +409,6 @@ SongContextMenu.defaultProps = {
   record: {},
   resource: 'song',
   showLove: true,
+  headless: false,
   addLabel: true,
 }

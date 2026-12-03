@@ -23,6 +23,8 @@ import {
   RiSkipForwardFill,
 } from 'react-icons/ri'
 import { LoveButton, QualityInfo, useToggleLove } from '../common'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { setDjMode, setEndlessPlay, setPlayMode, setShuffle } from '../actions'
 import subsonic from '../subsonic'
 import { decisionService } from '../transcode'
@@ -43,7 +45,7 @@ const useStyles = makeStyles(
       overlay: {
         position: 'fixed',
         inset: 0,
-        zIndex: theme.zIndex.modal + 20,
+        zIndex: theme.zIndex.drawer + 20,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -495,6 +497,8 @@ const NowPlayingStage = ({
 
   const [rightMode, setRightMode] = useState(isRadio ? 'stage' : 'lyrics')
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const endlessPlay = useSelector(
     (state) => state.settings.endlessPlay || false,
@@ -562,6 +566,17 @@ const NowPlayingStage = ({
   if (!open || !currentItem) return null
 
   const song = currentItem.song || {}
+  const activeSongRecord = !isRadio
+    ? songRecord ||
+      (currentItem.song || trackId
+        ? { id: trackId, ...currentItem.song }
+        : null)
+    : null
+  const handleSongContextMenu = (e) => {
+    if (activeSongRecord) {
+      openContextMenu(e, activeSongRecord)
+    }
+  }
   const title = song.title || currentItem.name || ''
   const artist = song.artist || currentItem.singer || ''
   const album = song.album || ''
@@ -739,6 +754,7 @@ const NowPlayingStage = ({
                 onCoverClick?.(currentItem)
               }
             }}
+            onContextMenu={handleSongContextMenu}
             aria-label={album || title}
           >
             {highResCover ? (
@@ -749,7 +765,10 @@ const NowPlayingStage = ({
           </button>
 
           <div className={classes.trackBlock}>
-            <div className={classes.metaHeader}>
+            <div
+              className={classes.metaHeader}
+              onContextMenu={handleSongContextMenu}
+            >
               <div className={classes.titleGroup}>
                 <h1 className={classes.title} title={title}>
                   {title}
@@ -973,6 +992,7 @@ const NowPlayingStage = ({
                   handleExit()
                   onClearQueue?.()
                 }}
+                onNavigate={handleExit}
                 djStatus={djStatus}
                 labels={{
                   title: translate('player.playListsText'),
@@ -986,6 +1006,19 @@ const NowPlayingStage = ({
           </div>
         )}
       </div>
+      {menuState && (
+        <SongContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+          onAction={(key) => {
+            if (key === 'showInPlaylist') {
+              handleExit()
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

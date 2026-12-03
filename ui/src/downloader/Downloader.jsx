@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Title, useNotify, useTranslate } from 'react-admin'
 import {
@@ -28,6 +28,7 @@ import { httpClient } from '../dataProvider'
 import { REST_URL } from '../consts'
 
 const POLL_INTERVAL = 3000
+const POST_SCAN_REFRESH_DELAY = 6000
 const SUGGESTIONS_COLLAPSED_KEY = 'nd.downloader.suggestionsCollapsed'
 
 const readSuggestionsCollapsed = () => {
@@ -283,11 +284,44 @@ const Downloader = () => {
     })
   }, [])
 
-  const loadJobs = useCallback(() => {
-    httpClient(`${REST_URL}/downloader/job`)
-      .then(({ json }) => setJobs(json))
+  const completedJobIdsRef = useRef(null)
+  const refreshTimerRef = useRef(null)
+
+  const loadSuggestions = useCallback(() => {
+    httpClient(`${REST_URL}/downloader/suggestions`)
+      .then(({ json }) => setSuggestions(json))
       .catch(() => {})
   }, [])
+
+  const loadJobs = useCallback(() => {
+    httpClient(`${REST_URL}/downloader/job`)
+      .then(({ json }) => {
+        setJobs(json)
+        const completed = json
+          .filter((job) => job.status === 'completed')
+          .map((job) => job.id)
+        if (completedJobIdsRef.current === null) {
+          completedJobIdsRef.current = new Set(completed)
+          return
+        }
+        let newlyCompleted = false
+        for (const id of completed) {
+          if (!completedJobIdsRef.current.has(id)) {
+            completedJobIdsRef.current.add(id)
+            newlyCompleted = true
+          }
+        }
+        if (newlyCompleted) {
+          loadSuggestions()
+          clearTimeout(refreshTimerRef.current)
+          refreshTimerRef.current = setTimeout(
+            loadSuggestions,
+            POST_SCAN_REFRESH_DELAY,
+          )
+        }
+      })
+      .catch(() => {})
+  }, [loadSuggestions])
 
   useEffect(() => {
     loadJobs()
@@ -295,10 +329,10 @@ const Downloader = () => {
   useInterval(loadJobs, jobs.some(isActive) ? POLL_INTERVAL : null)
 
   useEffect(() => {
-    httpClient(`${REST_URL}/downloader/suggestions`)
-      .then(({ json }) => setSuggestions(json))
-      .catch(() => {})
-  }, [])
+    loadSuggestions()
+  }, [loadSuggestions])
+
+  useEffect(() => () => clearTimeout(refreshTimerRef.current), [])
 
   const runSearch = useCallback(
     (text) => {

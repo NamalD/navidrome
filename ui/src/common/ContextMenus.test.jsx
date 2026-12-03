@@ -4,6 +4,7 @@ import { TestContext } from 'ra-test'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ThemeProvider, createTheme } from '@material-ui/core/styles'
 import { AlbumContextMenu, ArtistContextMenu } from './ContextMenus'
+import { RowMenuContext, useRowContextMenu } from './SongRowMenuContext'
 
 const mockDispatch = vi.fn()
 vi.mock('react-redux', () => ({ useDispatch: () => mockDispatch }))
@@ -128,6 +129,91 @@ describe('ContextMenus', () => {
       renderMenu(AlbumContextMenu, { id: 'al1', name: 'Album', songCount: 1 })
       fireEvent.click(screen.getByText('resources.album.actions.refresh'))
       expect(mockRefreshMetadata).toHaveBeenCalledWith('album', 'al1')
+    })
+  })
+
+  describe('right-click and headless mode', () => {
+    const RowHarness = ({ MenuComponent, record }) => {
+      const { openMenuRef, handleContextMenu } = useRowContextMenu({
+        disabled: record?.missing,
+      })
+      return (
+        <RowMenuContext.Provider value={openMenuRef}>
+          <div data-testid="row" onContextMenu={handleContextMenu}>
+            <span>{record.name}</span>
+            <MenuComponent record={record} />
+          </div>
+        </RowMenuContext.Provider>
+      )
+    }
+
+    it('opens AlbumContextMenu on row right-click and dispatches info with album type', () => {
+      const album = { id: 'al1', name: 'Kid A', songCount: 10 }
+      render(
+        <TestContext>
+          <ThemeProvider theme={createTheme()}>
+            <RowHarness MenuComponent={AlbumContextMenu} record={album} />
+          </ThemeProvider>
+        </TestContext>,
+      )
+
+      fireEvent.contextMenu(screen.getByTestId('row'), {
+        clientX: 140,
+        clientY: 260,
+      })
+
+      const infoItem = screen.getByText('resources.album.actions.info')
+      expect(infoItem).toBeInTheDocument()
+      fireEvent.click(infoItem)
+
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'EXTENDED_INFO_OPEN',
+          record: album,
+          recordType: 'album',
+        }),
+      )
+    })
+
+    it('opens ArtistContextMenu on row right-click and skips missing records', () => {
+      const missingArtist = { id: 'ar1', name: 'Ghost', missing: true }
+      render(
+        <TestContext>
+          <ThemeProvider theme={createTheme()}>
+            <RowHarness
+              MenuComponent={ArtistContextMenu}
+              record={missingArtist}
+            />
+          </ThemeProvider>
+        </TestContext>,
+      )
+
+      fireEvent.contextMenu(screen.getByTestId('row'), {
+        clientX: 100,
+        clientY: 120,
+      })
+      expect(screen.queryByText('resources.album.actions.playAll')).toBeNull()
+    })
+
+    it('renders headless controlled menu without a more button', () => {
+      const onClose = vi.fn()
+      render(
+        <TestContext>
+          <ThemeProvider theme={createTheme()}>
+            <AlbumContextMenu
+              headless
+              record={{ id: 'al1', name: 'Album', songCount: 1 }}
+              anchorPosition={{ left: 50, top: 60 }}
+              onClose={onClose}
+            />
+          </ThemeProvider>
+        </TestContext>,
+      )
+
+      expect(screen.queryByLabelText('more')).toBeNull()
+      expect(
+        screen.getByText('resources.album.actions.playAll'),
+      ).toBeInTheDocument()
     })
   })
 })

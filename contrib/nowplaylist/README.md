@@ -4,7 +4,7 @@ Builds a Navidrome playlist from a Last.fm listening history and the time of day
 on the desktop (a systemd user timer), not in the Navidrome image, and talks to Navidrome over the Subsonic API.
 Listening data stays on the desktop; nothing goes to an LLM provider.
 
-Once a week it also picks albums you haven't heard for Navidrome's Add Music page. The backlog (`tracker item
+Once a week it also picks albums you haven't heard for Navidrome's Download page. The backlog (`tracker item
 list` in the fork) has what comes next: AudioMuse-AI similarity and an optional local Ollama re-ranker. The research and design behind it are in
 `~/code/docs/music-recommendations.md`.
 
@@ -19,9 +19,10 @@ list` in the fork) has what comes next: AudioMuse-AI similarity and an optional 
   the playlist is deleted, the next run makes a new one. `-n` prints the picks without changing anything, and
   `-at 2026-11-28T08:00` ranks for another moment.
 
-- `nowplaylist discover` picks 15 albums that aren't in the library and that you have played under three times,
-  and uploads them to Navidrome, which shows them as "Picks for you" on the Add Music page with a Find button for
-  each. `-n` prints the picks without uploading. A week with nothing new keeps the last list.
+- `nowplaylist discover` picks a ranked pool of up to 40 albums that aren't in the library and that you have played
+  under three times, and uploads them to Navidrome. The Download page filters out any album already in the library,
+  re-orders the remaining picks by live likeliness as new albums are added, and shows the top 15 as "Picks for you"
+  with a Find button for each. `-n` prints the picks without uploading. A week with nothing new keeps the last list.
 
 ## How albums are discovered
 

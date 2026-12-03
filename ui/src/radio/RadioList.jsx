@@ -3,12 +3,13 @@ import React, { cloneElement } from 'react'
 import {
   CreateButton,
   Datagrid,
+  DatagridBody,
+  DatagridRow,
   DateField,
   EditButton,
   Filter,
   sanitizeListRestProps,
   SearchInput,
-  SimpleList,
   TextField,
   TopToolbar,
   UrlField,
@@ -16,11 +17,14 @@ import {
 } from 'react-admin'
 import {
   List,
+  SimpleList,
   defaultRowsPerPageOptions,
   getStoredPerPage,
   ToggleFieldsMenu,
   useSelectedFields,
 } from '../common'
+import { RadioContextMenu } from '../common/RadioContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { Artwork } from '../common/Artwork'
 import { StreamField } from './StreamField'
 import { setTrack } from '../actions'
@@ -112,11 +116,27 @@ const CoverArtField = ({ record }) => {
 }
 CoverArtField.defaultProps = { label: '' }
 
+const RadioDatagridRow = ({ onRowContextMenu, ...props }) => (
+  <DatagridRow
+    {...props}
+    onContextMenu={(e) => onRowContextMenu(e, props.record)}
+  />
+)
+
+const RadioDatagridBody = ({ onRowContextMenu, ...props }) => (
+  <DatagridBody
+    {...props}
+    row={<RadioDatagridRow onRowContextMenu={onRowContextMenu} />}
+  />
+)
+
 const RadioList = ({ permissions, ...props }) => {
   const classes = useStyles()
   const isXsmall = useMediaQuery((theme) => theme.breakpoints.down('xs'))
   const dispatch = useDispatch()
   const isAdmin = permissions === 'admin'
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const toggleableFields = {
     coverArt: <CoverArtField source="id" sortable={false} />,
@@ -145,44 +165,59 @@ const RadioList = ({ permissions, ...props }) => {
   }
 
   return (
-    <List
-      {...props}
-      exporter={false}
-      sort={{ field: 'name', order: 'ASC' }}
-      bulkActionButtons={isAdmin ? undefined : false}
-      hasCreate={isAdmin}
-      actions={<RadioListActions isAdmin={isAdmin} />}
-      filters={<RadioFilter />}
-      perPage={getStoredPerPage(
-        'radio',
-        defaultRowsPerPageOptions,
-        isXsmall ? 25 : 10,
-      )}
-    >
-      {isXsmall ? (
-        <SimpleList
-          leftAvatar={(r) => <CoverArtField record={r} />}
-          leftIcon={(r) => (
-            <StreamField
-              record={r}
-              source={'streamUrl'}
-              hideUrl
-              onClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
-            />
-          )}
-          primaryText={(r) => r.name}
-          secondaryText={(r) => r.homePageUrl}
+    <>
+      <List
+        {...props}
+        exporter={false}
+        sort={{ field: 'name', order: 'ASC' }}
+        bulkActionButtons={isAdmin ? undefined : false}
+        hasCreate={isAdmin}
+        actions={<RadioListActions isAdmin={isAdmin} />}
+        filters={<RadioFilter />}
+        perPage={getStoredPerPage(
+          'radio',
+          defaultRowsPerPageOptions,
+          isXsmall ? 25 : 10,
+        )}
+      >
+        {isXsmall ? (
+          <SimpleList
+            leftAvatar={(r) => <CoverArtField record={r} />}
+            leftIcon={(r) => (
+              <StreamField
+                record={r}
+                source={'streamUrl'}
+                hideUrl
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+              />
+            )}
+            primaryText={(r) => r.name}
+            secondaryText={(r) => r.homePageUrl}
+            onItemContextMenu={openContextMenu}
+          />
+        ) : (
+          <Datagrid
+            rowClick={handleRowClick}
+            classes={{ row: classes.row }}
+            body={<RadioDatagridBody onRowContextMenu={openContextMenu} />}
+          >
+            {columns}
+            {isAdmin && <EditButton />}
+          </Datagrid>
+        )}
+      </List>
+      {menuState && (
+        <RadioContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
         />
-      ) : (
-        <Datagrid rowClick={handleRowClick} classes={{ row: classes.row }}>
-          {columns}
-          {isAdmin && <EditButton />}
-        </Datagrid>
       )}
-    </List>
+    </>
   )
 }
 

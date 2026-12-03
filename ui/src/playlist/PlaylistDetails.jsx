@@ -15,6 +15,8 @@ import {
 } from '../common'
 import subsonic from '../subsonic'
 import { Artwork } from '../common/Artwork'
+import { PlaylistContextMenu } from '../common/PlaylistContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => ({
@@ -99,11 +101,20 @@ const PlaylistDetails = (props) => {
   const classes = useStyles()
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('lg'))
   const [isLightboxOpen, setLightboxOpen] = useState(false)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const fullImageUrl = subsonic.getCoverArtUrl(record)
 
   return (
-    <Card className={classes.root}>
+    <Card
+      className={classes.root}
+      onContextMenu={(e) => {
+        if (!isLightboxOpen && record?.id) {
+          openContextMenu(e, record)
+        }
+      }}
+    >
       <div className={classes.cardContents}>
         <div className={classes.coverParent}>
           <Artwork
@@ -169,6 +180,14 @@ const PlaylistDetails = (props) => {
           imageTitle={record.name}
           mainSrc={fullImageUrl}
           onCloseRequest={() => setLightboxOpen(false)}
+        />
+      )}
+      {menuState && (
+        <PlaylistContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
         />
       )}
     </Card>

@@ -65,7 +65,7 @@ const (
 	JellyfinServerIDKey = "JellyfinServerID"
 
 	// DownloaderSuggestionsKey is the Property key holding the latest album suggestions contrib/nowplaylist
-	// uploaded for the Add Music page (JSON of downloader.Suggestions).
+	// uploaded for the Download page (JSON of downloader.Suggestions).
 	DownloaderSuggestionsKey = "DownloaderSuggestions"
 
 	// DJAnalysisStatusKey is the Property key holding the latest desktop worker status uploaded by

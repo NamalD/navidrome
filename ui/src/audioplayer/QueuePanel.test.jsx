@@ -4,6 +4,19 @@ import { ThemeProvider, createTheme } from '@material-ui/core/styles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import QueuePanel from './QueuePanel'
 
+vi.mock('../common/SongContextMenu', () => ({
+  SongContextMenu: ({ record, anchorPosition, onClose }) => (
+    <div
+      data-testid="queue-song-context-menu"
+      data-song-id={record?.id}
+      data-left={anchorPosition?.left}
+      data-top={anchorPosition?.top}
+    >
+      <button onClick={onClose}>Close menu</button>
+    </div>
+  ),
+}))
+
 const theme = createTheme({ palette: { type: 'dark' } })
 
 const sampleQueue = [
@@ -136,5 +149,38 @@ describe('<QueuePanel />', () => {
   it('shows empty state when queue has no items', () => {
     renderQueue({ queue: [], labels: { empty: 'Queue is empty' } })
     expect(screen.getByText('Queue is empty')).toBeInTheDocument()
+  })
+
+  it('opens the song context menu on track right-click and ignores radio items', () => {
+    renderQueue({
+      queue: [
+        ...sampleQueue,
+        {
+          uuid: 'u-r',
+          trackId: 'r-1',
+          name: 'Live FM',
+          isRadio: true,
+        },
+      ],
+      activeIndex: 0,
+    })
+
+    fireEvent.contextMenu(screen.getByTestId('queue-item-1'), {
+      clientX: 210,
+      clientY: 310,
+    })
+    const menu = screen.getByTestId('queue-song-context-menu')
+    expect(menu).toHaveAttribute('data-song-id', 't-2')
+    expect(menu).toHaveAttribute('data-left', '210')
+    expect(menu).toHaveAttribute('data-top', '310')
+
+    fireEvent.click(screen.getByText('Close menu'))
+    expect(screen.queryByTestId('queue-song-context-menu')).toBeNull()
+
+    fireEvent.contextMenu(screen.getByTestId('queue-item-2'), {
+      clientX: 100,
+      clientY: 100,
+    })
+    expect(screen.queryByTestId('queue-song-context-menu')).toBeNull()
   })
 })

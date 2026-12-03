@@ -87,7 +87,7 @@ export const SongInfo = (props) => {
 
   const roles = []
 
-  for (const name of Object.keys(record.participants)) {
+  for (const name of Object.keys(record.participants || {})) {
     if (name === 'albumartist' || name === 'artist') {
       continue
     }

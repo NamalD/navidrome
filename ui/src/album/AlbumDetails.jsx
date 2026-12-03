@@ -39,6 +39,8 @@ import { useDateLocale } from '../i18n/useDateLocale'
 import { formatFullDate, intersperse } from '../utils'
 import AlbumExternalLinks from './AlbumExternalLinks'
 import { SafeHTML } from '../common/SafeHTML'
+import { AlbumContextMenu } from '../common/ContextMenus'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => {
@@ -288,6 +290,8 @@ const AlbumDetails = (props) => {
   const [expanded, setExpanded] = useState(false)
   const [albumInfo, setAlbumInfo] = useState()
   const [isLightboxOpen, setLightboxOpen] = useState(false)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const coverSampleUrl = record ? subsonic.getCoverArtUrl(record, 300) : ''
   const coverPalette = useCoverPalette(coverSampleUrl, isDark)
@@ -329,7 +333,15 @@ const AlbumDetails = (props) => {
   const fullImageUrl = subsonic.getCoverArtUrl(record)
 
   return (
-    <Card className={classes.root} style={heroStyle}>
+    <Card
+      className={classes.root}
+      style={heroStyle}
+      onContextMenu={(e) => {
+        if (!isLightboxOpen) {
+          openContextMenu(e, record)
+        }
+      }}
+    >
       <div className={classes.cardContents}>
         <div className={classes.coverParent} style={coverGlowStyle}>
           <Artwork
@@ -438,6 +450,14 @@ const AlbumDetails = (props) => {
           imageTitle={record.name}
           mainSrc={fullImageUrl}
           onCloseRequest={() => setLightboxOpen(false)}
+        />
+      )}
+      {menuState && (
+        <AlbumContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
         />
       )}
     </Card>

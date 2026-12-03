@@ -57,6 +57,12 @@ vi.mock('react-hotkeys', () => ({
   GlobalHotKeys: () => null,
 }))
 
+vi.mock('../common/SongContextMenu', () => ({
+  SongContextMenu: ({ record }) => (
+    <div data-testid="player-bar-context-menu">{record?.id}</div>
+  ),
+}))
+
 const theme = createTheme({ palette: { type: 'dark' } })
 
 const sampleItem = {
@@ -250,5 +256,16 @@ describe('<PlayerBar />', () => {
       .querySelector('svg')
     expect(pauseSvg).toBeInTheDocument()
     expect(pauseSvg.style.marginLeft).toBe('')
+  })
+
+  it('opens the song context menu when right-clicking the current track area', () => {
+    renderBar()
+    fireEvent.contextMenu(screen.getByTestId('player-cover-button'), {
+      clientX: 40,
+      clientY: 700,
+    })
+    expect(screen.getByTestId('player-bar-context-menu')).toHaveTextContent(
+      'song-1',
+    )
   })
 })

@@ -7,11 +7,11 @@ import ArtistExternalLinks from './ArtistExternalLink'
 import config from '../config'
 import { LoveButton, RatingField, ImageUploadOverlay } from '../common'
 import Lightbox from 'react-image-lightbox'
-import ExpandInfoDialog from '../dialogs/ExpandInfoDialog'
-import AlbumInfo from '../album/AlbumInfo'
 import subsonic from '../subsonic'
 import { SafeHTML } from '../common/SafeHTML'
 import { Artwork } from '../common/Artwork'
+import { ArtistContextMenu } from '../common/ContextMenus'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => ({
@@ -84,10 +84,19 @@ const DesktopArtistDetails = ({ artistInfo, record, biography }) => {
   const classes = useStyles()
   const title = record.name
   const [isLightboxOpen, setLightboxOpen] = useState(false)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   return (
     <div className={classes.root}>
-      <Card className={classes.artistDetail}>
+      <Card
+        className={classes.artistDetail}
+        onContextMenu={(e) => {
+          if (!isLightboxOpen) {
+            openContextMenu(e, record)
+          }
+        }}
+      >
         <Card className={classes.artistImage}>
           <Artwork
             record={record}
@@ -160,7 +169,14 @@ const DesktopArtistDetails = ({ artistInfo, record, biography }) => {
           />
         )}
       </Card>
-      <ExpandInfoDialog content={<AlbumInfo />} />
+      {menuState && (
+        <ArtistContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+        />
+      )}
     </div>
   )
 }

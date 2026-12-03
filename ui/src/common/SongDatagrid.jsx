@@ -29,7 +29,11 @@ import 'react-image-lightbox/style.css'
 import { playTracks } from '../actions'
 import subsonic from '../subsonic'
 import { AlbumContextMenu } from '../common'
-import { SongRowMenuContext } from './SongRowMenuContext'
+import {
+  RowMenuContext,
+  SongRowMenuContext,
+  useRowContextMenu,
+} from './SongRowMenuContext'
 import { DraggableTypes } from '../consts'
 import { formatFullDate } from '../utils'
 
@@ -131,55 +135,59 @@ export const DiscSubtitleRow = forwardRef(
       : translate('resources.song.fields.disc', {
           discNumber: record.discNumber,
         })
+    const { openMenuRef, handleContextMenu } = useRowContextMenu()
 
     return (
-      <TableRow
-        hover
-        ref={ref}
-        onClick={handlePlaySubset(record.discNumber)}
-        className={classes.row}
-      >
-        <TableCell colSpan={colSpan}>
-          <Typography variant="h6" className={classes.subtitle}>
-            {!imageError ? (
-              <img
-                src={coverArtUrl}
-                className={classes.discCoverArt}
-                alt=""
-                onClick={handleOpenLightbox}
-                onError={() => setImageError(true)}
-              />
-            ) : (
-              <AlbumIcon className={classes.discIcon} fontSize={'small'} />
+      <RowMenuContext.Provider value={openMenuRef}>
+        <TableRow
+          hover
+          ref={ref}
+          onClick={handlePlaySubset(record.discNumber)}
+          onContextMenu={handleContextMenu}
+          className={classes.row}
+        >
+          <TableCell colSpan={colSpan}>
+            <Typography variant="h6" className={classes.subtitle}>
+              {!imageError ? (
+                <img
+                  src={coverArtUrl}
+                  className={classes.discCoverArt}
+                  alt=""
+                  onClick={handleOpenLightbox}
+                  onError={() => setImageError(true)}
+                />
+              ) : (
+                <AlbumIcon className={classes.discIcon} fontSize={'small'} />
+              )}
+              {subtitle}
+            </Typography>
+            {isLightboxOpen && !imageError && (
+              // Lightbox portals out of the row, but React still bubbles its
+              // events up this tree, where the row's onClick would play the disc.
+              <span onClick={(e) => e.stopPropagation()}>
+                <Lightbox
+                  imagePadding={50}
+                  animationDuration={200}
+                  imageTitle={record.album + ' - ' + subtitle}
+                  mainSrc={fullImageUrl}
+                  onCloseRequest={handleCloseLightbox}
+                />
+              </span>
             )}
-            {subtitle}
-          </Typography>
-          {isLightboxOpen && !imageError && (
-            // Lightbox portals out of the row, but React still bubbles its
-            // events up this tree, where the row's onClick would play the disc.
-            <span onClick={(e) => e.stopPropagation()}>
-              <Lightbox
-                imagePadding={50}
-                animationDuration={200}
-                imageTitle={record.album + ' - ' + subtitle}
-                mainSrc={fullImageUrl}
-                onCloseRequest={handleCloseLightbox}
-              />
-            </span>
-          )}
-        </TableCell>
-        <TableCell>
-          <AlbumContextMenu
-            record={{ id: record.albumId }}
-            discNumber={record.discNumber}
-            showLove={false}
-            className={classes.contextMenu}
-            hideShare={true}
-            hideInfo={true}
-            visible={contextAlwaysVisible}
-          />
-        </TableCell>
-      </TableRow>
+          </TableCell>
+          <TableCell>
+            <AlbumContextMenu
+              record={{ id: record.albumId }}
+              discNumber={record.discNumber}
+              showLove={false}
+              className={classes.contextMenu}
+              hideShare={true}
+              hideInfo={true}
+              visible={contextAlwaysVisible}
+            />
+          </TableCell>
+        </TableRow>
+      </RowMenuContext.Provider>
     )
   },
 )

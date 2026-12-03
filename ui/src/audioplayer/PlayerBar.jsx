@@ -25,6 +25,8 @@ import {
   RiSkipForwardFill,
 } from 'react-icons/ri'
 import { LoveButton, useToggleLove } from '../common'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { setDjMode, setEndlessPlay, setPlayMode, setShuffle } from '../actions'
 import { keyMap } from '../hotkeys'
 import AudioTitle from './AudioTitle'
@@ -343,6 +345,8 @@ const PlayerBar = ({
   const dispatch = useDispatch()
   const translate = useTranslate()
   const isDark = useTheme().palette.type === 'dark'
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const endlessPlay = useSelector(
     (state) => state.settings.endlessPlay || false,
@@ -404,6 +408,12 @@ const PlayerBar = ({
   const currentLyricsLabel = lyricsLoading ? lyricsLoadingLabel : lyricsLabel
 
   const hasAlbumLink = Boolean(!isRadio && currentItem?.song?.albumId)
+  const activeSongRecord = !isRadio
+    ? songRecord ||
+      (currentItem?.song
+        ? { id: currentItem.trackId, ...currentItem.song }
+        : null)
+    : null
 
   const ambientBarStyle = coverPalette
     ? {
@@ -459,7 +469,14 @@ const PlayerBar = ({
         data-testid="floating-player-bar"
       >
         {/* Left: Cover + Track metadata + Love */}
-        <div className={classes.left}>
+        <div
+          className={classes.left}
+          onContextMenu={(e) => {
+            if (activeSongRecord) {
+              openContextMenu(e, activeSongRecord)
+            }
+          }}
+        >
           <button
             type="button"
             className={clsx(
@@ -758,6 +775,14 @@ const PlayerBar = ({
           </Tooltip>
         </div>
       </section>
+      {menuState && (
+        <SongContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+        />
+      )}
     </div>
   )
 }

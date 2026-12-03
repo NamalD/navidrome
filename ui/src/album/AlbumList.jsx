@@ -37,8 +37,6 @@ import {
   isResourceDefaultView,
 } from '../personal/defaultViews'
 import config from '../config'
-import AlbumInfo from './AlbumInfo'
-import ExpandInfoDialog from '../dialogs/ExpandInfoDialog'
 import { humanize } from 'inflection'
 import { makeStyles } from '@material-ui/core/styles'
 
@@ -282,7 +280,6 @@ const AlbumList = (props) => {
           )}
         </ScrollRestorer>
       </List>
-      <ExpandInfoDialog content={<AlbumInfo />} />
     </>
   )
 }

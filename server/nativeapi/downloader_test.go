@@ -190,6 +190,29 @@ var _ = Describe("Downloader Endpoints", func() {
 			Expect(suggestions().Albums).To(BeEmpty())
 		})
 
+		It("filters out albums already in the library and re-orders picks as new albums are added", func() {
+			body := `{"generatedAt":"2026-11-30T08:00:00Z","albums":[` +
+				`{"title":"Owned Album","artist":"Geese","score":0.95},` +
+				`{"title":"Older Pick","artist":"Alpha","score":0.85,"seeds":["Old Artist"]},` +
+				`{"title":"Fresh Pick","artist":"Beta","score":0.65,"seeds":["New Artist"]}` +
+				`]}`
+			Expect(upload(body, "s3cret").Code).To(Equal(http.StatusNoContent))
+
+			albumRepo := tests.CreateMockAlbumRepo()
+			now := time.Now()
+			albumRepo.SetData(model.Albums{
+				{ID: "a1", Name: "Owned Album", AlbumArtist: "Geese", CreatedAt: now.Add(-60 * 24 * time.Hour)},
+				{ID: "a2", Name: "Just Added", AlbumArtist: "New Artist", CreatedAt: now.Add(-time.Hour),
+					Annotations: model.Annotations{PlayCount: 8, PlayDate: &now, Starred: true}},
+			})
+			ds.(*tests.MockDataStore).MockedAlbum = albumRepo
+
+			s := suggestions()
+			Expect(s.Albums).To(HaveLen(2))
+			Expect(s.Albums[0].Title).To(Equal("Fresh Pick"))
+			Expect(s.Albums[1].Title).To(Equal("Older Pick"))
+		})
+
 		It("refuses uploads without the key or with a wrong one", func() {
 			Expect(upload(list, "").Code).To(Equal(http.StatusUnauthorized))
 			Expect(upload(list, "wrong").Code).To(Equal(http.StatusUnauthorized))

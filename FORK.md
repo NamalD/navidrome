@@ -30,7 +30,7 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
 - **Disk usage.** The activity panel (admins only) shows how full the disk holding each library is: the share
   used and the space left, from `GET /api/storage`.
   Code: `utils/disk`, `server/nativeapi/storage.go` and `ui/src/layout/ActivityPanel.jsx`.
-- **Add music.** The "Add Music" page in the sidebar (admins only) searches a streaming catalog for albums, or
+- **Download.** The "Download" page in the sidebar (admins only) searches a streaming catalog for albums, or
   takes a pasted link, and downloads the one picked into the library, showing each download's progress. Navidrome
   does not download anything itself: `Downloader.URL` (`ND_DOWNLOADER_URL`) points at a download service, the page
   talks to it through `/api/downloader`, and the library is scanned when a download finishes. Without the
@@ -41,7 +41,8 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
   week's album suggestions `contrib/nowplaylist discover` makes from the listening history, each with a Find button
   that searches for it. The desktop uploads them to `PUT /api/suggestions/upload` with `DJ.UploadKey` as a bearer
   token (the key the desktop tools share; the endpoint doesn't exist without it), Navidrome keeps the latest list
-  in the `property` table, and `GET /api/downloader/suggestions` serves it to admins.
+  in the `property` table, and `GET /api/downloader/suggestions` filters out albums already in the library and
+  re-orders the remaining picks by live likeliness as new albums are added, played, or starred.
 
 - **Omnibar.** The search box in the top bar (press `/` to focus it) searches artists, albums, songs and
   playlists at once and lists the best matches of each in one dropdown. Picking a song plays it; anything else

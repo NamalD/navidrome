@@ -177,4 +177,14 @@ describe('<PlaylistsSubMenu />', () => {
     expect(lastQuery().payload.starFingerprint).not.toBe(before)
     expect(lastQuery().payload.starFingerprint).toContain('pl-1')
   })
+
+  it('opens the playlist context menu on right-click in the sidebar', () => {
+    renderMenu()
+    fireEvent.contextMenu(screen.getByText('Mine'), {
+      clientX: 80,
+      clientY: 150,
+    })
+    expect(screen.getByText('resources.album.actions.playAll')).toBeTruthy()
+    expect(screen.getByText('ra.action.edit')).toBeTruthy()
+  })
 })

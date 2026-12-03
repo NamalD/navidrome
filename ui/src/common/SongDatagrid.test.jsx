@@ -12,7 +12,24 @@ vi.mock('../subsonic', () => ({
 
 vi.mock('react-redux', () => ({ useDispatch: () => vi.fn() }))
 
-vi.mock('../common', () => ({ AlbumContextMenu: () => null }))
+const mockAlbumMenuOpen = vi.fn()
+vi.mock('../common', async () => {
+  const ReactMod = await import('react')
+  const { RowMenuContext } = await import('./SongRowMenuContext')
+  return {
+    AlbumContextMenu: () => {
+      const ref = ReactMod.useContext(RowMenuContext)
+      ReactMod.useEffect(() => {
+        if (!ref) return undefined
+        ref.current = mockAlbumMenuOpen
+        return () => {
+          ref.current = null
+        }
+      }, [ref])
+      return null
+    },
+  }
+})
 
 vi.mock('react-dnd', () => ({ useDrag: () => [{}, vi.fn()] }))
 
@@ -72,6 +89,36 @@ describe('DiscSubtitleRow', () => {
     openLightbox()
     fireEvent.click(document.querySelector('.ril__inner'))
     expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('opens the disc context menu on right-click and allows Shift+right-click', () => {
+    const onClick = vi.fn()
+    renderRow(onClick)
+
+    const label = screen.getByText('Bonus Disc')
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 110,
+      clientY: 210,
+    })
+    label.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(mockAlbumMenuOpen).toHaveBeenCalledWith(110, 210)
+
+    mockAlbumMenuOpen.mockClear()
+    const shiftEvent = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 110,
+      clientY: 210,
+      shiftKey: true,
+    })
+    label.dispatchEvent(shiftEvent)
+
+    expect(shiftEvent.defaultPrevented).toBe(false)
+    expect(mockAlbumMenuOpen).not.toHaveBeenCalled()
   })
 })
 

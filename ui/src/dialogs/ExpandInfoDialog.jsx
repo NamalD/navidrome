@@ -10,9 +10,13 @@ import {
   DialogTitle,
 } from '@material-ui/core'
 import { closeExtendedInfoDialog } from '../actions'
+import { SongInfo } from '../common/SongInfo'
+import AlbumInfo from '../album/AlbumInfo'
 
 const ExpandInfoDialog = ({ title, content }) => {
-  const { open, record } = useSelector((state) => state.expandInfoDialog)
+  const { open, record, recordType } = useSelector(
+    (state) => state.expandInfoDialog,
+  )
   const dispatch = useDispatch()
   const translate = useTranslate()
 
@@ -20,6 +24,15 @@ const ExpandInfoDialog = ({ title, content }) => {
     dispatch(closeExtendedInfoDialog())
     e.stopPropagation()
   }
+
+  const resolvedContent =
+    content ||
+    (recordType === 'album' ||
+    (!recordType && record && record.title === undefined && record.name) ? (
+      <AlbumInfo />
+    ) : (
+      <SongInfo />
+    ))
 
   return (
     <Dialog
@@ -35,7 +48,7 @@ const ExpandInfoDialog = ({ title, content }) => {
       <DialogContent>
         {record && (
           <RecordContextProvider value={record}>
-            {content}
+            {resolvedContent}
           </RecordContextProvider>
         )}
       </DialogContent>
@@ -50,7 +63,7 @@ const ExpandInfoDialog = ({ title, content }) => {
 
 ExpandInfoDialog.propTypes = {
   title: PropTypes.string,
-  content: PropTypes.object.isRequired,
+  content: PropTypes.object,
 }
 
 export default ExpandInfoDialog

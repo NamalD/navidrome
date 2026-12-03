@@ -17,11 +17,13 @@ import { BiListUl } from 'react-icons/bi'
 import { useDrop } from 'react-dnd'
 import SubMenu from './SubMenu'
 import { canChangeTracks, OverflowTooltip, useRefreshOnEvents } from '../common'
+import { PlaylistContextMenu } from '../common/PlaylistContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { DraggableTypes } from '../consts'
 import { setSidebarPlaylistsOnlyFavourites } from '../actions'
 import config from '../config'
 
-const PlaylistMenuItemLink = ({ pls, sidebarIsOpen }) => {
+const PlaylistMenuItemLink = ({ pls, sidebarIsOpen, onContextMenu }) => {
   const dataProvider = useDataProvider()
   const notify = useNotify()
 
@@ -41,18 +43,20 @@ const PlaylistMenuItemLink = ({ pls, sidebarIsOpen }) => {
   }))
 
   return (
-    <MenuItemLink
-      to={`/playlist/${pls.id}/show`}
-      primaryText={
-        <OverflowTooltip title={pls.name} placement="right">
-          <Typography variant="inherit" noWrap ref={dropRef}>
-            {pls.name}
-          </Typography>
-        </OverflowTooltip>
-      }
-      sidebarIsOpen={sidebarIsOpen}
-      dense={false}
-    />
+    <div onContextMenu={(e) => onContextMenu(e, pls)}>
+      <MenuItemLink
+        to={`/playlist/${pls.id}/show`}
+        primaryText={
+          <OverflowTooltip title={pls.name} placement="right">
+            <Typography variant="inherit" noWrap ref={dropRef}>
+              {pls.name}
+            </Typography>
+          </OverflowTooltip>
+        }
+        sidebarIsOpen={sidebarIsOpen}
+        dense={false}
+      />
+    </div>
   )
 }
 
@@ -79,6 +83,8 @@ const PlaylistsSubMenu = ({ state, setState, sidebarIsOpen, dense }) => {
       .join(',')
   }, [playlistData])
   const [refreshCount, setRefreshCount] = useState(0)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   // Only the favourites-only view depends on star state changing elsewhere;
   // when showing all playlists a star event from another client changes nothing
@@ -114,6 +120,7 @@ const PlaylistsSubMenu = ({ state, setState, sidebarIsOpen, dense }) => {
     <PlaylistMenuItemLink
       pls={pls}
       sidebarIsOpen={sidebarIsOpen}
+      onContextMenu={openContextMenu}
       key={pls.id}
     />
   )
@@ -180,6 +187,14 @@ const PlaylistsSubMenu = ({ state, setState, sidebarIsOpen, dense }) => {
         >
           {sharedPlaylists.map(renderPlaylistMenuItemLink)}
         </SubMenu>
+      )}
+      {menuState && (
+        <PlaylistContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+        />
       )}
     </>
   )

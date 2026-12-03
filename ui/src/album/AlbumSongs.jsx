@@ -24,13 +24,11 @@ import {
   SongBulkActions,
   SongContextMenu,
   SongDatagrid,
-  SongInfo,
   SongTitleField,
   useResourceRefresh,
   useSelectedFields,
 } from '../common'
 import config from '../config'
-import ExpandInfoDialog from '../dialogs/ExpandInfoDialog'
 import { removeAlbumCommentsFromSongs } from './utils.js'
 
 const useStyles = makeStyles(
@@ -209,7 +207,6 @@ const AlbumSongs = (props) => {
           </SongDatagrid>
         </Card>
       </div>
-      <ExpandInfoDialog content={<SongInfo />} />
     </>
   )
 }

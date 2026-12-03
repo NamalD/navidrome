@@ -254,6 +254,28 @@ func TestMergeSuggestionsSharesThePlaces(t *testing.T) {
 	}
 }
 
+func TestMergeSuggestionsOrdersByScoreAndBoostsOverlap(t *testing.T) {
+	lb := []Suggestion{
+		{Artist: "Alpha", Title: "Shared", Source: "listenbrainz", Score: 0.70},
+		{Artist: "Beta", Title: "Low LB", Source: "listenbrainz", Score: 0.30},
+	}
+	lfm := []Suggestion{
+		{Artist: "Gamma", Title: "High LFM", Source: "lastfm", Score: 0.85, Seeds: []string{"Seed 1"}},
+		{Artist: "Alpha", Title: "Shared", Source: "lastfm", Score: 0.75, Seeds: []string{"Seed 2"}},
+	}
+	picks := mergeSuggestions(lb, lfm, 10)
+	if len(picks) != 3 {
+		t.Fatalf("got %d picks: %v", len(picks), titles(picks))
+	}
+	// Shared album recommended by both sources gets boosted (0.75 + 0.25*0.70 = 0.925 > 0.85) and carries Seeds.
+	if picks[0].Title != "Shared" || len(picks[0].Seeds) != 1 || picks[0].Seeds[0] != "Seed 2" {
+		t.Errorf("first pick = %+v, want boosted Shared with Seeds", picks[0])
+	}
+	if picks[1].Title != "High LFM" || picks[2].Title != "Low LB" {
+		t.Errorf("order = %v", titles(picks))
+	}
+}
+
 func TestUploadSuggestionsSendsTheKey(t *testing.T) {
 	var got struct {
 		GeneratedAt time.Time    `json:"generatedAt"`

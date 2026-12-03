@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react'
 import {
   Datagrid,
+  DatagridBody,
+  DatagridRow,
   DateField,
   EditButton,
   Filter,
@@ -29,6 +31,8 @@ import {
   useSelectedFields,
   useResourceRefresh,
 } from '../common'
+import { PlaylistContextMenu } from '../common/PlaylistContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import FavoriteIcon from '@material-ui/icons/Favorite'
 import config from '../config'
 import PlaylistListActions from './PlaylistListActions'
@@ -156,9 +160,25 @@ export const PlaylistLove = ({ record, className }) => (
 )
 PlaylistLove.defaultProps = { source: 'starred', sortable: false }
 
+const PlaylistDatagridRow = ({ onRowContextMenu, ...props }) => (
+  <DatagridRow
+    {...props}
+    onContextMenu={(e) => onRowContextMenu(e, props.record)}
+  />
+)
+
+const PlaylistDatagridBody = ({ onRowContextMenu, ...props }) => (
+  <DatagridBody
+    {...props}
+    row={<PlaylistDatagridRow onRowContextMenu={onRowContextMenu} />}
+  />
+)
+
 const PlaylistList = (props) => {
   const isXsmall = useMediaQuery((theme) => theme.breakpoints.down('xs'))
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('md'))
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
   useResourceRefresh('playlist')
 
   const toggleableFields = useMemo(
@@ -188,23 +208,37 @@ const PlaylistList = (props) => {
   })
 
   return (
-    <List
-      {...props}
-      exporter={false}
-      sort={{ field: 'name', order: 'ASC' }}
-      filters={<PlaylistFilter />}
-      actions={<PlaylistListActions />}
-      bulkActionButtons={!isXsmall && <PlaylistListBulkActions />}
-    >
-      <Datagrid rowClick="show" isRowSelectable={(r) => isWritable(r?.ownerId)}>
-        <ArtworkAvatar source="id" variant="square" />
-        <TextField source="name" />
-        {columns}
-        <Writable>
-          <EditButton />
-        </Writable>
-      </Datagrid>
-    </List>
+    <>
+      <List
+        {...props}
+        exporter={false}
+        sort={{ field: 'name', order: 'ASC' }}
+        filters={<PlaylistFilter />}
+        actions={<PlaylistListActions />}
+        bulkActionButtons={!isXsmall && <PlaylistListBulkActions />}
+      >
+        <Datagrid
+          rowClick="show"
+          isRowSelectable={(r) => isWritable(r?.ownerId)}
+          body={<PlaylistDatagridBody onRowContextMenu={openContextMenu} />}
+        >
+          <ArtworkAvatar source="id" variant="square" />
+          <TextField source="name" />
+          {columns}
+          <Writable>
+            <EditButton />
+          </Writable>
+        </Datagrid>
+      </List>
+      {menuState && (
+        <PlaylistContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+        />
+      )}
+    </>
   )
 }
 

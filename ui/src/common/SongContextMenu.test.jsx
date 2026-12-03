@@ -300,5 +300,31 @@ describe('SongContextMenu', () => {
       })
       expect(screen.queryByText('resources.song.actions.playNow')).toBeNull()
     })
+
+    it('supports headless controlled mode at anchorPosition', async () => {
+      const onClose = vi.fn()
+      const onAction = vi.fn()
+      render(
+        <TestContext>
+          <SongContextMenu
+            headless
+            record={{ id: 'song2', title: 'Track 2', size: 2048 }}
+            anchorPosition={{ left: 90, top: 180 }}
+            onClose={onClose}
+            onAction={onAction}
+          />
+        </TestContext>,
+      )
+
+      const playNext = await screen.findByText(
+        'resources.song.actions.playNext',
+      )
+      expect(playNext).toBeInTheDocument()
+      expect(getPlaylistsMock).toHaveBeenCalledWith('song2')
+
+      fireEvent.click(playNext)
+      expect(onClose).toHaveBeenCalled()
+      expect(onAction).toHaveBeenCalledWith('playNext')
+    })
   })
 })

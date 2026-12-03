@@ -25,7 +25,7 @@ commands:
   now     rank the library for this moment and replace the songs of the "Now" playlist in Navidrome
           -n        dry run: print the picks, change nothing
           -at TIME  rank for another moment, e.g. 2026-11-28T08:00 (local time)
-  discover  pick this week's new albums from Last.fm and ListenBrainz and upload them to Navidrome's Add Music page
+  discover  pick this week's new albums from Last.fm and ListenBrainz and upload them to Navidrome's Download page
           -n        dry run: print the picks, upload nothing
 `
 
@@ -151,6 +151,14 @@ func runDiscover(ctx context.Context, args []string) error {
 	owned := library{albums: map[string]bool{}, tracks: map[string]bool{}}
 	for _, s := range songs {
 		owned.albums[score.AlbumKey(s.Artist, s.Album)] = true
+		if s.DisplayAlbumArtist != "" {
+			owned.albums[score.AlbumKey(s.DisplayAlbumArtist, s.Album)] = true
+		}
+		for _, ar := range s.AlbumArtists {
+			if ar.Name != "" {
+				owned.albums[score.AlbumKey(ar.Name, s.Album)] = true
+			}
+		}
 		owned.tracks[score.TrackKey(s.Artist, s.Title)] = true
 	}
 	upload := uploadSuggestions(&http.Client{Timeout: 30 * time.Second}, cfg.NavidromeURL, cfg.UploadKey)

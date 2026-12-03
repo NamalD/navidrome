@@ -17,7 +17,6 @@ import { makeStyles } from '@material-ui/core/styles'
 import ReactDragListView from 'react-drag-listview'
 import {
   DurationField,
-  SongInfo,
   SongContextMenu,
   SongDatagrid,
   SongTitleField,
@@ -31,7 +30,6 @@ import {
 import { AlbumLinkField } from '../song/AlbumLinkField'
 import { playTracks } from '../actions'
 import PlaylistSongBulkActions from './PlaylistSongBulkActions'
-import ExpandInfoDialog from '../dialogs/ExpandInfoDialog'
 import config from '../config'
 
 const useStyles = makeStyles(
@@ -240,7 +238,6 @@ const PlaylistSongs = ({ playlistId, readOnly, actions, ...props }) => {
           </ReorderableList>
         </Card>
       </div>
-      <ExpandInfoDialog content={<SongInfo />} />
       {React.cloneElement(props.pagination, listContext)}
     </>
   )

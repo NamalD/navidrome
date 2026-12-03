@@ -8,6 +8,8 @@ import Lightbox from 'react-image-lightbox'
 import subsonic from '../subsonic'
 import { SafeHTML } from '../common/SafeHTML'
 import { Artwork } from '../common/Artwork'
+import { ArtistContextMenu } from '../common/ContextMenus'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => ({
@@ -86,10 +88,19 @@ const MobileArtistDetails = ({ biography, record }) => {
   const classes = useStyles({ img, expanded })
   const title = record.name
   const [isLightboxOpen, setLightboxOpen] = useState(false)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   return (
     <>
-      <div className={classes.root}>
+      <div
+        className={classes.root}
+        onContextMenu={(e) => {
+          if (!isLightboxOpen) {
+            openContextMenu(e, record)
+          }
+        }}
+      >
         <div className={classes.bgContainer}>
           <Card className={classes.artistImage}>
             <Artwork
@@ -147,6 +158,14 @@ const MobileArtistDetails = ({ biography, record }) => {
           imageTitle={record.name}
           mainSrc={img}
           onCloseRequest={() => setLightboxOpen(false)}
+        />
+      )}
+      {menuState && (
+        <ArtistContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
         />
       )}
     </>

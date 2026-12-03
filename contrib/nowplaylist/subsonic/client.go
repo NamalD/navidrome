@@ -35,14 +35,22 @@ func NewClient(baseURL, user, password string) *Client {
 	}
 }
 
+// ArtistRef is a minimal artist reference on a song (OpenSubsonic).
+type ArtistRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // Song is a library track.
 type Song struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Artist   string `json:"artist"`
-	Album    string `json:"album"`
-	AlbumID  string `json:"albumId"`
-	Duration int    `json:"duration"`
+	ID                 string      `json:"id"`
+	Title              string      `json:"title"`
+	Artist             string      `json:"artist"`
+	DisplayAlbumArtist string      `json:"displayAlbumArtist"`
+	AlbumArtists       []ArtistRef `json:"albumArtists"`
+	Album              string      `json:"album"`
+	AlbumID            string      `json:"albumId"`
+	Duration           int         `json:"duration"`
 }
 
 // Playlist is a playlist the user can see.

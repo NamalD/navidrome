@@ -32,6 +32,10 @@ import { keyMap } from '../hotkeys'
 import { useOmniSearch } from './useOmniSearch'
 import { matchingLyricsLine } from './lyricsMatch'
 import { isDjSupported, startDjMix } from '../audioplayer/dj'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { AlbumContextMenu, ArtistContextMenu } from '../common/ContextMenus'
+import { PlaylistContextMenu } from '../common/PlaylistContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => ({
@@ -116,6 +120,8 @@ const Omnibar = () => {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const { sections, loading, query: answered } = useOmniSearch(query)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   // Flat list of the rows, so the arrow keys can walk across the groups
   const rows = useMemo(
@@ -193,8 +199,23 @@ const Omnibar = () => {
   const showResults = open && query.trim() !== ''
   let rowIndex = -1
 
+  const handleMenuAction = useCallback(
+    (key) => {
+      if (key === 'showInPlaylist' || key === 'edit') {
+        close()
+      }
+    },
+    [close],
+  )
+
   return (
-    <ClickAwayListener onClickAway={() => setOpen(false)}>
+    <ClickAwayListener
+      onClickAway={() => {
+        if (!menuState) {
+          setOpen(false)
+        }
+      }}
+    >
       <div className={classes.root} ref={rootRef}>
         <GlobalHotKeys keyMap={keyMap} handlers={hotkeyHandlers} allowChanges />
         <SearchIcon className={classes.icon} fontSize="small" />
@@ -278,6 +299,11 @@ const Omnibar = () => {
                       onClick={() =>
                         select({ resource: section.resource, record })
                       }
+                      onContextMenu={(e) =>
+                        openContextMenu(e, record, {
+                          resource: section.resource,
+                        })
+                      }
                     >
                       <ListItemAvatar>
                         <Avatar
@@ -324,6 +350,42 @@ const Omnibar = () => {
             ))}
           </Paper>
         </Popper>
+        {menuState?.resource === 'song' && (
+          <SongContextMenu
+            headless
+            record={menuState.record}
+            anchorPosition={menuState.anchorPosition}
+            onClose={closeContextMenu}
+            onAction={handleMenuAction}
+          />
+        )}
+        {menuState?.resource === 'album' && (
+          <AlbumContextMenu
+            headless
+            record={menuState.record}
+            anchorPosition={menuState.anchorPosition}
+            onClose={closeContextMenu}
+            onAction={handleMenuAction}
+          />
+        )}
+        {menuState?.resource === 'artist' && (
+          <ArtistContextMenu
+            headless
+            record={menuState.record}
+            anchorPosition={menuState.anchorPosition}
+            onClose={closeContextMenu}
+            onAction={handleMenuAction}
+          />
+        )}
+        {menuState?.resource === 'playlist' && (
+          <PlaylistContextMenu
+            headless
+            record={menuState.record}
+            anchorPosition={menuState.anchorPosition}
+            onClose={closeContextMenu}
+            onAction={handleMenuAction}
+          />
+        )}
       </div>
     </ClickAwayListener>
   )

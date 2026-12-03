@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/navidrome/navidrome/conf"
@@ -77,7 +78,8 @@ func (api *Router) putDownloadSuggestions(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// getDownloadSuggestions answers the latest uploaded list, or an empty one before the first upload.
+// getDownloadSuggestions answers the latest uploaded list, filtered against the current library and
+// re-ordered by live likeliness, or an empty list before the first upload.
 func (api *Router) getDownloadSuggestions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	body, err := api.ds.Property(ctx).Get(consts.DownloaderSuggestionsKey)
@@ -90,8 +92,22 @@ func (api *Router) getDownloadSuggestions(w http.ResponseWriter, r *http.Request
 		http.Error(w, "could not read suggestions", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(body))
+	var s downloader.Suggestions
+	if err := json.Unmarshal([]byte(body), &s); err != nil {
+		log.Error(ctx, "Error decoding stored album suggestions", err)
+		http.Error(w, "could not read suggestions", http.StatusInternalServerError)
+		return
+	}
+	albums, err := api.ds.Album(ctx).GetAll()
+	if err != nil {
+		log.Warn(ctx, "Could not read library albums for suggestions filtering", err)
+	}
+	artists, err := api.ds.Artist(ctx).GetAll()
+	if err != nil {
+		log.Warn(ctx, "Could not read library artists for suggestions ranking", err)
+	}
+	filtered := downloader.FilterAndRankSuggestions(s, albums, artists, time.Now(), downloader.DefaultDisplaySuggestions)
+	writeDownloaderResponse(w, r, http.StatusOK, filtered)
 }
 
 func searchDownloads(dl downloader.Downloader) http.HandlerFunc {

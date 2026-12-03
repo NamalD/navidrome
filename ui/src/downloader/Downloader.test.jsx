@@ -263,4 +263,51 @@ describe('<Downloader />', () => {
       expect(mockNotify).toHaveBeenCalledWith('downloader.error', 'warning'),
     )
   })
+
+  it('refreshes picks when a download finishes', async () => {
+    vi.useFakeTimers()
+    try {
+      let jobCalls = 0
+      let suggestionCalls = 0
+      httpClient.mockImplementation((url) => {
+        if (url.includes('/downloader/suggestions')) {
+          suggestionCalls += 1
+          return Promise.resolve({
+            json:
+              suggestionCalls === 1
+                ? picks
+                : {
+                    generatedAt: picks.generatedAt,
+                    albums: [
+                      {
+                        title: 'Next Best Pick',
+                        artist: 'Fontaines D.C.',
+                        source: 'lastfm',
+                      },
+                    ],
+                  },
+          })
+        }
+        jobCalls += 1
+        return Promise.resolve({
+          json: [
+            jobCalls === 1
+              ? runningJob
+              : { ...runningJob, status: 'completed', tracksDone: 11 },
+          ],
+        })
+      })
+
+      renderPage()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByText('3D Country')).toBeInTheDocument()
+
+      // Next job poll sees the download completed and refreshes suggestions
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(screen.getByText('Next Best Pick')).toBeInTheDocument()
+      expect(screen.queryByText('3D Country')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

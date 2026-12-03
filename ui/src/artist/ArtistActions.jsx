@@ -181,7 +181,7 @@ const ArtistActions = ({ className, record, ...rest }) => {
         />
       )}
       {config.enableDownloader && permissions === 'admin' && (
-        // Opens Add Music already searching for this artist, to download more of their albums
+        // Opens Download already searching for this artist, to download more of their albums
         <Button
           component={Link}
           to={`/downloader?q=${encodeURIComponent(record.name)}`}

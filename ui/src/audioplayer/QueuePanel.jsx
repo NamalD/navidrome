@@ -14,6 +14,8 @@ import {
 } from 'react-icons/ri'
 import { formatDuration } from '../utils'
 import { SongUnanalysedBadge } from '../common/DjAnalysisBadge'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { formatTransitionSummary } from './djTransitionUtils'
 import DjMoodEditor from './DjMoodEditor'
 import EqualizerBars from './EqualizerBars'
@@ -322,6 +324,7 @@ const QueuePanel = ({
   onReorderQueue,
   onSaveQueue,
   onClearQueue,
+  onNavigate,
   djStatus = null,
   labels = {},
 }) => {
@@ -329,6 +332,8 @@ const QueuePanel = ({
   const activeRowRef = useRef(null)
   const [dragIndex, setDragIndex] = useState(null)
   const [dropTarget, setDropTarget] = useState(null)
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   useEffect(() => {
     const el = activeRowRef.current
@@ -512,6 +517,17 @@ const QueuePanel = ({
                   onDrop={(e) => handleDrop(e, index)}
                   onDragEnd={handleDragEnd}
                   onClick={() => handleRowActivate(index)}
+                  onContextMenu={(e) => {
+                    if (!item.isRadio && (item.song || item.trackId)) {
+                      openContextMenu(e, {
+                        id: item.trackId,
+                        title,
+                        artist,
+                        duration: dur,
+                        ...item.song,
+                      })
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
@@ -623,6 +639,19 @@ const QueuePanel = ({
             )
           })}
         </ul>
+      )}
+      {menuState && (
+        <SongContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+          onAction={(key) => {
+            if (key === 'showInPlaylist') {
+              onNavigate?.()
+            }
+          }}
+        />
       )}
     </div>
   )

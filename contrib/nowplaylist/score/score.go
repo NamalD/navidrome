@@ -209,33 +209,63 @@ func AlbumKey(artist, album string) string {
 	return ArtistKey(artist) + "\x00" + normalize(cleanAlbum(album))
 }
 
-var albumNoise = []string{"deluxe", "edition", "expanded", "anniversary", "remaster", "bonus", "version", "special"}
+var albumNoise = []string{
+	"deluxe", "edition", "expanded", "anniversary", "remaster", "bonus",
+	"version", "special", "explicit", "reissue", "complete", "standard",
+	"international", "collector", "disc ", "cd ",
+}
 
-func cleanAlbum(t string) string {
-	noisyAlbum := func(s string) bool {
-		l := strings.TrimSpace(strings.ToLower(s))
-		if l == "ep" || l == "single" {
+var albumNoiseExact = map[string]bool{
+	"ep": true, "single": true, "explicit": true, "clean": true,
+	"deluxe": true, "standard": true, "reissue": true, "remaster": true, "remastered": true,
+}
+
+func noisyAlbum(s string) bool {
+	l := strings.TrimSpace(strings.ToLower(s))
+	if albumNoiseExact[l] {
+		return true
+	}
+	for _, n := range albumNoise {
+		if strings.Contains(l, n) {
 			return true
 		}
-		for _, n := range albumNoise {
-			if strings.Contains(l, n) {
-				return true
-			}
-		}
-		return false
 	}
+	return false
+}
+
+func cleanAlbum(t string) string {
 	for _, pair := range [][2]string{{"(", ")"}, {"[", "]"}} {
-		for {
-			i := strings.Index(t, pair[0])
-			j := strings.Index(t, pair[1])
-			if i < 0 || j < i || !noisyAlbum(t[i+1:j]) {
+		pos := 0
+		for pos < len(t) {
+			relI := strings.Index(t[pos:], pair[0])
+			if relI < 0 {
 				break
 			}
-			t = strings.TrimSpace(t[:i] + t[j+1:])
+			i := pos + relI
+			relJ := strings.Index(t[i+1:], pair[1])
+			if relJ < 0 {
+				break
+			}
+			j := i + 1 + relJ
+			if noisyAlbum(t[i+1 : j]) {
+				t = strings.TrimSpace(t[:i] + " " + t[j+1:])
+				pos = max(0, i)
+			} else {
+				pos = j + 1
+			}
 		}
 	}
-	if i := strings.LastIndex(t, " - "); i > 0 && noisyAlbum(t[i+3:]) {
-		t = t[:i]
+	for {
+		trimmed := false
+		for _, sep := range []string{" - ", ": "} {
+			if i := strings.LastIndex(t, sep); i > 0 && noisyAlbum(t[i+len(sep):]) {
+				t = strings.TrimSpace(t[:i])
+				trimmed = true
+			}
+		}
+		if !trimmed {
+			break
+		}
 	}
 	// "Bangarang EP" is the same release as "Bangarang"
 	if l := strings.ToLower(t); strings.HasSuffix(l, " ep") && len(t) > 3 {
@@ -246,7 +276,7 @@ func cleanAlbum(t string) string {
 
 func mainArtist(a string) string {
 	l := strings.ToLower(a)
-	for _, sep := range []string{" feat. ", " feat ", " ft. ", " featuring ", " & ", " x ", ", ", "; "} {
+	for _, sep := range []string{" feat. ", " feat ", " ft. ", " featuring ", " & ", " x ", ", ", "; ", " / "} {
 		if i := strings.Index(l, sep); i > 0 {
 			return a[:i]
 		}

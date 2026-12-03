@@ -35,6 +35,7 @@ import ArtistSimpleList from './ArtistSimpleList'
 import { DraggableTypes } from '../consts'
 import en from '../i18n/en.json'
 import { formatBytes } from '../utils/index.js'
+import { RowMenuContext, useRowContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles({
   contextHeader: {
@@ -99,6 +100,9 @@ const ArtistFilter = (props) => {
 
 const ArtistDatagridRow = (props) => {
   const { record } = props
+  const { openMenuRef, handleContextMenu } = useRowContextMenu({
+    disabled: record?.missing,
+  })
   const [, dragArtistRef] = useDrag(
     () => ({
       type: DraggableTypes.ARTIST,
@@ -114,7 +118,14 @@ const ArtistDatagridRow = (props) => {
     record?.missing && classes.missingRow,
   )
   return (
-    <DatagridRow ref={dragArtistRef} {...props} className={computedClasses} />
+    <RowMenuContext.Provider value={openMenuRef}>
+      <DatagridRow
+        ref={dragArtistRef}
+        {...props}
+        onContextMenu={handleContextMenu}
+        className={computedClasses}
+      />
+    </RowMenuContext.Provider>
   )
 }
 

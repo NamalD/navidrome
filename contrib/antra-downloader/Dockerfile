@@ -1,4 +1,4 @@
-# Antra (github.com/anandprtp/Antra) behind the small HTTP service Navidrome's "Add music" page talks to.
+# Antra (github.com/anandprtp/Antra) behind the small HTTP service Navidrome's "Download" page talks to.
 FROM python:3.11-slim
 
 RUN apt-get update \

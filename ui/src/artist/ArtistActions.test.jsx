@@ -289,10 +289,10 @@ describe('ArtistActions', () => {
     })
   })
 
-  describe('Add music action', () => {
+  describe('Download action', () => {
     const label = 'resources.artist.actions.addMusic'
 
-    it('links to the Add Music page searching for the artist', () => {
+    it('links to the Download page searching for the artist', () => {
       renderArtistActions({ ...defaultRecord, name: 'Fontaines D.C.' })
       expect(screen.getByText(label).closest('a')).toHaveAttribute(
         'href',

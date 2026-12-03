@@ -116,12 +116,17 @@ func TestAlbumKeyIgnoresEditions(t *testing.T) {
 		{"National", "High Violet (Expanded Edition)"},
 		{"The National feat. X", "High Violet [10th Anniversary]"},
 		{"the national", "High Violet - Deluxe"},
+		{"The National", "High Violet: Special Edition"},
+		{"The National", "High Violet (Explicit)"},
 		{"The National", "High Violet EP"},
 		{"The National", "High Violet - Single"},
 	} {
 		if got := AlbumKey(v[0], v[1]); got != base {
 			t.Errorf("AlbumKey(%q, %q) = %q, want %q", v[0], v[1], got, base)
 		}
+	}
+	if AlbumKey("Artist", "Album (Part 1) (Deluxe Edition)") != AlbumKey("Artist", "Album (Part 1)") {
+		t.Error("second parenthetical edition noise was not dropped")
 	}
 	if AlbumKey("Geese", "3D Country") == AlbumKey("Geese", "Getting Killed") {
 		t.Error("different albums share a key")

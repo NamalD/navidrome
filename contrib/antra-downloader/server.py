@@ -1,4 +1,4 @@
-"""Download service for Navidrome's "Add music" page, backed by Antra (github.com/anandprtp/Antra).
+"""Download service for Navidrome's "Download" page, backed by Antra (github.com/anandprtp/Antra).
 
 Navidrome (Downloader.URL) calls this over HTTP; it has no authentication, so keep it on a private network.
 

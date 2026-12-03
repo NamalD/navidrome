@@ -23,6 +23,8 @@ import {
   RiSkipForwardFill,
 } from 'react-icons/ri'
 import { LoveButton, useToggleLove } from '../common'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import {
   openSaveQueueDialog,
   setDjMode,
@@ -180,7 +182,7 @@ const useStyles = makeStyles(
       sheet: {
         position: 'fixed',
         inset: 0,
-        zIndex: theme.zIndex.modal + 5,
+        zIndex: theme.zIndex.drawer + 10,
         display: 'flex',
         flexDirection: 'column',
         backgroundColor: theme.palette.background.default,
@@ -409,6 +411,8 @@ const MobilePlayer = ({
 
   const [expanded, setExpanded] = useState(false)
   const [sheetTab, setSheetTab] = useState('artwork')
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
 
   const endlessPlay = useSelector(
     (state) => state.settings.endlessPlay || false,
@@ -471,6 +475,17 @@ const MobilePlayer = ({
 
   const title = currentItem?.song?.title || currentItem?.name || ''
   const artist = currentItem?.song?.artist || currentItem?.singer || ''
+  const activeSongRecord = !isRadio
+    ? songRecord ||
+      (currentItem?.song || trackId
+        ? { id: trackId, ...currentItem?.song }
+        : null)
+    : null
+  const handleSongContextMenu = (e) => {
+    if (activeSongRecord) {
+      openContextMenu(e, activeSongRecord)
+    }
+  }
 
   const miniAmbientStyle = coverPalette
     ? {
@@ -504,6 +519,7 @@ const MobilePlayer = ({
               type="button"
               className={classes.miniExpandTrigger}
               onClick={() => setExpanded(true)}
+              onContextMenu={handleSongContextMenu}
               aria-label="Expand player"
               data-testid="mobile-expand-player"
             >
@@ -659,6 +675,7 @@ const MobilePlayer = ({
                     onCoverClick?.(currentItem)
                   }
                 }}
+                onContextMenu={handleSongContextMenu}
               >
                 {currentItem?.cover ? (
                   <img
@@ -709,6 +726,7 @@ const MobilePlayer = ({
                     setExpanded(false)
                     onClosePlayer?.()
                   }}
+                  onNavigate={handleCollapse}
                   labels={{
                     title: translate('player.playListsText'),
                     empty: translate('player.notContentText'),
@@ -732,7 +750,10 @@ const MobilePlayer = ({
                 />
               </div>
             )}
-            <div className={classes.sheetMetaRow}>
+            <div
+              className={classes.sheetMetaRow}
+              onContextMenu={handleSongContextMenu}
+            >
               <div
                 className={classes.sheetMeta}
                 onClick={() => setExpanded(false)}
@@ -880,6 +901,19 @@ const MobilePlayer = ({
             </div>
           </div>
         </section>
+      )}
+      {menuState && (
+        <SongContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+          onAction={(key) => {
+            if (key === 'showInPlaylist') {
+              handleCollapse()
+            }
+          }}
+        />
       )}
     </>
   )

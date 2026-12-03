@@ -141,7 +141,7 @@
         "topSongs": "Top Songs",
         "shuffle": "Shuffle",
         "radio": "Radio",
-        "addMusic": "Add Music"
+        "addMusic": "Download"
       }
     },
     "user": {
@@ -662,7 +662,7 @@
       }
     },
     "albumList": "Albums",
-    "downloader": "Add Music",
+    "downloader": "Download",
     "playlists": "Playlists",
     "onlyFavourites": "Only show favourites",
     "sharedPlaylists": "Shared Playlists",

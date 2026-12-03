@@ -10,6 +10,7 @@ import ListItemText from '@material-ui/core/ListItemText'
 import { makeStyles } from '@material-ui/core/styles'
 import { Link } from 'react-router-dom'
 import { linkToRecord, sanitizeListRestProps } from 'react-admin'
+import { RowMenuContext, useRowContextMenu } from './SongRowMenuContext'
 
 const useStyles = makeStyles(
   {
@@ -28,21 +29,100 @@ const LinkOrNot = ({
   basePath,
   id,
   record,
+  onContextMenu,
   children,
 }) => {
   const classes = useStyles({ classes: classesOverride })
   return linkType === 'edit' || linkType === true ? (
-    <Link to={linkToRecord(basePath, id)} className={classes.link}>
+    <Link
+      to={linkToRecord(basePath, id)}
+      className={classes.link}
+      onContextMenu={onContextMenu}
+    >
       {children}
     </Link>
   ) : linkType === 'show' ? (
-    <Link to={`${linkToRecord(basePath, id)}/show`} className={classes.link}>
+    <Link
+      to={`${linkToRecord(basePath, id)}/show`}
+      className={classes.link}
+      onContextMenu={onContextMenu}
+    >
       {children}
     </Link>
   ) : typeof linkType === 'function' ? (
-    <span onClick={() => linkType(id, basePath, record)}>{children}</span>
+    <span
+      onClick={() => linkType(id, basePath, record)}
+      onContextMenu={onContextMenu}
+    >
+      {children}
+    </span>
   ) : (
-    <span>{children}</span>
+    <span onContextMenu={onContextMenu}>{children}</span>
+  )
+}
+
+const SimpleListItem = ({
+  basePath,
+  classes,
+  id,
+  leftAvatar,
+  leftIcon,
+  linkType,
+  onItemContextMenu,
+  primaryText,
+  record,
+  rightAvatar,
+  rightIcon,
+  secondaryText,
+  tertiaryText,
+}) => {
+  const { openMenuRef, handleContextMenu } = useRowContextMenu({
+    disabled: record?.missing,
+  })
+  const handleItemContextMenu = onItemContextMenu
+    ? (e) => onItemContextMenu(e, record)
+    : handleContextMenu
+
+  return (
+    <RowMenuContext.Provider value={openMenuRef}>
+      <LinkOrNot
+        linkType={linkType}
+        basePath={basePath}
+        id={id}
+        record={record}
+        onContextMenu={handleItemContextMenu}
+      >
+        <ListItem button={!!linkType}>
+          {leftIcon && <ListItemIcon>{leftIcon(record, id)}</ListItemIcon>}
+          {leftAvatar && (
+            <ListItemAvatar>
+              <Avatar>{leftAvatar(record, id)}</Avatar>
+            </ListItemAvatar>
+          )}
+          <ListItemText
+            primary={
+              <div>
+                {primaryText(record, id)}
+                {tertiaryText && (
+                  <span className={classes.tertiary}>
+                    {tertiaryText(record, id)}
+                  </span>
+                )}
+              </div>
+            }
+            secondary={secondaryText && secondaryText(record, id)}
+          />
+          {(rightAvatar || rightIcon) && (
+            <ListItemSecondaryAction>
+              {rightAvatar && <Avatar>{rightAvatar(record, id)}</Avatar>}
+              {rightIcon && (
+                <ListItemIcon>{rightIcon(record, id)}</ListItemIcon>
+              )}
+            </ListItemSecondaryAction>
+          )}
+        </ListItem>
+      </LinkOrNot>
+    </RowMenuContext.Provider>
   )
 }
 
@@ -57,6 +137,7 @@ export const SimpleList = ({
   leftAvatar,
   leftIcon,
   linkType,
+  onItemContextMenu,
   onToggleItem,
   primaryText,
   rightAvatar,
@@ -72,45 +153,22 @@ export const SimpleList = ({
     (loading || total > 0) && (
       <List className={className} {...sanitizeListRestProps(rest)}>
         {ids.map((id) => (
-          <LinkOrNot
-            linkType={linkType}
-            basePath={basePath}
-            id={id}
+          <SimpleListItem
             key={id}
+            basePath={basePath}
+            classes={classes}
+            id={id}
+            leftAvatar={leftAvatar}
+            leftIcon={leftIcon}
+            linkType={linkType}
+            onItemContextMenu={onItemContextMenu}
+            primaryText={primaryText}
             record={data[id]}
-          >
-            <ListItem button={!!linkType}>
-              {leftIcon && (
-                <ListItemIcon>{leftIcon(data[id], id)}</ListItemIcon>
-              )}
-              {leftAvatar && (
-                <ListItemAvatar>
-                  <Avatar>{leftAvatar(data[id], id)}</Avatar>
-                </ListItemAvatar>
-              )}
-              <ListItemText
-                primary={
-                  <div>
-                    {primaryText(data[id], id)}
-                    {tertiaryText && (
-                      <span className={classes.tertiary}>
-                        {tertiaryText(data[id], id)}
-                      </span>
-                    )}
-                  </div>
-                }
-                secondary={secondaryText && secondaryText(data[id], id)}
-              />
-              {(rightAvatar || rightIcon) && (
-                <ListItemSecondaryAction>
-                  {rightAvatar && <Avatar>{rightAvatar(data[id], id)}</Avatar>}
-                  {rightIcon && (
-                    <ListItemIcon>{rightIcon(data[id], id)}</ListItemIcon>
-                  )}
-                </ListItemSecondaryAction>
-              )}
-            </ListItem>
-          </LinkOrNot>
+            rightAvatar={rightAvatar}
+            rightIcon={rightIcon}
+            secondaryText={secondaryText}
+            tertiaryText={tertiaryText}
+          />
         ))}
       </List>
     )
@@ -131,6 +189,7 @@ SimpleList.propTypes = {
     PropTypes.bool,
     PropTypes.func,
   ]).isRequired,
+  onItemContextMenu: PropTypes.func,
   onToggleItem: PropTypes.func,
   primaryText: PropTypes.func,
   rightAvatar: PropTypes.func,

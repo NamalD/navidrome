@@ -26,6 +26,7 @@ import {
 import config from '../config'
 import { DraggableTypes } from '../consts'
 import clsx from 'clsx'
+import { RowMenuContext, useRowContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles({
   columnIcon: {
@@ -63,6 +64,9 @@ const useStyles = makeStyles({
 const AlbumDatagridRow = (props) => {
   const { record, className } = props
   const classes = useStyles()
+  const { openMenuRef, handleContextMenu } = useRowContextMenu({
+    disabled: record?.missing,
+  })
   const [, dragAlbumRef] = useDrag(
     () => ({
       type: DraggableTypes.ALBUM,
@@ -77,7 +81,14 @@ const AlbumDatagridRow = (props) => {
     record.missing && classes.missingRow,
   )
   return (
-    <DatagridRow ref={dragAlbumRef} {...props} className={computedClasses} />
+    <RowMenuContext.Provider value={openMenuRef}>
+      <DatagridRow
+        ref={dragAlbumRef}
+        {...props}
+        onContextMenu={handleContextMenu}
+        className={computedClasses}
+      />
+    </RowMenuContext.Provider>
   )
 }
 

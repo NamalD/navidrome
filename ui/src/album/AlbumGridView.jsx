@@ -24,6 +24,7 @@ import { DraggableTypes } from '../consts'
 import clsx from 'clsx'
 import { AlbumDatesField } from './AlbumDatesField.jsx'
 import { Artwork } from '../common/Artwork'
+import { RowMenuContext, useRowContextMenu } from '../common/SongRowMenuContext'
 
 const useStyles = makeStyles(
   (theme) => {
@@ -218,6 +219,9 @@ const AlbumGridTile = ({ showArtist, record, basePath, ...props }) => {
   const isDesktop = useMediaQuery((theme) => theme.breakpoints.up('md'), {
     noSsr: true,
   })
+  const { openMenuRef, handleContextMenu } = useRowContextMenu({
+    disabled: record?.missing,
+  })
   if (!record) {
     return null
   }
@@ -226,48 +230,52 @@ const AlbumGridTile = ({ showArtist, record, basePath, ...props }) => {
     record.missing && classes.missingAlbum,
   )
   return (
-    <div className={computedClasses}>
-      <Link
-        className={classes.link}
-        to={linkToRecord(basePath, record.id, 'show')}
-      >
-        <Cover record={record} />
-        <AlbumUnanalysedBadge record={record} variant="overlay" />
-        <GridListTileBar
-          className={isDesktop ? classes.tileBar : classes.tileBarMobile}
-          subtitle={
-            !record.missing && (
-              <PlayButton
-                className={classes.albumPlayButton}
-                record={record}
-                size="small"
-              />
-            )
-          }
-          actionIcon={<AlbumContextMenu record={record} color={'white'} />}
-        />
-      </Link>
-      <Link
-        className={classes.albumLink}
-        to={linkToRecord(basePath, record.id, 'show')}
-      >
-        <span>
-          <OverflowTooltip title={record.name}>
-            <Typography className={classes.albumName}>{record.name}</Typography>
-          </OverflowTooltip>
-          {record.tags && record.tags['albumversion'] && (
-            <Typography className={classes.albumVersion}>
-              {record.tags['albumversion']}
-            </Typography>
-          )}
-        </span>
-      </Link>
-      {showArtist ? (
-        <ArtistLinkField record={record} className={classes.albumSubtitle} />
-      ) : (
-        <AlbumDatesField record={record} className={classes.albumSubtitle} />
-      )}
-    </div>
+    <RowMenuContext.Provider value={openMenuRef}>
+      <div className={computedClasses} onContextMenu={handleContextMenu}>
+        <Link
+          className={classes.link}
+          to={linkToRecord(basePath, record.id, 'show')}
+        >
+          <Cover record={record} />
+          <AlbumUnanalysedBadge record={record} variant="overlay" />
+          <GridListTileBar
+            className={isDesktop ? classes.tileBar : classes.tileBarMobile}
+            subtitle={
+              !record.missing && (
+                <PlayButton
+                  className={classes.albumPlayButton}
+                  record={record}
+                  size="small"
+                />
+              )
+            }
+            actionIcon={<AlbumContextMenu record={record} color={'white'} />}
+          />
+        </Link>
+        <Link
+          className={classes.albumLink}
+          to={linkToRecord(basePath, record.id, 'show')}
+        >
+          <span>
+            <OverflowTooltip title={record.name}>
+              <Typography className={classes.albumName}>
+                {record.name}
+              </Typography>
+            </OverflowTooltip>
+            {record.tags && record.tags['albumversion'] && (
+              <Typography className={classes.albumVersion}>
+                {record.tags['albumversion']}
+              </Typography>
+            )}
+          </span>
+        </Link>
+        {showArtist ? (
+          <ArtistLinkField record={record} className={classes.albumSubtitle} />
+        ) : (
+          <AlbumDatesField record={record} className={classes.albumSubtitle} />
+        )}
+      </div>
+    </RowMenuContext.Provider>
   )
 }
 

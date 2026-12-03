@@ -1,5 +1,5 @@
 [Unit]
-Description=Pick new albums for Navidrome's Add Music page every Monday morning
+Description=Pick new albums for Navidrome's Download page every Monday morning
 
 [Timer]
 OnCalendar=Mon *-*-* 08:00:00

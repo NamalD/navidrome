@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useContext, useEffect, useState } from 'react'
 import PropTypes from 'prop-types'
 import { useDispatch } from 'react-redux'
 import IconButton from '@material-ui/core/IconButton'
@@ -6,7 +6,7 @@ import Menu from '@material-ui/core/Menu'
 import MenuItem from '@material-ui/core/MenuItem'
 import MoreVertIcon from '@material-ui/icons/MoreVert'
 import { MdQuestionMark } from 'react-icons/md'
-import { makeStyles } from '@material-ui/core/styles'
+import { makeStyles, useTheme } from '@material-ui/core/styles'
 import {
   useDataProvider,
   useNotify,
@@ -27,6 +27,7 @@ import {
   openShareMenu,
 } from '../actions'
 import { LoveButton } from './LoveButton'
+import { RowMenuContext } from './SongRowMenuContext'
 import config from '../config'
 import { formatBytes } from '../utils'
 import { artistDownloadSize } from './artist'
@@ -69,8 +70,13 @@ const ContextMenu = ({
   songQueryParams,
   hideShare,
   hideInfo,
+  headless,
+  anchorPosition: anchorPositionProp,
+  onClose,
+  onAction,
 }) => {
   const classes = useStyles({ color })
+  const theme = useTheme()
   const dataProvider = useDataProvider()
   const dispatch = useDispatch()
   const translate = useTranslate()
@@ -78,6 +84,9 @@ const ContextMenu = ({
   const { permissions } = usePermissions()
   const refreshMetadata = useRefreshMetadata()
   const [anchorEl, setAnchorEl] = useState(null)
+  const [internalAnchorPosition, setInternalAnchorPosition] = useState(null)
+  const rowMenuRef = useContext(RowMenuContext)
+  const menuZIndex = (theme?.zIndex?.modal ?? 1300) + 30
 
   const isArtist = resource === 'artist'
   const downloadSize = isArtist ? artistDownloadSize(record) : record?.size
@@ -146,23 +155,49 @@ const ContextMenu = ({
     ...(!hideInfo && {
       info: {
         enabled: true,
-        needData: true,
+        needData: false,
         label: translate('resources.album.actions.info'),
-        action: () => dispatch(openExtendedInfoDialog(record)),
+        action: () => dispatch(openExtendedInfoDialog(record, resource)),
       },
     }),
   }
 
+  const openAtPosition = useCallback(
+    (left, top) => {
+      if (!record || record.missing) {
+        return
+      }
+      setAnchorEl(null)
+      setInternalAnchorPosition({ left, top })
+    },
+    [record],
+  )
+
+  useEffect(() => {
+    if (!rowMenuRef || headless) {
+      return undefined
+    }
+    rowMenuRef.current = openAtPosition
+    return () => {
+      if (rowMenuRef.current === openAtPosition) {
+        rowMenuRef.current = null
+      }
+    }
+  }, [rowMenuRef, openAtPosition, headless])
+
   const handleClick = (e) => {
     e.preventDefault()
+    setInternalAnchorPosition(null)
     setAnchorEl(e.currentTarget)
     e.stopPropagation()
   }
 
   const handleOnClose = (e) => {
-    e.preventDefault()
+    e?.preventDefault?.()
     setAnchorEl(null)
-    e.stopPropagation()
+    setInternalAnchorPosition(null)
+    onClose?.()
+    e?.stopPropagation?.()
   }
 
   let extractSongsData = function (response) {
@@ -176,7 +211,9 @@ const ContextMenu = ({
 
   const handleItemClick = (e) => {
     setAnchorEl(null)
-    const key = e.target.getAttribute('value')
+    setInternalAnchorPosition(null)
+    onClose?.()
+    const key = e.currentTarget.getAttribute('value')
     if (options[key].needData) {
       dataProvider
         .getList('song', songQueryParams)
@@ -190,17 +227,47 @@ const ContextMenu = ({
     } else {
       options[key].action(record)
     }
-
+    onAction?.(key)
     e.stopPropagation()
   }
 
-  const open = Boolean(anchorEl)
+  const effectiveAnchorPosition = anchorPositionProp || internalAnchorPosition
+  const open = Boolean(anchorEl || effectiveAnchorPosition)
 
   if (!record) {
     return null
   }
 
   const present = !record.missing
+
+  const menu = (
+    <Menu
+      id="context-menu"
+      anchorReference={effectiveAnchorPosition ? 'anchorPosition' : 'anchorEl'}
+      anchorEl={effectiveAnchorPosition ? null : anchorEl}
+      anchorPosition={effectiveAnchorPosition || undefined}
+      open={open}
+      onClose={handleOnClose}
+      style={{ zIndex: menuZIndex }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        handleOnClose(e)
+      }}
+    >
+      {Object.keys(options).map(
+        (key) =>
+          options[key].enabled && (
+            <MenuItem value={key} key={key} onClick={handleItemClick}>
+              {options[key].label}
+            </MenuItem>
+          ),
+      )}
+    </Menu>
+  )
+
+  if (headless) {
+    return menu
+  }
 
   return (
     <span className={clsx(classes.noWrap, className)}>
@@ -219,22 +286,7 @@ const ContextMenu = ({
         aria-haspopup="true"
         className={classes.menu}
       />
-      <Menu
-        id="context-menu"
-        anchorEl={anchorEl}
-        keepMounted
-        open={open}
-        onClose={handleOnClose}
-      >
-        {Object.keys(options).map(
-          (key) =>
-            options[key].enabled && (
-              <MenuItem value={key} key={key} onClick={handleItemClick}>
-                {options[key].label}
-              </MenuItem>
-            ),
-        )}
-      </Menu>
+      {menu}
     </span>
   )
 }

@@ -20,7 +20,6 @@ import {
   List,
   SongContextMenu,
   SongDatagrid,
-  SongInfo,
   SongTitleField,
   SongSimpleList,
   RatingField,
@@ -38,7 +37,6 @@ import { SongListActions } from './SongListActions'
 import { AlbumLinkField } from './AlbumLinkField'
 import { SongBulkActions, QualityInfo, useSelectedFields } from '../common'
 import config from '../config'
-import ExpandInfoDialog from '../dialogs/ExpandInfoDialog'
 
 const useStyles = makeStyles({
   contextHeader: {
@@ -256,7 +254,6 @@ const SongList = (props) => {
           </SongDatagrid>
         )}
       </List>
-      <ExpandInfoDialog content={<SongInfo />} />
     </>
   )
 }

@@ -9,6 +9,7 @@ import ListItemText from '@material-ui/core/ListItemText'
 import { makeStyles } from '@material-ui/core/styles'
 import { sanitizeListRestProps } from 'react-admin'
 import { ArtistContextMenu, ArtworkAvatar, RatingField } from '../common'
+import { RowMenuContext, useRowContextMenu } from '../common/SongRowMenuContext'
 import config from '../config'
 
 const useStyles = makeStyles(
@@ -26,6 +27,44 @@ const useStyles = makeStyles(
   },
   { name: 'RaArtistSimpleList' },
 )
+
+const ArtistSimpleListItem = ({ id, record, linkType, classes }) => {
+  const { openMenuRef, handleContextMenu } = useRowContextMenu({
+    disabled: record?.missing,
+  })
+  return (
+    <RowMenuContext.Provider value={openMenuRef}>
+      <span onClick={() => linkType(id)} onContextMenu={handleContextMenu}>
+        <ListItem className={classes.listItem} button={true}>
+          <ListItemAvatar>
+            <ArtworkAvatar record={record} />
+          </ListItemAvatar>
+          <ListItemText
+            style={{ marginLeft: '8px' }}
+            primary={
+              <>
+                <div className={classes.title}>{record.name}</div>
+                {config.enableStarRating && (
+                  <RatingField
+                    record={record}
+                    source={'rating'}
+                    resource={'artist'}
+                    size={'small'}
+                  />
+                )}
+              </>
+            }
+          />
+          <ListItemSecondaryAction className={classes.rightIcon}>
+            <ListItemIcon>
+              <ArtistContextMenu record={record} />
+            </ListItemIcon>
+          </ListItemSecondaryAction>
+        </ListItem>
+      </span>
+    </RowMenuContext.Provider>
+  )
+}
 
 const ArtistSimpleList = ({
   linkType,
@@ -46,34 +85,13 @@ const ArtistSimpleList = ({
         {ids.map(
           (id) =>
             data[id] && (
-              <span key={id} onClick={() => linkType(id)}>
-                <ListItem className={classes.listItem} button={true}>
-                  <ListItemAvatar>
-                    <ArtworkAvatar record={data[id]} />
-                  </ListItemAvatar>
-                  <ListItemText
-                    style={{ marginLeft: '8px' }}
-                    primary={
-                      <>
-                        <div className={classes.title}>{data[id].name}</div>
-                        {config.enableStarRating && (
-                          <RatingField
-                            record={data[id]}
-                            source={'rating'}
-                            resource={'artist'}
-                            size={'small'}
-                          />
-                        )}
-                      </>
-                    }
-                  />
-                  <ListItemSecondaryAction className={classes.rightIcon}>
-                    <ListItemIcon>
-                      <ArtistContextMenu record={data[id]} />
-                    </ListItemIcon>
-                  </ListItemSecondaryAction>
-                </ListItem>
-              </span>
+              <ArtistSimpleListItem
+                key={id}
+                id={id}
+                record={data[id]}
+                linkType={linkType}
+                classes={classes}
+              />
             ),
         )}
       </List>

@@ -21,6 +21,8 @@ import {
 import { FaRegCirclePlay, FaPause } from 'react-icons/fa6'
 import subsonic from '../subsonic'
 import { useInterval } from '../common'
+import { SongContextMenu } from '../common/SongContextMenu'
+import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { nowPlayingCountSync } from '../actions'
 import { formatDuration } from '../utils'
 import config from '../config'
@@ -182,7 +184,7 @@ NowPlayingButton.propTypes = {
 }
 
 const NowPlayingItem = React.memo(
-  ({ nowPlayingEntry, onLinkClick, getArtistLink, now }) => {
+  ({ nowPlayingEntry, onLinkClick, onContextMenu, getArtistLink, now }) => {
     const classes = useStyles()
     const isPaused = nowPlayingEntry.state === 'paused'
     const isPlaying =
@@ -205,7 +207,10 @@ const NowPlayingItem = React.memo(
     const artistName = nowPlayingEntry.albumArtist || nowPlayingEntry.artist
 
     return (
-      <ListItem className={classes.listItem}>
+      <ListItem
+        className={classes.listItem}
+        onContextMenu={(e) => onContextMenu?.(e, nowPlayingEntry)}
+      >
         <div className={classes.avatarContainer}>
           <Link
             to={`/album/${nowPlayingEntry.albumId}/show`}
@@ -297,13 +302,23 @@ NowPlayingItem.propTypes = {
     duration: PropTypes.number,
   }).isRequired,
   onLinkClick: PropTypes.func.isRequired,
+  onContextMenu: PropTypes.func,
   getArtistLink: PropTypes.func.isRequired,
   now: PropTypes.number.isRequired,
 }
 
 // NowPlayingList component - handles the popover content
 const NowPlayingList = React.memo(
-  ({ anchorEl, open, onClose, entries, onLinkClick, getArtistLink, now }) => {
+  ({
+    anchorEl,
+    open,
+    onClose,
+    entries,
+    onLinkClick,
+    onItemContextMenu,
+    getArtistLink,
+    now,
+  }) => {
     const classes = useStyles({ entryCount: entries.length })
     const translate = useTranslate()
 
@@ -334,6 +349,7 @@ const NowPlayingList = React.memo(
                     key={`${nowPlayingEntry.username}-${nowPlayingEntry.playerName}`}
                     nowPlayingEntry={nowPlayingEntry}
                     onLinkClick={onLinkClick}
+                    onContextMenu={onItemContextMenu}
                     getArtistLink={getArtistLink}
                     now={now}
                   />
@@ -355,6 +371,7 @@ NowPlayingList.propTypes = {
   onClose: PropTypes.func.isRequired,
   entries: PropTypes.arrayOf(PropTypes.object).isRequired,
   onLinkClick: PropTypes.func.isRequired,
+  onItemContextMenu: PropTypes.func,
   getArtistLink: PropTypes.func.isRequired,
   now: PropTypes.number.isRequired,
 }
@@ -378,6 +395,8 @@ const NowPlayingPanel = () => {
   const [anchorEl, setAnchorEl] = useState(null)
   const [entries, setEntries] = useState([])
   const [now, setNow] = useState(Date.now())
+  const { menuState, openContextMenu, closeContextMenu } =
+    usePositionContextMenu()
   const open = Boolean(anchorEl)
 
   const handleMenuOpen = useCallback((event) => {
@@ -480,8 +499,22 @@ const NowPlayingPanel = () => {
         entries={entries}
         now={now}
         onLinkClick={handleLinkClick}
+        onItemContextMenu={openContextMenu}
         getArtistLink={getArtistLink}
       />
+      {menuState && (
+        <SongContextMenu
+          headless
+          record={menuState.record}
+          anchorPosition={menuState.anchorPosition}
+          onClose={closeContextMenu}
+          onAction={(key) => {
+            if (key === 'showInPlaylist') {
+              handleMenuClose()
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

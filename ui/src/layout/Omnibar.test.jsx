@@ -33,6 +33,24 @@ vi.mock('../audioplayer/dj', () => ({
 vi.mock('../common/useGetHandleArtistClick', () => ({
   useGetHandleArtistClick: () => (id) => `/artist/${id}/show`,
 }))
+vi.mock('../common/SongContextMenu', () => ({
+  SongContextMenu: ({ record }) => (
+    <div data-testid="omni-song-menu">{record?.id}</div>
+  ),
+}))
+vi.mock('../common/ContextMenus', () => ({
+  AlbumContextMenu: ({ record }) => (
+    <div data-testid="omni-album-menu">{record?.id}</div>
+  ),
+  ArtistContextMenu: ({ record }) => (
+    <div data-testid="omni-artist-menu">{record?.id}</div>
+  ),
+}))
+vi.mock('../common/PlaylistContextMenu', () => ({
+  PlaylistContextMenu: ({ record }) => (
+    <div data-testid="omni-playlist-menu">{record?.id}</div>
+  ),
+}))
 
 const library = {
   artist: [{ id: 'ar1', name: 'Radiohead' }],
@@ -251,5 +269,25 @@ describe('<Omnibar />', () => {
     fireEvent.keyDown(input, { key: 'Escape' })
 
     expect(screen.queryByText('Karma Police')).toBeNull()
+  })
+
+  it('opens the matching context menu when right-clicking search results', async () => {
+    await type('karma')
+    const songRow = await screen.findByText('Karma Police')
+
+    fireEvent.contextMenu(songRow, { clientX: 120, clientY: 160 })
+    expect(screen.getByTestId('omni-song-menu')).toHaveTextContent('s1')
+
+    fireEvent.contextMenu(screen.getByText('OK Computer'), {
+      clientX: 130,
+      clientY: 170,
+    })
+    expect(screen.getByTestId('omni-album-menu')).toHaveTextContent('al1')
+
+    fireEvent.contextMenu(screen.getAllByText('Radiohead')[0], {
+      clientX: 140,
+      clientY: 180,
+    })
+    expect(screen.getByTestId('omni-artist-menu')).toHaveTextContent('ar1')
   })
 })
