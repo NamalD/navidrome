@@ -91,3 +91,26 @@ func (ll LyricList) Main() (Lyrics, bool) {
 	}
 	return ll[0], true
 }
+
+// HasSynced reports whether the list contains a non-empty synced main lyric
+// (or any non-empty synced lyric when no main-kind entry is present).
+func (ll LyricList) HasSynced() bool {
+	hasMain := false
+	for _, l := range ll {
+		if l.IsMainKind() {
+			hasMain = true
+			if l.Synced && !l.IsEmpty() {
+				return true
+			}
+		}
+	}
+	if hasMain {
+		return false
+	}
+	for _, l := range ll {
+		if l.Synced && !l.IsEmpty() {
+			return true
+		}
+	}
+	return false
+}

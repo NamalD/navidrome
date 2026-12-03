@@ -87,6 +87,7 @@ func songsByArtistTitleWithLyricsFirst(artist, title string) model.QueryOptions 
 }
 
 func (l *lyricsService) getLyricsForCandidates(ctx context.Context, mediaFiles []*model.MediaFile) (model.LyricList, error) {
+	var fallback model.LyricList
 	var pluginErr error
 	for pattern := range strings.SplitSeq(conf.Server.LyricsPriority, ",") {
 		pattern = strings.TrimSpace(pattern)
@@ -109,11 +110,19 @@ func (l *lyricsService) getLyricsForCandidates(ctx context.Context, mediaFiles [
 			}
 
 			if len(lyricsList) > 0 {
-				return lyricsList, nil
+				if !conf.Server.LyricsPreferSynced || lyricsList.HasSynced() {
+					return lyricsList, nil
+				}
+				if len(fallback) == 0 {
+					fallback = lyricsList
+				}
 			}
 		}
 	}
 
+	if len(fallback) > 0 {
+		return fallback, nil
+	}
 	return nil, pluginErr
 }
 

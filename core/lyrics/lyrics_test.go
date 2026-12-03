@@ -162,8 +162,9 @@ var _ = Describe("Lyrics", func() {
 		ctx = GinkgoT().Context()
 	})
 
-	DescribeTable("Lyrics Priority", func(priority string, expected model.LyricList) {
+	DescribeTable("Lyrics Priority (strict)", func(priority string, expected model.LyricList) {
 		conf.Server.LyricsPriority = priority
+		conf.Server.LyricsPreferSynced = false
 		svc := lyrics.NewLyrics(nil, nil)
 		list, err := svc.GetLyrics(ctx, &mf)
 		Expect(err).To(BeNil())
@@ -175,6 +176,20 @@ var _ = Describe("Lyrics", func() {
 		Entry("srt > txt > embedded", ".srt,.txt,embedded", srtLyrics),
 		Entry("txt > lrc > embedded", ".txt,.lrc,embedded", unsyncedLyrics),
 		Entry("ttml > elrc > lrc > srt > embedded", ".ttml,.elrc,.lrc,.srt,embedded", ttmlLyrics))
+
+	DescribeTable("Lyrics Priority (prefer synced)", func(priority string, expected model.LyricList) {
+		conf.Server.LyricsPriority = priority
+		conf.Server.LyricsPreferSynced = true
+		svc := lyrics.NewLyrics(nil, nil)
+		list, err := svc.GetLyrics(ctx, &mf)
+		Expect(err).To(BeNil())
+		Expect(list).To(Equal(expected))
+	},
+		Entry("embedded (unsynced) > lrc (synced) prefers lrc", "embedded,.lrc,.txt", syncedLyrics),
+		Entry("txt (unsynced) > lrc (synced) prefers lrc", ".txt,.lrc,embedded", syncedLyrics),
+		Entry("embedded (unsynced) > txt (unsynced) keeps highest priority unsynced", "embedded,.txt", embeddedLyrics),
+		Entry("ttml > elrc > lrc keeps priority among synced sources", ".ttml,.elrc,.lrc,embedded", ttmlLyrics),
+		Entry("elrc > lrc > embedded keeps priority among synced sources", ".elrc,.lrc,embedded", elrcLyrics))
 
 	It("resolves source priority across duplicate media files", func() {
 		conf.Server.LyricsPriority = ".ttml,embedded"
@@ -241,6 +256,7 @@ var _ = Describe("Lyrics", func() {
 		Expect(os.WriteFile(filepath.Join(dir, "song.lrc"), []byte("[00:01.00]Fallback line"), 0600)).To(Succeed())
 
 		conf.Server.LyricsPriority = ".yaml,.lrc"
+		conf.Server.LyricsPreferSynced = false
 		svc := lyrics.NewLyrics(nil, nil)
 		list, err := svc.GetLyrics(ctx, &model.MediaFile{
 			LibraryPath: dir,
@@ -329,13 +345,58 @@ var _ = Describe("Lyrics", func() {
 			Expect(list).To(Equal(unsyncedLyrics))
 		})
 
-		It("should skip plugin if embedded has lyrics", func() {
+		It("should skip plugin if embedded has lyrics when strict priority is configured", func() {
+			conf.Server.LyricsPriority = "embedded,test-lyrics-plugin"
+			conf.Server.LyricsPreferSynced = false
+			mockLoader.lyrics = syncedLyrics
+			svc := lyrics.NewLyrics(nil, mockLoader)
+			list, err := svc.GetLyrics(ctx, &mf)
+			Expect(err).To(BeNil())
+			Expect(list).To(Equal(embeddedLyrics)) // embedded wins
+			Expect(mockLoader.calls).To(Equal(0))
+		})
+
+		It("should prefer synced plugin lyrics over unsynced embedded lyrics", func() {
+			conf.Server.LyricsPriority = "embedded,test-lyrics-plugin"
+			mockLoader.lyrics = syncedLyrics
+			svc := lyrics.NewLyrics(nil, mockLoader)
+			list, err := svc.GetLyrics(ctx, &mf)
+			Expect(err).To(BeNil())
+			Expect(list).To(Equal(syncedLyrics))
+			Expect(mockLoader.calls).To(Equal(1))
+		})
+
+		It("should skip plugin when embedded lyrics are already synced", func() {
+			conf.Server.LyricsPriority = "embedded,test-lyrics-plugin"
+			syncedJSON, err := json.Marshal(syncedLyrics)
+			Expect(err).ToNot(HaveOccurred())
+			mf.Lyrics = string(syncedJSON)
+			mockLoader.lyrics = elrcLyrics
+			svc := lyrics.NewLyrics(nil, mockLoader)
+			list, err := svc.GetLyrics(ctx, &mf)
+			Expect(err).To(BeNil())
+			Expect(list).To(Equal(syncedLyrics))
+			Expect(mockLoader.calls).To(Equal(0))
+		})
+
+		It("should keep unsynced embedded lyrics when plugin only returns unsynced lyrics", func() {
 			conf.Server.LyricsPriority = "embedded,test-lyrics-plugin"
 			mockLoader.lyrics = unsyncedLyrics
 			svc := lyrics.NewLyrics(nil, mockLoader)
 			list, err := svc.GetLyrics(ctx, &mf)
 			Expect(err).To(BeNil())
-			Expect(list).To(Equal(embeddedLyrics)) // embedded wins
+			Expect(list).To(Equal(embeddedLyrics))
+			Expect(mockLoader.calls).To(Equal(1))
+		})
+
+		It("should fall back to unsynced embedded lyrics when plugin errors", func() {
+			conf.Server.LyricsPriority = "embedded,test-lyrics-plugin"
+			mockLoader.err = fmt.Errorf("no lyrics found from any provider")
+			svc := lyrics.NewLyrics(nil, mockLoader)
+			list, err := svc.GetLyrics(ctx, &mf)
+			Expect(err).To(BeNil())
+			Expect(list).To(Equal(embeddedLyrics))
+			Expect(mockLoader.calls).To(Equal(1))
 		})
 
 		It("should skip unknown plugin names gracefully", func() {
@@ -429,6 +490,7 @@ type mockPluginLoader struct {
 	err        error
 	notFound   bool
 	pluginName string // expected plugin name (exact match, like real manager)
+	calls      int
 }
 
 func (m *mockPluginLoader) PluginNames(_ string) []string {
@@ -446,14 +508,14 @@ func (m *mockPluginLoader) LoadLyricsProvider(name string) (lyrics.Provider, boo
 	if m.pluginName != "" && name != m.pluginName {
 		return nil, false
 	}
-	return &mockLyricsProvider{lyrics: m.lyrics, err: m.err}, true
+	return &mockLyricsProvider{loader: m}, true
 }
 
 type mockLyricsProvider struct {
-	lyrics model.LyricList
-	err    error
+	loader *mockPluginLoader
 }
 
 func (m *mockLyricsProvider) GetLyrics(_ context.Context, _ *model.MediaFile) (model.LyricList, error) {
-	return m.lyrics, m.err
+	m.loader.calls++
+	return m.loader.lyrics, m.loader.err
 }

@@ -67,3 +67,33 @@ var _ = Describe("LyricList.Main", func() {
 		Expect(main.Lang).To(Equal("xxx"))
 	})
 })
+
+var _ = Describe("LyricList.HasSynced", func() {
+	It("is false for empty lists or lists with only empty lines", func() {
+		Expect(LyricList{}.HasSynced()).To(BeFalse())
+		Expect(LyricList{{Synced: true}}.HasSynced()).To(BeFalse())
+	})
+
+	It("is true when a non-empty main lyric is synced", func() {
+		list := LyricList{
+			{Lang: "eng", Synced: false, Line: []Line{{Value: "plain"}}},
+			{Lang: "eng", Synced: true, Line: []Line{{Start: new(int64(1000)), Value: "timed"}}},
+		}
+		Expect(list.HasSynced()).To(BeTrue())
+	})
+
+	It("is false when main lyrics are unsynced even if a translation is synced", func() {
+		list := LyricList{
+			{Kind: LyricKindMain, Lang: "eng", Synced: false, Line: []Line{{Value: "plain"}}},
+			{Kind: LyricKindTranslation, Lang: "spa", Synced: true, Line: []Line{{Start: new(int64(1000)), Value: "timed"}}},
+		}
+		Expect(list.HasSynced()).To(BeFalse())
+	})
+
+	It("falls back to non-main entries when no main entry is present", func() {
+		list := LyricList{
+			{Kind: LyricKindTranslation, Lang: "spa", Synced: true, Line: []Line{{Start: new(int64(1000)), Value: "timed"}}},
+		}
+		Expect(list.HasSynced()).To(BeTrue())
+	})
+})
