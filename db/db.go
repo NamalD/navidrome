@@ -115,6 +115,9 @@ func Init(ctx context.Context) func() {
 	if err = ensureDJAnalysis(ctx, db); err != nil {
 		log.Fatal(ctx, "Failed to set up the DJ analysis table", err)
 	}
+	if err = ensureDJFeedback(ctx, db); err != nil {
+		log.Fatal(ctx, "Failed to set up the DJ feedback table", err)
+	}
 
 	if hasSchemaChanges {
 		log.Debug(ctx, "Running ANALYZE after schema changes")

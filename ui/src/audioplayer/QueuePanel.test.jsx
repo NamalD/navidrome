@@ -146,6 +146,27 @@ describe('<QueuePanel />', () => {
     expect(smartOrderQueue).toHaveBeenCalledTimes(1)
   })
 
+  it('offers a Rate button on songs the DJ mixed into, without playing the row', () => {
+    const onPlayTrackAt = vi.fn()
+    renderQueue({
+      queue: sampleQueue,
+      activeIndex: 1,
+      onPlayTrackAt,
+      djStatus: {
+        active: true,
+        feedbackFor: () => null,
+        rateMix: vi.fn(),
+        commentMix: vi.fn(),
+      },
+    })
+    // Only the playing song has a song before it; the first song wasn't mixed into.
+    const buttons = screen.getAllByTestId('dj-feedback-open')
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0])
+    expect(onPlayTrackAt).not.toHaveBeenCalled()
+    expect(screen.getByTestId('dj-feedback-popover')).toBeInTheDocument()
+  })
+
   it('shows empty state when queue has no items', () => {
     renderQueue({ queue: [], labels: { empty: 'Queue is empty' } })
     expect(screen.getByText('Queue is empty')).toBeInTheDocument()

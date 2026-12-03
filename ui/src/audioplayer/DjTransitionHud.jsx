@@ -5,6 +5,8 @@ import { RiDiscLine, RiMusic2Line } from 'react-icons/ri'
 import { formatTransitionSummary, getDjMixProgress } from './djTransitionUtils'
 import DjMoodEditor from './DjMoodEditor'
 import DjWalkPicker from './DjWalkPicker'
+import DjFeedback from './DjFeedback'
+import { pairToRate } from './dj/feedback'
 
 const useStyles = makeStyles(
   (theme) => {
@@ -183,6 +185,15 @@ const DjTransitionHud = ({
   const showCountdown =
     !isMixing && startsIn !== null && startsIn > 0 && startsIn <= 20
   const isWarning = status === 'unanalysed' || status === 'unsupported'
+  const feedbackPair = djStatus.active
+    ? pairToRate({
+        current: currentItem,
+        nextItem,
+        prevItem: djStatus.prevItem,
+        isMixing,
+      })
+    : null
+  const itemTitle = (item) => item?.song?.title || item?.name || ''
 
   let message = 'Auto-mix ready'
   if (status === 'unsupported') {
@@ -303,6 +314,18 @@ const DjTransitionHud = ({
         <span className={classes.badge} data-testid="dj-current-bpm">
           {currentBpm} BPM
         </span>
+      )}
+
+      {feedbackPair && djStatus.rateMix && (
+        <DjFeedback
+          pair={feedbackPair}
+          feedbackFor={djStatus.feedbackFor}
+          rateMix={djStatus.rateMix}
+          commentMix={djStatus.commentMix}
+          variant={isMixing ? 'inline' : 'compact'}
+          fromTitle={itemTitle(isMixing ? currentItem : djStatus.prevItem)}
+          toTitle={itemTitle(isMixing ? nextItem : currentItem)}
+        />
       )}
 
       {!isMixing && currentItem?.trackId && djStatus?.moodForTrack && (

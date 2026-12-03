@@ -114,6 +114,10 @@ func (s *SQLStore) DJAnalysis(ctx context.Context) model.DJAnalysisRepository {
 	return NewDJAnalysisRepository(ctx, s.getDBXBuilder())
 }
 
+func (s *SQLStore) DJFeedback(ctx context.Context) model.DJFeedbackRepository {
+	return NewDJFeedbackRepository(ctx, s.getDBXBuilder())
+}
+
 func (s *SQLStore) Resource(ctx context.Context, m any) model.ResourceRepository {
 	switch m.(type) {
 	case model.User:

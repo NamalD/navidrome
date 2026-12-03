@@ -17,6 +17,7 @@ import { SongUnanalysedBadge } from '../common/DjAnalysisBadge'
 import { SongContextMenu } from '../common/SongContextMenu'
 import { usePositionContextMenu } from '../common/SongRowMenuContext'
 import { formatTransitionSummary } from './djTransitionUtils'
+import DjFeedback from './DjFeedback'
 import DjMoodEditor from './DjMoodEditor'
 import EqualizerBars from './EqualizerBars'
 
@@ -225,6 +226,9 @@ const useStyles = makeStyles(
         color: '#fff',
         opacity: 0,
         transition: 'opacity 140ms ease',
+      },
+      feedbackBtn: {
+        alignSelf: 'flex-start',
       },
       meta: {
         flex: 1,
@@ -602,6 +606,32 @@ const QueuePanel = ({
                         DJ · {djTransitionBadge}
                       </span>
                     )}
+                    {djStatus?.active &&
+                      djStatus?.rateMix &&
+                      activeIndex >= 0 &&
+                      index > 0 &&
+                      index <= activeIndex &&
+                      prevItem?.trackId &&
+                      !prevItem.isRadio &&
+                      item.trackId &&
+                      !item.isRadio && (
+                        <DjFeedback
+                          variant="compact"
+                          className={classes.feedbackBtn}
+                          pair={{
+                            fromId: prevItem.trackId,
+                            toId: item.trackId,
+                            during: 'after',
+                          }}
+                          feedbackFor={djStatus.feedbackFor}
+                          rateMix={djStatus.rateMix}
+                          commentMix={djStatus.commentMix}
+                          fromTitle={
+                            prevItem.song?.title || prevItem.name || ''
+                          }
+                          toTitle={title}
+                        />
+                      )}
                     {djStatus?.active &&
                       item.trackId &&
                       djStatus?.moodForTrack && (

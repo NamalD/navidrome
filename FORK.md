@@ -150,6 +150,19 @@ Firefox, beats and bars land within 5 ms. A blend whose beats can't be locked (n
 tracker hears in 3:2) becomes an echo-out instead. The analysis's BPM (`fit_grid`) is the same kind of grid; before
 2026-11-28 it counted beat intervals and ran over 1% fast on 171 songs, and `djanalysis regrid` refitted them.
 
+The listener rates DJ decisions with thumbs up/down, separately on the song the DJ picked and on the transition into
+it: in the DJ overlay (thumbs inline during a mix, a "Rate" button after it) and on played songs in the queue panel.
+A thumb saves at once and opens a box for an optional comment and quick tags. `POST /api/dj/feedback` stores the
+rating in the `dj_feedback` table (created at startup, one row per rating, per user) with a JSON snapshot: both songs'
+features from their analyses (`core/djmix/features.go`: BPM, Camelot key, energy, mood, vocal ratios and cadence) and
+how they relate, plus what the player knew (the plan, the mixer's mix report with warp lock telemetry, the mood walk,
+whether it was rated during the mix). `PUT /api/dj/feedback/{id}` changes the thumb, comment and tags;
+`GET /api/dj/feedback` downloads the user's ratings as JSON Lines (`dj-feedback.jsonl`), oldest first. Rows don't
+reference `media_file`, so they stay when songs leave the library. Thumb states shown in the player last for the
+browser session; the stored ratings don't change when it ends. Code: `db/dj_feedback.go`,
+`persistence/dj_feedback_repository.go`, `server/nativeapi/dj_feedback.go`, `ui/src/audioplayer/DjFeedback.jsx`,
+`ui/src/audioplayer/dj/feedback.js`.
+
 ## Taking a new upstream release
 
 ```sh

@@ -32,6 +32,7 @@ type MockDataStore struct {
 	MockedArtworkQueue   model.ArtworkQueueRepository
 	MockedFetchedLyrics  model.FetchedLyricsRepository
 	MockedDJAnalysis     model.DJAnalysisRepository
+	MockedDJFeedback     model.DJFeedbackRepository
 	scrobbleBufferMu     sync.Mutex
 	repoMu               sync.Mutex
 
@@ -347,6 +348,19 @@ func (db *MockDataStore) DJAnalysis(ctx context.Context) model.DJAnalysisReposit
 	}
 	db.MockedDJAnalysis = &MockDJAnalysisRepo{Data: map[string]model.DJAnalysis{}}
 	return db.MockedDJAnalysis
+}
+
+func (db *MockDataStore) DJFeedback(ctx context.Context) model.DJFeedbackRepository {
+	db.repoMu.Lock()
+	defer db.repoMu.Unlock()
+	if db.MockedDJFeedback != nil {
+		return db.MockedDJFeedback
+	}
+	if db.RealDS != nil {
+		return db.RealDS.DJFeedback(ctx)
+	}
+	db.MockedDJFeedback = &MockDJFeedbackRepo{}
+	return db.MockedDJFeedback
 }
 
 func (db *MockDataStore) WithTx(block func(tx model.DataStore) error, label ...string) error {

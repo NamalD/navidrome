@@ -23,6 +23,7 @@ import { addTracks, setDjMode, setTrack, syncQueue } from '../../actions'
 import { processSongsForPlayback } from '../../common/playbackActions'
 import { fetchContinuation } from '../useEndlessPlay'
 import { getEffectiveMood } from '../djMoodUtils'
+import { feedbackKey, postFeedback, putFeedback } from './feedback'
 import {
   DEFAULT_LOOKAHEAD,
   MAX_LOOKAHEAD,
@@ -252,6 +253,11 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   const [plansVersion, setPlansVersion] = useState(0)
   const [moodVersion, setMoodVersion] = useState(0)
   const [sequencing, setSequencing] = useState(false)
+  // The mixer's last mix_start/mix_fallback report per song pair (planKey), kept to go with a rating of it.
+  const mixEvents = useRef(new Map())
+  // The listener's ratings this session, by feedbackKey: { id, rating, comment, tags, pending, error }.
+  const feedback = useRef(new Map())
+  const [feedbackVersion, setFeedbackVersion] = useState(0)
   const mounted = useRef(true)
   useEffect(
     () => () => {
@@ -292,6 +298,16 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
   useEffect(() => {
     if (!active) return undefined
     const reportMixEvent = (event) => {
+      if (
+        event?.fromId &&
+        event?.toId &&
+        (event.kind === 'mix_start' || event.kind === 'mix_fallback')
+      ) {
+        mixEvents.current.set(planKey(event.fromId, event.toId), event)
+        if (mixEvents.current.size > 64) {
+          mixEvents.current.delete(mixEvents.current.keys().next().value)
+        }
+      }
       httpClient(`${REST_URL}/dj/log`, {
         method: 'POST',
         body: JSON.stringify(event),
@@ -631,6 +647,8 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     (i) => i.uuid === current?.uuid,
   )
   const walkStep = walkProgress(walk, currentIndex)
+  const prevItem =
+    currentIndex > 0 ? playerState.queue[currentIndex - 1] || null : null
 
   // A walk ends when DJ mode turns off or the queue no longer holds its starting song where it began (a new
   // queue was played, or songs before it were removed).
@@ -665,6 +683,106 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
     setMoodVersion((v) => v + 1)
     return updated
   }, [])
+
+  const feedbackFor = useCallback(
+    (fromId, toId, target) => {
+      if (!fromId || !toId || feedbackVersion < 0) return null
+      return feedback.current.get(feedbackKey(fromId, toId, target)) || null
+    },
+    [feedbackVersion],
+  )
+
+  const storeFeedback = useCallback((key, entry) => {
+    feedback.current.set(key, entry)
+    if (mounted.current) setFeedbackVersion((v) => v + 1)
+  }, [])
+
+  // Thumbs up (rating 1) or down (-1) on the DJ's song choice (target 'song') or on the transition
+  // ('transition') from fromId into toId. The first rating of a pair is stored with what the player knew:
+  // the plan, the mixer's report of the mix, the mood walk, and whether it was rated during the mix; later
+  // ones change that stored rating. Resolves to the rating's entry ({ id, rating, comment, tags }), with
+  // `error: true` when it couldn't be saved.
+  const rateMix = useCallback(
+    async ({ fromId, toId, target, rating, during = 'after' }) => {
+      const key = feedbackKey(fromId, toId, target)
+      const prev = feedback.current.get(key)
+      if (prev?.pending) return prev
+      if (prev?.id && prev.rating === rating) return prev
+      storeFeedback(key, {
+        comment: '',
+        tags: [],
+        ...prev,
+        rating,
+        pending: true,
+        error: false,
+      })
+      let saved
+      if (prev?.id) {
+        saved = await putFeedback(prev.id, {
+          rating,
+          comment: prev.comment,
+          // Quick tags belong to a thumb direction; flipping the thumb drops them.
+          tags: prev.rating === rating ? prev.tags : [],
+        })
+      } else {
+        const pair = planKey(fromId, toId)
+        const plan = plans.current.get(pair)
+        const w = walkRef.current
+        saved = await postFeedback({
+          fromId,
+          toId,
+          target,
+          rating,
+          client: {
+            ratedDuring: during,
+            plan: plan
+              ? { transition: plan.transition, score: plan.score }
+              : null,
+            mix: mixEvents.current.get(pair) || null,
+            walk: w ? { preset: w.preset, length: w.length } : null,
+          },
+        })
+      }
+      const entry = saved
+        ? {
+            id: saved.id,
+            rating: saved.rating,
+            comment: saved.comment || '',
+            tags: saved.tags || [],
+          }
+        : { comment: '', tags: [], ...prev, error: true, pending: false }
+      storeFeedback(key, entry)
+      return entry
+    },
+    [storeFeedback],
+  )
+
+  // Saves a comment and quick tags on a rating made with rateMix. Resolves to the entry, with `error: true`
+  // when it couldn't be saved (or there is no stored rating yet).
+  const commentMix = useCallback(
+    async ({ fromId, toId, target, comment = '', tags = [] }) => {
+      const key = feedbackKey(fromId, toId, target)
+      const prev = feedback.current.get(key)
+      if (!prev?.id) return { ...prev, error: true }
+      storeFeedback(key, { ...prev, comment, tags, pending: true })
+      const saved = await putFeedback(prev.id, {
+        rating: prev.rating,
+        comment,
+        tags,
+      })
+      const entry = saved
+        ? {
+            id: saved.id,
+            rating: saved.rating,
+            comment: saved.comment || '',
+            tags: saved.tags || [],
+          }
+        : { ...prev, error: true, pending: false }
+      storeFeedback(key, entry)
+      return entry
+    },
+    [storeFeedback],
+  )
 
   const activePlanKey = currentId && nextId ? planKey(currentId, nextId) : null
   const planKnown = Boolean(
@@ -706,6 +824,7 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       active,
       status,
       nextItem: next,
+      prevItem,
       transition,
       currentBpm,
       sequencing,
@@ -717,12 +836,16 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       walkStep,
       chooseWalk,
       canWalk: Boolean(active && currentAnalysed),
+      feedbackFor,
+      rateMix,
+      commentMix,
     }),
     [
       enabled,
       active,
       status,
       next,
+      prevItem,
       transition,
       currentBpm,
       sequencing,
@@ -734,6 +857,9 @@ export const useDjPlayback = ({ audioInstance, playerState, enabled }) => {
       walkStep,
       chooseWalk,
       currentAnalysed,
+      feedbackFor,
+      rateMix,
+      commentMix,
     ],
   )
 }

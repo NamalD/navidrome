@@ -87,6 +87,7 @@ func (api *Router) addDJAnalysisRoute(r chi.Router) {
 	r.Post("/dj/sequence", api.postDJSequence)
 	r.Get("/dj/stems/{id}/{part}", api.getDJStem)
 	r.Post("/dj/log", api.postDJLog)
+	api.addDJFeedbackRoute(r)
 }
 
 func (api *Router) getDJNext(w http.ResponseWriter, r *http.Request) {

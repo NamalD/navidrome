@@ -44,6 +44,7 @@ type DataStore interface {
 	ArtworkQueue(ctx context.Context) ArtworkQueueRepository
 	FetchedLyrics(ctx context.Context) FetchedLyricsRepository
 	DJAnalysis(ctx context.Context) DJAnalysisRepository
+	DJFeedback(ctx context.Context) DJFeedbackRepository
 
 	Resource(ctx context.Context, model any) ResourceRepository
 
