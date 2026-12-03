@@ -163,11 +163,13 @@ on input added in several pieces (backlog #15). Songs without an analysis still 
 with no mix.
 
 A blend is locked onto the beats in the browser (`warp.js`), since the plan's single detected downbeats are a frame
-(20 ms) off and beat_this sits on the off-beat in some drumless intros. Each song gets a straight beat grid through
-its beats around the blend, by the phase most beats agree on, and its bars from most downbeats; the next song plays
-at the rate that matches the grids, from a bar start onto a bar start. Measured from recordings in Chrome and
-Firefox, beats and bars land within 5 ms. A blend whose beats can't be locked (no steady grid, or a stretch the
-tracker hears in 3:2) becomes an echo-out instead. The analysis's BPM (`fit_grid`) is the same kind of grid; before
+(20 ms) off. Each song gets a straight beat grid through its beats around the blend, by the phase most beats agree
+on, and its bars from most downbeats; the next song plays at the rate that matches the grids, from a bar start onto
+a bar start. Measured from recordings in Chrome and Firefox, beats and bars land within 5 ms. A blend whose beats
+can't be locked (no steady grid, a stretch the tracker hears in 3:2, or a transition point more than a quarter beat
+off its song's grid) becomes an echo-out instead. The last case is an intro or break tracked half a beat from the
+rest of the song; the lock used to move the song onto the later grid, and both such mixes rated on 2026-12-03 were
+"clashed" (in Everything In Its Right Place the audio's accents really do switch halves of the beat after ~10 s). The analysis's BPM (`fit_grid`) is the same kind of grid; before
 2026-11-28 it counted beat intervals and ran over 1% fast on 171 songs, and `djanalysis regrid` refitted them.
 
 The listener rates DJ decisions with thumbs up/down, separately on the song the DJ picked and on the transition into

@@ -107,26 +107,40 @@ describe('beatWarp', () => {
     expect(playAt(warp, b[4])).toBeCloseTo(T + 4, 6)
   })
 
-  it('starts on a true bar where the intro was tracked on the off-beat', () => {
+  it('declines when the intro sits half a beat off the rest of the song', () => {
+    // Everything In Its Right Place: for its first 11 s the tracked beats, downbeats and the audio's accents sit
+    // half a beat from where they sit afterwards. Whichever grid the lock picks, part of the overlap would play
+    // off A's beat (rated "clashed"), so it echoes out instead.
     const a = grid(120, 200)
     const P = 0.5
-    const truth = grid(120, 120, 0.3) // B's real beats; bars start on every fourth from 0.3
-    // For its first 11 s (no drums yet), the tracker sat half a beat late, beats and downbeats alike.
-    const late = (x) => (x < 11 ? x + P / 2 : x)
-    const listed = truth.map(late)
-    const downbeats = truth.filter((_, i) => i % 4 === 0).map(late)
+    const later = grid(120, 120, 0.3) // B's beats from 11 s on; bars start on every fourth from 0.3
+    const intro = (x) => (x < 11 ? x + P / 2 : x)
+    const listed = later.map(intro)
+    const downbeats = later.filter((_, i) => i % 4 === 0).map(intro)
     const args = {
       ...setup(a, listed),
       inStart: downbeats[1], // a downbeat in the intro, as the planner would pick
       aDownbeats: a.filter((_, i) => i % 4 === 0),
       bDownbeats: downbeats,
     }
-    const warp = beatWarp(args)
-    expect(warp[0].rate).toBeCloseTo(1, 4)
-    // B starts on one of its real bar starts, not the listed one half a beat out.
-    const bar = (warp[0].input - 0.3) / (4 * P)
-    expect(Math.abs(bar - Math.round(bar))).toBeLessThan(0.002)
-    expect(Math.abs(warp.lock.b.moved)).toBeLessThanOrEqual(2 * P + 0.01)
+    expect(beatWarp(args)).toBeNull()
+    // Planned from a downbeat after the intro, on the grid, it locks.
+    expect(beatWarp({ ...args, inStart: downbeats[8] })).not.toBeNull()
+  })
+
+  it('declines when the planned point on A is half a beat off its grid', () => {
+    const P = 0.5
+    const a = grid(120, 200).map((x) => (x > 28 && x < 36 ? x + P / 2 : x))
+    const b = grid(120, 200)
+    const args = setup(a, b)
+    expect(args.outStart).toBeCloseTo(32 + P / 2, 6) // A's beat 64, in its off-beat stretch
+    expect(beatWarp(args)).toBeNull()
+  })
+
+  it('still locks a planned point a little off the grid', () => {
+    const a = grid(120, 200)
+    const b = grid(120, 200, 0, (i) => (i === 0 ? 0.06 : 0)) // B's first beat tracked 60 ms (0.12 beat) late
+    expect(beatWarp(setup(a, b))).not.toBeNull()
   })
 
   it('declines when a transition point is not on a beat or tempos do not pair', () => {

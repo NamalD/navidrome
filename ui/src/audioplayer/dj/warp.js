@@ -3,8 +3,11 @@
 // - its rate comes from each song's overall BPM, a little off wherever the beat tracker hopped between half
 //   and double time;
 // - its start points are single detected downbeats, each up to a frame (20 ms) off;
-// - and in a quiet intro or break the tracker (beat_this) can sit on the off-beat until the drums come in,
-//   half a beat out, with its downbeats as wrong.
+// - and in an intro or break the tracked beats (beat_this) can sit half a beat from where they sit in the rest
+//   of the song. Sometimes the tracker is wrong; sometimes the song really does accent the other half of the
+//   beat there (Everything In Its Right Place for its first 10 s). Either way no one grid holds through the
+//   overlap, so a transition point more than MAX_PHASE off its song's grid declines the lock (the player then
+//   echoes out instead). Two such locks were rated "clashed" before this check.
 //
 // A programmed song keeps one tempo for a minute or more, so for each song a straight grid is fitted through
 // the beats around the blend, by the phase most of them agree on; beats off it (strays, a stretch on the
@@ -17,6 +20,7 @@
 
 const SNAP = 0.2 // of a beat: how far off the grid a detected beat may be and still count
 const MAX_SNAP = 0.08 // seconds a transition point may be from a detected beat
+const MAX_PHASE = 0.25 // of a beat: how far a transition point may be from its song's fitted grid
 const MAX_BEND = 0.08 // how far the locked rate may stray from the planned rate
 const MAX_RMS = 0.045 // seconds: beats scattered more than this around the grid aren't steady enough to lock
 const BEFORE_BEATS = 32 // beats of the playing song before the blend that count towards its grid
@@ -201,6 +205,12 @@ export const beatWarp = ({
   const ga = fitGrid(aBeats, aFrom, aTo)
   const gb = fitGrid(bBeats, bFrom, bTo)
   if (!ga || !gb) return null
+  if (
+    offGrid(ga, outStart) > MAX_PHASE * ga.period ||
+    offGrid(gb, inStart) > MAX_PHASE * gb.period
+  ) {
+    return null
+  }
 
   // Beat periods as heard; B's may be half or double A's (the analysis heard one song in half time).
   const heardA = ga.period / rateA
