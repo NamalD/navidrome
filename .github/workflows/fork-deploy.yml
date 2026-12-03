@@ -63,6 +63,9 @@ jobs:
         # Only the pure helpers: the audio models need a GPU desktop.
         working-directory: contrib/djanalysis
         run: |
+          # The stem extractor encodes FLAC with ffmpeg, as on the desktop; the runner image doesn't ship it.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
           python3 -m venv /tmp/djanalysis-venv
           /tmp/djanalysis-venv/bin/pip install --quiet numpy pytest soundfile
           /tmp/djanalysis-venv/bin/python -m pytest -q
