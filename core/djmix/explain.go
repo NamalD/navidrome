@@ -241,12 +241,7 @@ func (e *Explanation) baseFactors(a, b *Analysis, req Request, similarity, tempo
 	e.weighted("sound", soundLabel(similarity), similarity, 0.45)
 	e.weighted("tempo", tempoLabel(a, b), tempo, 0.30)
 	e.weighted("key", keyText, key, 0.25)
-	e.adjust("vocalClash", "Vocals overlap in the mix", -vocalPenalty)
-	if flowAdj > 0 {
-		e.adjust("vocalFlow", "Vocal rhythms line up", flowAdj)
-	} else {
-		e.adjust("vocalFlow", "Vocal rhythms don't line up", flowAdj)
-	}
+	e.vocalFactors(vocalPenalty, flowAdj)
 }
 
 // similarityFactors adds the similarity part of b's score after a (weight of the total): the sound's rank, and,
@@ -290,6 +285,25 @@ func (e *Explanation) valenceJump(penalty float64, ref, b *Analysis) {
 	}
 	e.adjust("valenceJump", fmt.Sprintf("Lyrics swing far between sad and happy: valence %+.2f (%s) → %+.2f (%s)",
 		ref.LyricsMood.Valence, titleOf(ref, "the song before"), b.LyricsMood.Valence, titleOf(b, "this song")), -penalty)
+}
+
+// arousalJump adds the upward lyric arousal guard's penalty (arousalJumpPenalty) for b after ref, if any.
+func (e *Explanation) arousalJump(penalty float64, ref, b *Analysis) {
+	if penalty <= 0 || ref == nil || !b.hasLyricsMood() {
+		return
+	}
+	e.adjust("arousalJump", fmt.Sprintf("Lyrics jump sharply in intensity: arousal %+.2f (%s) → %+.2f (%s)",
+		ref.LyricsMood.Arousal, titleOf(ref, "the song before"), b.LyricsMood.Arousal, titleOf(b, "this song")), -penalty)
+}
+
+// vocalFactors adds vocal clash and vocal flow adjustments to an explanation.
+func (e *Explanation) vocalFactors(vocalPenalty, flowAdj float64) {
+	e.adjust("vocalClash", "Vocals overlap in the mix", -vocalPenalty)
+	if flowAdj > 0 {
+		e.adjust("vocalFlow", "Vocal rhythms line up", flowAdj)
+	} else {
+		e.adjust("vocalFlow", "Vocal rhythms don't line up", flowAdj)
+	}
 }
 
 // adjustments are the session-level adjustments Rank and PlanSet add on top of a song's score.

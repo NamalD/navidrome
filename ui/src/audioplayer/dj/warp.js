@@ -21,8 +21,8 @@
 const SNAP = 0.2 // of a beat: how far off the grid a detected beat may be and still count
 const MAX_SNAP = 0.08 // seconds a transition point may be from a detected beat
 const MAX_PHASE = 0.25 // of a beat: how far a transition point may be from its song's fitted grid
-const MAX_BEND = 0.08 // how far the locked rate may stray from the planned rate
-const MAX_RMS = 0.045 // seconds: beats scattered more than this around the grid aren't steady enough to lock
+const MAX_BEND = 0.035 // how far the locked rate may stray from the planned rate
+const MAX_RMS = 0.032 // seconds: beats scattered more than this around the grid aren't steady enough to lock
 const BEFORE_BEATS = 32 // beats of the playing song before the blend that count towards its grid
 const AFTER_BEATS = 64 // beats of the next song after the blend that count towards its grid
 const ANCHORS = 16 // beats tried as the grid's starting point
@@ -231,9 +231,10 @@ export const beatWarp = ({
   // Sub-frame overshoots (-MAX_SNAP <= beat < 0) stay anchored at 0 s with exact phase offset below.
   if (beatB < -MAX_SNAP) beatB += bpb * gb.period
   if (beatA < -MAX_SNAP) beatA += bpb * ga.period
-  // Reject huge unanchored jumps (> half a bar) so broken/mismatched bar grids never silently desync a blend.
-  const maxBarShiftA = 0.55 * bpb * ga.period
-  const maxBarShiftB = 0.55 * bpb * gb.period
+  // Reject bar-phase snaps larger than ~half a beat so a shifted bar phase across a mid-song tempo switch
+  // (e.g. an -843 ms 2-beat jump) never silently desyncs a blend.
+  const maxBarShiftA = 0.45 * ga.period
+  const maxBarShiftB = 0.45 * gb.period
   if (
     Math.abs(beatA - outStart) > maxBarShiftA ||
     Math.abs(beatB - inStart) > maxBarShiftB

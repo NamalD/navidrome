@@ -306,7 +306,8 @@ func (a *Analysis) barBeatCounts34() (int, int) {
 }
 
 // localBeatSteady reports whether the detected beats around [fromSec, toSec] hold the song's canonical tempo
-// (allowing half/double time) rather than drifting into a 3:2 or broken beat-tracker stretch.
+// (allowing half/double time) rather than drifting into a 3:2 or broken beat-tracker stretch, or switching
+// tempo midway through the window (e.g. a beat switch in the second half of a blend).
 func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 	if a.BPM <= 0 || len(a.Beats) < 8 {
 		return true
@@ -331,16 +332,35 @@ func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 	if len(gaps) < 6 {
 		return true
 	}
-	sort.Float64s(gaps)
-	med := gaps[len(gaps)/2]
-	bestOff := math.Inf(1)
-	for _, mult := range []float64{0.5, 1.0, 2.0} {
-		off := math.Abs(med/(expected*mult) - 1.0)
-		if off < bestOff {
-			bestOff = off
+	steadySlice := func(s []float64) (float64, bool) {
+		cp := append([]float64(nil), s...)
+		sort.Float64s(cp)
+		med := cp[len(cp)/2]
+		bestOff := math.Inf(1)
+		bestMult := 1.0
+		for _, mult := range []float64{0.5, 1.0, 2.0} {
+			off := math.Abs(med/(expected*mult) - 1.0)
+			if off < bestOff {
+				bestOff = off
+				bestMult = mult
+			}
+		}
+		return bestMult, bestOff <= 0.045
+	}
+	if _, ok := steadySlice(gaps); !ok {
+		return false
+	}
+	// When the window spans enough beats, verify both halves hold the tempo so a mid-blend tempo switch
+	// (like a sudden beat switch) is not hidden by the overall median.
+	if len(gaps) >= 12 {
+		mid := len(gaps) / 2
+		m1, ok1 := steadySlice(gaps[:mid])
+		m2, ok2 := steadySlice(gaps[mid:])
+		if !ok1 || !ok2 || m1 != m2 {
+			return false
 		}
 	}
-	return bestOff <= 0.045
+	return true
 }
 
 // canonicalOutEnd returns the recorded song time for the end of a `bars`-bar transition starting at `outBar`.
@@ -379,7 +399,8 @@ func (a *Analysis) canonicalOutEnd(outBar, bars, bpb int) float64 {
 	return best
 }
 
-// trackEnergy returns a 0..1 perceived energy estimate derived from bar_energy_db (low/full bands) and tempo.
+// trackEnergy returns a 0..1 perceived energy estimate derived from bar_energy_db (low/full bands),
+// integrated loudness, tempo, and (when available) Essentia audio mood intensity (aggressive/party/relaxed).
 // Returns 0.5 when no per-bar energy data is available.
 func (a *Analysis) trackEnergy() float64 {
 	if a.Beatless {
@@ -399,13 +420,22 @@ func (a *Analysis) trackEnergy() float64 {
 	// Low vs high FFT band ratio cancels FFT window length N and measures bass drive (~5 dB airy to +35 dB bass-heavy).
 	lowNorm := clamp01((medLow - medHigh - 5.0) / 30.0)
 	bpmNorm := tempoEnergy(a.BPM)
+	var base float64
 	if a.LoudnessLUFS != nil {
 		// Mastered integrated loudness (-20 LUFS delicate ballad -> -6 LUFS aggressive club track) captures
 		// production compression and intensity that survives trim leveling.
 		lufsNorm := clamp01((*a.LoudnessLUFS + 20.0) / 14.0)
-		return clamp01(0.35*fullNorm + 0.25*lufsNorm + 0.25*lowNorm + 0.15*bpmNorm)
+		base = clamp01(0.35*fullNorm + 0.25*lufsNorm + 0.25*lowNorm + 0.15*bpmNorm)
+	} else {
+		base = clamp01(0.50*fullNorm + 0.25*lowNorm + 0.25*bpmNorm)
 	}
-	return clamp01(0.50*fullNorm + 0.25*lowNorm + 0.25*bpmNorm)
+	if m := a.effectiveMood(); m != nil {
+		// Audio mood intensity separates loud mellow tracks from aggressive/high-energy club tracks even when
+		// mastered loudness and octave-folded BPM look close.
+		moodIntensity := clamp01(0.40*m.Aggressive + 0.35*m.Party + 0.25*(1.0-m.Relaxed))
+		return clamp01(0.75*base + 0.25*moodIntensity)
+	}
+	return base
 }
 
 func tempoEnergy(bpm float64) float64 {

@@ -19,11 +19,12 @@ type DJFeedback struct {
 	ToID      string          `json:"toId"`
 	Target    string          `json:"target"` // DJFeedbackTargetSong or DJFeedbackTargetTransition
 	Rating    int             `json:"rating"` // 1 thumbs up, -1 thumbs down
-	Comment   string          `json:"comment"`
-	Tags      []string        `json:"tags"`
-	Context   json.RawMessage `json:"context"` // snapshot of both songs' analysis and the plan when rated
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
+	Comment    string          `json:"comment"`
+	Tags       []string        `json:"tags"`
+	Context    json.RawMessage `json:"context"`              // snapshot of both songs' analysis and the plan when rated
+	AppVersion string          `json:"appVersion,omitempty"` // server build version (tag + git sha) when rated
+	CreatedAt  time.Time       `json:"createdAt"`
+	UpdatedAt  time.Time       `json:"updatedAt"`
 }
 
 // DJFeedbackRepository stores DJFeedback. Every call acts for the user in its context: Add stores the row as

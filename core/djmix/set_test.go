@@ -623,4 +623,91 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		Expect(pClash.Score.VocalFlow).To(BeNumerically("<", 0.30))
 		Expect(pMatch.Score.Total).To(BeNumerically(">", pClash.Score.Total+0.08))
 	})
+
+	It("avoids hard-cutting into drumless vocal intros and detects moderate vocal overlap", func() {
+		a := songWithEnergy("GrimeOut", 140, 80, cMajor, 0, 62, -3.5)
+		a.BarVocalRatio = make([]float64, 80)
+		for i := range 80 {
+			a.BarVocalRatio[i] = 0.32
+		}
+		b := songWithEnergy("AcapellaIntro", 140, 80, cMajor, 0, 60, -4.2)
+		b.BarVocalRatio = make([]float64, 80)
+		for i := range 8 {
+			b.BarEnergy[i] = [4]float64{-2, 20, 17, -16}
+			b.BarVocalRatio[i] = 1.0
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Reverb))
+
+		// Moderate competing vocals (0.30..0.42 in both tracks) register non-zero clash and shorten a 16-bar blend.
+		v1 := songWithEnergy("FolkA", 135, 96, cMajor, 0, 52, -10)
+		v2 := songWithEnergy("FolkB", 135, 96, cMajor, 0, 54, -10)
+		v1.BarVocalRatio, v2.BarVocalRatio = make([]float64, 96), make([]float64, 96)
+		for i := range 96 {
+			v1.BarVocalRatio[i] = 0.34
+			v2.BarVocalRatio[i] = 0.38
+		}
+		Expect(windowVocalClash(v1, v2, 64, 0, 16)).To(BeNumerically(">", 0.10))
+		p2, err := PlanTo(map[string]*Analysis{"a": v1, "b": v2}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p2.Transition.Bars).To(BeNumerically("<", 16))
+	})
+
+	It("applies vocal clash penalties in PlanSet, catches upward 2x/arousal spikes, and exits late in long final sections", func() {
+		// Mood-aware energy + upward 2x intensity + lyric arousal guard catch calm 70 BPM -> aggressive 140 BPM jumps.
+		cur := songWithEnergy("Melancholic70", 70, 64, cMajor, 0, 40, -11)
+		cur.Mood = &Mood{Sad: 0.15, Happy: 0.30, Relaxed: 0.60, Aggressive: 0.18, Party: 0.60, Danceable: 0.85}
+		cur.LyricsMood = &LyricsMood{Valence: 0.5, Arousal: 0.3, Embedding: []float64{1, 0}}
+
+		banger := songWithEnergy("Dubstep140", 140, 64, cMajor, 0, 40, -10)
+		banger.Mood = &Mood{Sad: 0.10, Happy: 0.30, Relaxed: 0.35, Aggressive: 0.45, Party: 0.87, Danceable: 0.92}
+		banger.LyricsMood = &LyricsMood{Valence: 0.6, Arousal: 0.7, Embedding: []float64{1, 0}}
+
+		Expect(banger.trackEnergy()).To(BeNumerically(">", cur.trackEnergy()))
+		Expect(moodWhiplashPenalty(map[string]*Analysis{"a": cur, "b": banger}, "a", nil, banger)).To(BeNumerically(">=", 0.18))
+		Expect(arousalJumpPenalty(map[string]*Analysis{"a": cur, "b": banger}, "a", nil, banger)).To(BeNumerically(">", 0.0))
+
+		// Downward cooling-off arousal drops are not penalised.
+		Expect(arousalJumpPenalty(map[string]*Analysis{"a": banger, "b": cur}, "a", nil, cur)).To(Equal(0.0))
+
+		// PlanSet prefers a clean instrumental intro over a clashing vocal intro when everything else is equal.
+		lib := map[string]*Analysis{
+			"cur":   songWithEnergy("Cur", 124, 64, cMajor, 0, 50, -9),
+			"clean": songWithEnergy("Clean", 124, 64, cMajor, 0, 50, -9),
+			"clash": songWithEnergy("Clash", 124, 64, cMajor, 0, 50, -9),
+		}
+		lib["cur"].BarVocalRatio = make([]float64, 64)
+		lib["clean"].BarVocalRatio = make([]float64, 64)
+		lib["clash"].BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			lib["cur"].BarVocalRatio[i] = 0.7
+			lib["clash"].BarVocalRatio[i] = 0.7
+		}
+		set, err := PlanSet(lib, SetRequest{Current: "cur", Count: 1, Explain: true}, rand.New(rand.NewPCG(1, 1)), nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(set.Tracks[0].SongID).To(Equal("clean"))
+
+		// Long final section without a phrase boundary past 72% synthesizes late 8-bar exit candidates.
+		longEnd := songWithEnergy("LongEnd", 135, 120, cMajor, 0, 50, -10)
+		longEnd.Phrases = []int{0, 8, 72}
+		nxt := songWithEnergy("Next", 135, 80, cMajor, 0, 50, -10)
+		p, err := PlanTo(map[string]*Analysis{"a": longEnd, "b": nxt}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.OutStart / longEnd.Duration).To(BeNumerically(">=", 0.75))
+
+		// localBeatSteady rejects a blend window that switches tempo midway through.
+		beatSwitch := songWithEnergy("BeatSwitch", 140, 80, cMajor, 0, 50, -9)
+		beatSwitch.Beats = beatSwitch.Beats[:0]
+		t := 0.5
+		for i := range 160 {
+			beatSwitch.Beats = append(beatSwitch.Beats, t)
+			if i < 100 {
+				t += 60.0 / 140.0
+			} else {
+				t += 60.0 / 120.0
+			}
+		}
+		Expect(beatSwitch.localBeatSteady(beatSwitch.Beats[80], beatSwitch.Beats[120])).To(BeFalse())
+	})
 })

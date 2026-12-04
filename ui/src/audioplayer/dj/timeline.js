@@ -370,10 +370,11 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
   }
 
   if (tr.type === 'echo') {
-    // The last beat before the cut feeds a warm band-passed echo; A cuts on the downbeat and B enters 2 beats
-    // later while the echo tail decays smoothly over B's opening groove (zero empty-bar dead air).
+    // The last beat before the cut feeds a warm band-passed echo; A fades dry smoothly over half a beat into the
+    // echo tail while B enters 2 beats later with a gentle ramp so the handover never feels abruptly chopped.
     const beat = (tr.echoBeat || 0.5) / rateA
     const startAt = T + Math.min(D / 2, 2 * beat)
+    const dryFade = Math.min(0.25, beat * 0.5)
     return {
       type: 'echo',
       outStart: tr.outStart,
@@ -382,7 +383,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
       a: {
         fader: [
           [T, 1],
-          [T + 0.04, 0],
+          [round(T + dryFade), 0],
         ],
         bass: [[T, 0]],
         send: [
@@ -404,7 +405,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         startAt,
         fader: [
           [startAt, 0],
-          [startAt + 0.04, 1],
+          [round(startAt + dryFade), 1],
         ],
         bass: [[startAt, 0]],
       },

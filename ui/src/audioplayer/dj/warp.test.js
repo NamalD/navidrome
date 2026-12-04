@@ -143,6 +143,23 @@ describe('beatWarp', () => {
     expect(beatWarp(setup(a, b))).not.toBeNull()
   })
 
+  it('declines when bar alignment would snap across a beat or rate bends far from the plan', () => {
+    const a = grid(140, 200)
+    const b = grid(140, 200)
+    // A's downbeats sit two beats off outStart (e.g. shifted bar phase across a mid-song tempo switch):
+    // snapping by 2 beats (~857 ms) would desync the phrase.
+    const shiftedDownbeatsA = a.filter((_, i) => i % 4 === 2)
+    expect(
+      beatWarp({
+        ...setup(a, b),
+        aDownbeats: shiftedDownbeatsA,
+        bDownbeats: b.filter((_, i) => i % 4 === 0),
+      }),
+    ).toBeNull()
+    // Fitted rate deviates > 3.5% from planned rate (e.g. DNA. straddling a beat switch).
+    expect(beatWarp(setup(a, grid(140, 200), { rateB: 1.07 }))).toBeNull()
+  })
+
   it('declines when a transition point is not on a beat or tempos do not pair', () => {
     const a = grid(120, 200)
     const b = grid(120, 200)

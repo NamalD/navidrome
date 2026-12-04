@@ -100,6 +100,10 @@ type Score struct {
 	Lyric      float64 `json:"lyric,omitempty"`     // rank of B's lyric mood among the candidates with one, 0..1
 	// ValenceJump is what the valence guard took off Total (0..0.25) for a big jump in lyric valence.
 	ValenceJump float64 `json:"valenceJump,omitempty"`
+	// ArousalJump is what the upward lyric arousal guard took off Total (0..0.18).
+	ArousalJump  float64 `json:"arousalJump,omitempty"`
+	vocalPenalty float64
+	flowAdj      float64
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -242,12 +246,14 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		divPen := diversityPenalty(lib, req.Current, req.History, req.Exclude, c.b)
 		whiplash, short := moodWhiplashPenalty(lib, req.Current, req.History, c.b), shortTrackPenalty(c.b)
 		vPen := valenceJumpPenalty(lib, req.Current, req.History, c.b)
+		aPen := arousalJumpPenalty(lib, req.Current, req.History, c.b)
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
-		p.Score.Novelty, p.Score.ValenceJump = novAdj, vPen
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen)
+		p.Score.Novelty, p.Score.ValenceJump, p.Score.ArousalJump = novAdj, vPen, aPen
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen - aPen)
 		p.Explain.splitSound(a, c.b, ref, rank, lyricRank[i], hasLyric[i])
 		p.Explain.adjustments(novAdj, divPen, whiplash, short)
 		p.Explain.valenceJump(vPen, ref, c.b)
+		p.Explain.arousalJump(aPen, ref, c.b)
 		plans[i] = p
 	}
 	sortPlans(plans)
@@ -322,11 +328,13 @@ func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float6
 		total = 0
 	}
 	sc := Score{
-		Similarity: similarity,
-		Tempo:      tempoScore,
-		Key:        keyScore,
-		Energy:     b.trackEnergy(),
-		Total:      total,
+		Similarity:   similarity,
+		Tempo:        tempoScore,
+		Key:          keyScore,
+		Energy:       b.trackEnergy(),
+		Total:        total,
+		vocalPenalty: vocalPenalty,
+		flowAdj:      flowAdj,
 	}
 
 	if hasFlow {
@@ -438,9 +446,11 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	}
 
 	outBar, clash, loopOut := chooseBlendWindow(a, b, bars, inBar, bpbA)
-	// If heavy vocal clash or marginal harmony + long overlap persists, try shortening to 8 or 4 bars.
-	if (clash > 0.30 || (keyScore < 0.55 && bars >= 16)) && bars > minBlendBars {
-		if shortBar, shortClash, shortLoop := chooseBlendWindow(a, b, bars/2, inBar, bpbA); shortClash+0.10 < clash || (keyScore < 0.55 && shortClash <= clash+0.05) {
+	// If vocal clash or marginal harmony + long overlap persists, try shortening to 8 or 4 bars.
+	if (clash > 0.14 || (bars >= 16 && clash > 0.08) || (keyScore < 0.55 && bars >= 16)) && bars > minBlendBars {
+		if shortBar, shortClash, shortLoop := chooseBlendWindow(a, b, bars/2, inBar, bpbA); shortClash+0.04 < clash ||
+			(bars >= 16 && clash > 0.08 && shortClash <= clash+0.02) ||
+			(keyScore < 0.55 && shortClash <= clash+0.05) {
 			bars /= 2
 			outBar, clash, loopOut = shortBar, shortClash, shortLoop
 		}
@@ -471,9 +481,18 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		bJitter = b.Grid.LocalJitter
 	}
 
-	// Severe boundary texture/loudness collision (e.g. quiet vocal outro into brickwalled club intro,
-	// or aggressive/distorted outro into clean intro on weak keys, or jittery vocal clash on weak keys):
-	// dissolve A cleanly with a reverb wash instead of a muddy overlap.
+	// Severe boundary texture/loudness/vocal collision (e.g. quiet vocal outro into brickwalled club intro,
+	// aggressive/distorted outro into clean intro on weak keys, jittery vocal clash on weak keys, heavy vocal
+	// overlap without stems, or a drumless acapella/vocal intro while A is still singing): dissolve A cleanly
+	// with a reverb wash instead of a muddy overlap or abrupt hard cut.
+	bInLow := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 0)
+	bInHigh := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 2)
+	bInHookFull := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 3)
+	bInIntroVoc := meanVocalRange(b, inBar, min(inBar+min(bars, 8), len(b.BarVocalRatio)))
+	hasStemsForBoth := a.hasOutroStems() && b.hasIntroStems() &&
+		outStart >= a.Stems.OutroStart-1.0 && inStart < b.Stems.IntroEnd
+	flowPre, hasFlowPre := vocalFlowScore(a, b)
+
 	quietVocalIntoBanger := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
 		aOutFull < -13.0 && aOutVoc > 0.55 && bInFull > aOutFull+8.0
 	clashingAggressiveIntoClean := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
@@ -481,7 +500,11 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		a.effectiveMood() != nil && a.effectiveMood().Aggressive > 0.30 &&
 		(b.effectiveMood() == nil || b.effectiveMood().Aggressive < 0.25)
 	jitteryVocalKeyMess := keyScore < 0.50 && clash > 0.25 && (aJitter > 0.018 || bJitter > 0.018)
-	if (quietVocalIntoBanger || clashingAggressiveIntoClean || jitteryVocalKeyMess) && typeAllowed(allowedTypes, Reverb) {
+	drumlessVocalIntro := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
+		inBar == 0 && !b.hasIntroStems() &&
+		bInLow < b.medianLow()-9.0 && bInIntroVoc >= 0.35 && aOutVoc >= 0.20
+	heavyVocalClash := !hasStemsForBoth && clash > 0.22 && !(hasFlowPre && flowPre >= 0.72)
+	if (quietVocalIntoBanger || clashingAggressiveIntoClean || jitteryVocalKeyMess || drumlessVocalIntro || heavyVocalClash) && typeAllowed(allowedTypes, Reverb) {
 		beat := 60 / a.BPM
 		end := math.Min(outStart+float64(reverbBars*bpbA)*beat, a.Duration)
 		return Transition{
@@ -496,17 +519,17 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 		}, 1 - off/MaxRateChange, clash * 0.15
 	}
 
-	// Exposed drumless melodic/horn hook intro (e.g. Run Away With Me sax intro): B has no bass/drums to beat-blend
-	// against (low >= 9 dB below median) but carries a prominent bright lead hook (-19..-13 dB, high >= 10 dB) while
-	// A is exiting on a full groove. A crisp phrase-aligned downbeat cut spotlights B's hook cleanly without clashing.
-	bInLow := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 0)
-	bInHigh := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 2)
-	bInHookFull := meanBandRange(b, inBar, min(inBar+min(bars, 8), len(b.BarEnergy)), 3)
+	// Exposed drumless instrumental melodic/horn hook intro (e.g. Run Away With Me sax intro): B has no bass/drums
+	// to beat-blend against (low >= 9 dB below median) and no vocals (bInIntroVoc < 0.20), carries a prominent bright
+	// lead hook without a steep >10.5 dB loudness cliff, while A exits on a full groove. Never hard-cut into vocal
+	// intros or quiet intros (both were rated "too abrupt").
 	exposedHookIntro := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0 &&
 		inBar == 0 &&
+		bInIntroVoc < 0.20 &&
 		aOutFull >= a.medianFull()-4.5 && aOutFull >= -13.0 &&
 		bInLow < b.medianLow()-9.0 &&
 		bInHookFull < b.medianFull()-7.0 && bInHookFull >= -19.0 &&
+		bInHookFull >= aOutFull-10.5 &&
 		bInHigh >= 10.0 &&
 		!b.hasIntroStems()
 	if exposedHookIntro && typeAllowed(allowedTypes, Cut) {
@@ -836,12 +859,32 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *Loo
 		barSec = float64(bpb) * 60.0 / a.BPM
 	}
 	cands := []int{defaultOut}
+	latestPhrase := -1
 	for _, p := range a.Phrases {
 		if p <= last && p != defaultOut && a.Downbeats[p] >= 0.55*a.Duration {
 			if barSec > 0 && a.Downbeats[p]+float64(bars)*barSec*0.90 > a.Duration {
 				continue
 			}
 			cands = append(cands, p)
+		}
+		if p <= last && p > latestPhrase {
+			latestPhrase = p
+		}
+	}
+	// When a track has a long final section with no phrase boundary past 72% of its duration (e.g. a 24–44 bar
+	// late verse or drop), offer 8-bar grid points past 75% anchored to that section start so the mix doesn't
+	// cut out at ~60% of the song.
+	if latestPhrase >= 0 && a.Downbeats[latestPhrase] < 0.72*a.Duration {
+		for p := latestPhrase + 8; p <= last; p += 8 {
+			if a.Downbeats[p] < 0.75*a.Duration {
+				continue
+			}
+			if barSec > 0 && a.Downbeats[p]+float64(bars)*barSec*0.90 > a.Duration {
+				continue
+			}
+			if !slices.Contains(cands, p) {
+				cands = append(cands, p)
+			}
 		}
 	}
 
@@ -930,7 +973,9 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *Loo
 	return bestBar, bestClash, loopOut
 }
 
-// windowVocalClash returns the fraction (0..1) of overlap bars where both A and B have strong vocal activity.
+// windowVocalClash returns the fraction (0..1) of overlap bars where both A and B carry competing vocals.
+// Bars where both tracks exceed 0.45 count at full weight; bars where both sit in the moderate 0.25..0.45 vocal
+// range count at half weight so singing-over-singing blends aren't scored as zero clash.
 func windowVocalClash(a, b *Analysis, outBar, inBar, bars int) float64 {
 	if len(a.BarVocalRatio) == 0 || len(b.BarVocalRatio) == 0 || bars <= 0 {
 		return 0
@@ -939,8 +984,13 @@ func windowVocalClash(a, b *Analysis, outBar, inBar, bars int) float64 {
 	for k := 0; k < bars; k++ {
 		va := a.barVocal(outBar + k)
 		vb := b.barVocal(inBar + k)
-		if va > 0.45 && vb > 0.45 {
-			clashes += math.Min(va, vb)
+		if va > 0.25 && vb > 0.25 {
+			m := math.Min(va, vb)
+			if m >= 0.45 {
+				clashes += m
+			} else {
+				clashes += 0.5 * m
+			}
 		}
 	}
 	return clashes / float64(bars)
@@ -1352,19 +1402,25 @@ func moodWhiplashPenalty(lib map[string]*Analysis, curID string, history []strin
 			pen += (math.Abs(vStep) - 0.45) * 0.45
 		}
 		aggDiff := math.Abs(mCand.Aggressive - mCur.Aggressive)
-		if aggDiff > 0.50 {
+		if aggDiff > 0.42 {
 			pen += 0.22
-		} else if aggDiff > 0.35 && (mCur.Relaxed > 0.55 || mCand.Relaxed > 0.55) {
+		} else if aggDiff > 0.30 && (mCur.Relaxed > 0.55 || mCand.Relaxed > 0.55) {
 			// Chill/experimental track jumping into aggressive/noise production (e.g. miu -> Dumbest Girl Alive,
-			// Trials of the Past -> Guillotine), without penalizing energetic rap -> slightly harder rap.
+			// Trials of the Past -> Guillotine, Dance Now -> DNA.), without penalizing energetic rap -> slightly harder rap.
 			pen += 0.22
+		}
+		// Upward half-time -> double-time (2x BPM) gear shift into a noticeably more aggressive, less relaxed track
+		// (e.g. 70 -> 140 BPM into dubstep or grime) feels jarring even when octave-folded tempo matches cleanly.
+		if cur.BPM > 0 && cand.BPM/cur.BPM >= 1.75 &&
+			mCand.Aggressive-mCur.Aggressive > 0.15 && mCur.Relaxed-mCand.Relaxed > 0.18 {
+			pen += 0.18
 		}
 		if math.Abs(mCand.Relaxed-mCur.Relaxed) > 0.40 && math.Abs(mCand.Party-mCur.Party) > 0.40 {
 			// Intimate relaxed track slamming into a club party banger (e.g. Under -> B2b).
 			pen += 0.22
 		}
-		if d := moodDistance(mCur, mCand); d > 0.26 {
-			pen += (d - 0.26) * 1.10
+		if d := moodDistance(mCur, mCand); d > 0.19 {
+			pen += (d - 0.19) * 1.25
 		}
 		if len(history) > 0 {
 			if prev := lib[history[len(history)-1]]; prev != nil && prev.effectiveMood() != nil {

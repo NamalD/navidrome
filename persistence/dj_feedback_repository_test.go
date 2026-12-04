@@ -22,7 +22,7 @@ var _ = Describe("DJFeedbackRepository", func() {
 		theirs := repoFor("fb-user-2")
 
 		first := model.DJFeedback{FromID: "a", ToID: "b", Target: model.DJFeedbackTargetSong, Rating: 1,
-			Context: json.RawMessage(`{"from":{"bpm":120}}`)}
+			AppVersion: "0.64.2 (abc1234)", Context: json.RawMessage(`{"from":{"bpm":120}}`)}
 		Expect(mine.Add(&first)).To(Succeed())
 		Expect(first.ID).ToNot(BeEmpty())
 		Expect(first.UserID).To(Equal("fb-user-1"))
@@ -37,12 +37,15 @@ var _ = Describe("DJFeedbackRepository", func() {
 		Expect(updated.Rating).To(Equal(-1))
 		Expect(updated.Comment).To(Equal("wrong vibe"))
 		Expect(updated.Tags).To(Equal([]string{"wrong vibe"}))
+		Expect(updated.AppVersion).To(Equal("0.64.2 (abc1234)"))
 		Expect(string(updated.Context)).To(MatchJSON(`{"from":{"bpm":120}}`))
 
 		all, err := mine.GetAll()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(all).To(HaveLen(2))
 		Expect(all[0].ID).To(Equal(first.ID))
+		Expect(all[0].AppVersion).To(Equal("0.64.2 (abc1234)"))
+		Expect(all[1].AppVersion).To(BeEmpty())
 		Expect(all[1].Tags).To(Equal([]string{}))
 		Expect(string(all[1].Context)).To(Equal("{}"))
 

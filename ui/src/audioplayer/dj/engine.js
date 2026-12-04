@@ -25,20 +25,21 @@ import { beatWarp } from './warp'
 
 export const SAMPLE_RATE = 44100
 const LEAD = 0.1 // seconds between scheduling a start and hearing it
-// A blend's echo-out stand-in (see core/djmix): two bars from the same downbeat, the next song coming in as
-// recorded a bar after the cut.
-const echoInstead = (tr) => {
+// A blend's reverb-wash stand-in (see core/djmix): two bars from the same downbeat, dissolving A smoothly into a
+// stereo hall tail while the next song enters as recorded two beats later. Preferred over echo-out on beat-lock
+// fallbacks because an echo dry-cut feels abrupt when a song's tempo or grid is irregular.
+const reverbInstead = (tr) => {
   const bar = (tr.outEnd - tr.outStart) / (tr.bars || 1)
   return {
     ...tr,
-    type: 'echo',
+    type: 'reverb',
     outEnd: tr.outStart + 2 * bar,
     bars: 2,
     rate: 1,
     semitones: 0,
     returnBars: 0,
     loopOut: null,
-    echoBeat: bar / (tr.beatsPerBar || 4),
+    reverbSeconds: 3.5,
   }
 }
 
@@ -444,10 +445,10 @@ export class DjEngine {
           timeline.type === 'stem_blend'
         ) {
           warp = this.lockBeats(deck, inc, timeline, rateA)
-          // Beats that can't be locked would blend at an unknown phase for the whole overlap: echo out instead.
+          // Beats that can't be locked would blend at an unknown phase for the whole overlap: reverb wash instead.
           if (!warp) {
             fellBack = true
-            timeline = transitionTimeline(echoInstead(tr), {
+            timeline = transitionTimeline(reverbInstead(tr), {
               outStartAt: at,
               rateA,
             })

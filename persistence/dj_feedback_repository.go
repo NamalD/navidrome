@@ -34,16 +34,18 @@ type djFeedbackRow struct {
 	Target    string    `db:"target"`
 	Rating    int       `db:"rating"`
 	Comment   string    `db:"comment"`
-	Tags      string    `db:"tags"`
-	Context   string    `db:"context"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	Tags       string    `db:"tags"`
+	Context    string    `db:"context"`
+	AppVersion string    `db:"app_version"`
+	CreatedAt  time.Time `db:"created_at"`
+	UpdatedAt  time.Time `db:"updated_at"`
 }
 
 func (row djFeedbackRow) toModel() model.DJFeedback {
 	f := model.DJFeedback{
 		ID: row.ID, UserID: row.UserID, FromID: row.FromID, ToID: row.ToID, Target: row.Target,
-		Rating: row.Rating, Comment: row.Comment, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Rating: row.Rating, Comment: row.Comment, AppVersion: row.AppVersion,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Tags: []string{},
 	}
 	_ = json.Unmarshal([]byte(row.Tags), &f.Tags)
@@ -78,8 +80,8 @@ func (r *djFeedbackRepository) Add(f *model.DJFeedback) error {
 		f.Tags = []string{}
 	}
 	insert := Insert(r.tableName).
-		Columns("id", "user_id", "from_id", "to_id", "target", "rating", "comment", "tags", "context", "created_at", "updated_at").
-		Values(f.ID, f.UserID, f.FromID, f.ToID, f.Target, f.Rating, f.Comment, marshalDJFeedbackTags(f.Tags), string(f.Context), now, now)
+		Columns("id", "user_id", "from_id", "to_id", "target", "rating", "comment", "tags", "context", "app_version", "created_at", "updated_at").
+		Values(f.ID, f.UserID, f.FromID, f.ToID, f.Target, f.Rating, f.Comment, marshalDJFeedbackTags(f.Tags), string(f.Context), f.AppVersion, now, now)
 	_, err := r.executeSQL(insert)
 	return err
 }

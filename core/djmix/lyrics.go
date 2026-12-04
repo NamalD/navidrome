@@ -45,6 +45,12 @@ const (
 	valenceJumpFree = 0.4  // a valence difference up to this costs nothing
 	valenceJumpFull = 0.8  // from this difference on, the full penalty applies
 	valenceJumpMax  = 0.25 // enough to drop a candidate well out of the top few
+
+	// Upward lyric arousal guard: stepping down in intensity (cooling off) feels natural, while sudden
+	// upward spikes (e.g. a subdued, haunting track jumping into a hyped banger) feel jarring.
+	arousalJumpFree = 0.30
+	arousalJumpFull = 0.70
+	arousalJumpMax  = 0.18
 )
 
 // lyricRef is the song a candidate's lyrics are set against: the current song, or, when that has no lyric mood
@@ -69,6 +75,20 @@ func valenceJumpPenalty(lib map[string]*Analysis, curID string, history []string
 	}
 	d := math.Abs(cand.LyricsMood.Valence - ref.LyricsMood.Valence)
 	return valenceJumpMax * clamp01((d-valenceJumpFree)/(valenceJumpFull-valenceJumpFree))
+}
+
+// arousalJumpPenalty penalises sharp upward jumps in lyric arousal (calm -> intense) from lyricRef into cand.
+// Downward drops (cooling off) cost nothing; 0 when either song has no lyric mood.
+func arousalJumpPenalty(lib map[string]*Analysis, curID string, history []string, cand *Analysis) float64 {
+	ref := lyricRef(lib, curID, history)
+	if ref == nil || !cand.hasLyricsMood() {
+		return 0
+	}
+	jump := cand.LyricsMood.Arousal - ref.LyricsMood.Arousal
+	if jump <= arousalJumpFree {
+		return 0
+	}
+	return arousalJumpMax * clamp01((jump-arousalJumpFree)/(arousalJumpFull-arousalJumpFree))
 }
 
 // sessionLyrics is the lyric mood to stay close to: the current song's description embedding, with the recent

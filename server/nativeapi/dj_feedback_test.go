@@ -10,6 +10,7 @@ import (
 
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/conf/configtest"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/auth"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/server"
@@ -68,6 +69,7 @@ var _ = Describe("DJ feedback endpoints", func() {
 		Expect(json.Unmarshal(w.Body.Bytes(), &created)).To(Succeed())
 		Expect(created.ID).ToNot(BeEmpty())
 		Expect(created.Rating).To(Equal(-1))
+		Expect(created.AppVersion).To(Equal(consts.Version))
 
 		var ctx map[string]any
 		Expect(json.Unmarshal(created.Context, &ctx)).To(Succeed())
@@ -91,6 +93,7 @@ var _ = Describe("DJ feedback endpoints", func() {
 		lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
 		Expect(lines).To(HaveLen(1))
 		Expect(lines[0]).To(ContainSubstring(`"comment":"bass clashed"`))
+		Expect(lines[0]).To(ContainSubstring(`"appVersion":"` + consts.Version + `"`))
 	})
 
 	It("stores a rating on a song that has no analysis, without features", func() {

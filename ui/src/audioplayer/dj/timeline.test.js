@@ -94,9 +94,11 @@ describe('transitionTimeline', () => {
     expect(valueAt(tl.a.send, 19.4)).toBe(0)
     expect(valueAt(tl.a.send, 19.8)).toBeCloseTo(0.85)
     expect(valueAt(tl.a.send, 20.1)).toBe(0)
-    expect(valueAt(tl.a.fader, 20.1)).toBe(0)
+    expect(valueAt(tl.a.fader, 20.1)).toBeGreaterThan(0)
+    expect(valueAt(tl.a.fader, 20.3)).toBe(0)
     expect(tl.b.startAt).toBe(21)
-    expect(valueAt(tl.b.fader, 21.1)).toBe(1)
+    expect(valueAt(tl.b.fader, 21.1)).toBeLessThan(1)
+    expect(valueAt(tl.b.fader, 21.3)).toBe(1)
     expect(valueAt(tl.a.feedback, 24)).toBe(0)
   })
 

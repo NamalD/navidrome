@@ -166,22 +166,22 @@ A blend is locked onto the beats in the browser (`warp.js`), since the plan's si
 (20 ms) off. Each song gets a straight beat grid through its beats around the blend, by the phase most beats agree
 on, and its bars from most downbeats; the next song plays at the rate that matches the grids, from a bar start onto
 a bar start. Measured from recordings in Chrome and Firefox, beats and bars land within 5 ms. A blend whose beats
-can't be locked (no steady grid, a stretch the tracker hears in 3:2, or a transition point more than a quarter beat
-off its song's grid) becomes an echo-out instead. The last case is an intro or break tracked half a beat from the
-rest of the song; the lock used to move the song onto the later grid, and both such mixes rated on 2026-12-03 were
-"clashed" (in Everything In Its Right Place the audio's accents really do switch halves of the beat after ~10 s). The analysis's BPM (`fit_grid`) is the same kind of grid; before
+can't be locked (no steady grid, a stretch the tracker hears in 3:2, a mid-blend tempo switch, or a transition point
+more than a quarter beat off its song's grid / half a beat off its bar start) becomes a stereo reverb wash instead.
+The analysis's BPM (`fit_grid`) is the same kind of grid; before
 2026-11-28 it counted beat intervals and ran over 1% fast on 171 songs, and `djanalysis regrid` refitted them.
 
 The listener rates DJ decisions with thumbs up/down, separately on the song the DJ picked and on the transition into
 it: in the DJ overlay (thumbs inline during a mix, a "Rate" button after it) and on played songs in the queue panel.
 A thumb saves at once and opens a box for an optional comment and quick tags. `POST /api/dj/feedback` stores the
-rating in the `dj_feedback` table (created at startup, one row per rating, per user) with a JSON snapshot: both songs'
-features from their analyses (`core/djmix/features.go`: BPM, Camelot key, energy, mood, vocal ratios and cadence) and
-how they relate, plus what the player knew (the plan, the mixer's mix report with warp lock telemetry, the mood walk,
-whether it was rated during the mix). `PUT /api/dj/feedback/{id}` changes the thumb, comment and tags;
-`GET /api/dj/feedback` downloads the user's ratings as JSON Lines (`dj-feedback.jsonl`), oldest first. Rows don't
-reference `media_file`, so they stay when songs leave the library. Thumb states shown in the player last for the
-browser session; the stored ratings don't change when it ends. Code: `db/dj_feedback.go`,
+rating in the `dj_feedback` table (created at startup, one row per rating, per user) tagged with the running server
+build version (`app_version`, from `consts.Version`, plus `client.uiVersion` for the loaded web UI bundle) and a JSON
+snapshot: both songs' features from their analyses (`core/djmix/features.go`: BPM, Camelot key, energy, mood, vocal
+ratios and cadence) and how they relate, plus what the player knew (the plan, the mixer's mix report with warp lock
+telemetry, the mood walk, whether it was rated during the mix). `PUT /api/dj/feedback/{id}` changes the thumb,
+comment and tags; `GET /api/dj/feedback` downloads the user's ratings as JSON Lines (`dj-feedback.jsonl`), oldest
+first. Rows don't reference `media_file`, so they stay when songs leave the library. Thumb states shown in the player
+last for the browser session; the stored ratings don't change when it ends. Code: `db/dj_feedback.go`,
 `persistence/dj_feedback_repository.go`, `server/nativeapi/dj_feedback.go`, `ui/src/audioplayer/DjFeedback.jsx`,
 `ui/src/audioplayer/dj/feedback.js`.
 

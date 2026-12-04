@@ -230,8 +230,9 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 				spacingPen := diversityPenalty(lib, bm.curID, bm.history, req.Exclude, c.b)
 				// Prevent emotional/intensity whiplash (sharp single-step jumps, yo-yos, and short interludes).
 				moodPen := moodWhiplashPenalty(lib, bm.curID, bm.history, c.b) + shortTrackPenalty(c.b)
-				// Keep big jumps in lyric valence out.
+				// Keep big jumps in lyric valence or sharp upward spikes in lyric arousal out.
 				vPen := valenceJumpPenalty(lib, bm.curID, bm.history, c.b)
+				aPen := arousalJumpPenalty(lib, bm.curID, bm.history, c.b)
 				// Novelty vs familiarity balance + recent-play cooldown.
 				novAdj := noveltyAdjustment(req.Stats, now, bm.curID, bm.history, c.id)
 				// Avoid repeating non-blend exits back-to-back.
@@ -240,7 +241,7 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 					varPen = 0.06
 				}
 
-				p.Score.Novelty, p.Score.ValenceJump = novAdj, vPen
+				p.Score.Novelty, p.Score.ValenceJump, p.Score.ArousalJump = novAdj, vPen, aPen
 				e := p.Explain
 				var keyText string
 				if e != nil {
@@ -254,11 +255,14 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							0.25*p.Score.Tempo +
 							0.22*p.Score.Key +
 							0.15*eFit +
+							p.Score.flowAdj -
+							p.Score.vocalPenalty +
 							novAdj -
 							spacingPen -
 							moodPen -
 							varPen -
-							vPen,
+							vPen -
+							aPen,
 					)
 					if e != nil {
 						e.similarityFactors(a, c.b, ref, rank, lyricRank[i], hasLyric[i], 0.38)
@@ -274,11 +278,14 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 							0.20*p.Score.Tempo +
 							0.17*p.Score.Key +
 							0.35*trajectoryFit(candPoint, target) +
+							p.Score.flowAdj -
+							p.Score.vocalPenalty +
 							novAdj -
 							spacingPen -
 							moodPen -
 							varPen -
 							vPen -
+							aPen -
 							trajectoryStepPenalty(curPoint, candPoint, prevTarget, target),
 					)
 					if e != nil {
@@ -289,8 +296,10 @@ func PlanSet(lib map[string]*Analysis, req SetRequest, rnd *rand.Rand, allowed f
 						e.adjust("trajectoryStep", "Steps backwards along the walk, or leaps ahead", -trajectoryStepPenalty(curPoint, candPoint, prevTarget, target))
 					}
 				}
+				e.vocalFactors(p.Score.vocalPenalty, p.Score.flowAdj)
 				e.adjustments(novAdj, spacingPen, moodPen-shortTrackPenalty(c.b), shortTrackPenalty(c.b))
 				e.valenceJump(vPen, ref, c.b)
+				e.arousalJump(aPen, ref, c.b)
 				e.adjust("repeatExit", "Same kind of exit as the last mix", -varPen)
 				stepPlans = append(stepPlans, p)
 			}

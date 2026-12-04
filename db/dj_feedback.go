@@ -16,24 +16,55 @@ const DJFeedbackTable = "dj_feedback"
 // being a migration, so an upstream migration released later can't find the database ahead of it.
 func ensureDJFeedback(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+DJFeedbackTable+` (
-		id         VARCHAR(255) NOT NULL PRIMARY KEY,
-		user_id    VARCHAR(255) NOT NULL,
-		from_id    VARCHAR(255) NOT NULL,
-		to_id      VARCHAR(255) NOT NULL,
-		target     VARCHAR(16)  NOT NULL,
-		rating     INTEGER      NOT NULL,
-		comment    TEXT         NOT NULL DEFAULT '',
-		tags       TEXT         NOT NULL DEFAULT '[]',
-		context    TEXT         NOT NULL DEFAULT '{}',
-		created_at DATETIME     NOT NULL,
-		updated_at DATETIME     NOT NULL
+		id          VARCHAR(255) NOT NULL PRIMARY KEY,
+		user_id     VARCHAR(255) NOT NULL,
+		from_id     VARCHAR(255) NOT NULL,
+		to_id       VARCHAR(255) NOT NULL,
+		target      VARCHAR(16)  NOT NULL,
+		rating      INTEGER      NOT NULL,
+		comment     TEXT         NOT NULL DEFAULT '',
+		tags        TEXT         NOT NULL DEFAULT '[]',
+		context     TEXT         NOT NULL DEFAULT '{}',
+		app_version VARCHAR(64)  NOT NULL DEFAULT '',
+		created_at  DATETIME     NOT NULL,
+		updated_at  DATETIME     NOT NULL
 	)`)
 	if err != nil {
 		return fmt.Errorf("creating %s: %w", DJFeedbackTable, err)
 	}
+	if err := ensureDJFeedbackColumn(ctx, db, "app_version", "VARCHAR(64) NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	_, err = db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS dj_feedback_user_created ON `+DJFeedbackTable+`(user_id, created_at)`)
 	if err != nil {
 		return fmt.Errorf("indexing %s: %w", DJFeedbackTable, err)
+	}
+	return nil
+}
+
+func ensureDJFeedbackColumn(ctx context.Context, db *sql.DB, name, def string) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+DJFeedbackTable+`)`)
+	if err != nil {
+		return fmt.Errorf("inspecting %s: %w", DJFeedbackTable, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var colName, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &colName, &colType, &notNull, &dflt, &pk); err != nil {
+			return fmt.Errorf("scanning %s schema: %w", DJFeedbackTable, err)
+		}
+		if colName == name {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating %s schema: %w", DJFeedbackTable, err)
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE `+DJFeedbackTable+` ADD COLUMN `+name+` `+def); err != nil {
+		return fmt.Errorf("adding %s.%s: %w", DJFeedbackTable, name, err)
 	}
 	return nil
 }

@@ -334,23 +334,21 @@ describe('DjEngine', () => {
     expect(h.engine.currentRate).toBe(1)
   })
 
-  it('echoes out instead of blending when the beats cannot be locked', async () => {
+  it('washes out with reverb instead of blending when the beats cannot be locked', async () => {
     const h = setup()
     await startA(h)
     const t0 = h.engine.current.segment.t0
     // No beats in the analyses to lock: a blend would overlap the songs at an unknown phase.
     h.engine.setNext(track('b', { plan: blendPlan }))
     await h.at(t0 + 12)
-    expect(h.engine.mix.timeline.type).toBe('echo')
+    expect(h.engine.mix.timeline.type).toBe('reverb')
     const start = h.nodes[1].schedules.at(-1)
-    // The cut on the planned downbeat, B two beats later (1 s at 120 BPM) under the echo tail, as recorded.
+    // A dissolves into stereo hall reverb over 2 beats while B enters smoothly under the tail, as recorded.
     expect(start.output).toBeCloseTo(t0 + 17)
     expect(start).toMatchObject({ rate: 1, semitones: 0, active: true })
-    expect(h.engine.current.fader.gain.events).toContainEqual([
-      'ramp',
-      0,
-      t0 + 16.04,
-    ])
+    expect(
+      h.engine.current.reverbSend.gain.events.some((e) => e[1] > 0.5),
+    ).toBe(true)
     await h.at(t0 + 20)
     expect(h.engine.currentKey).toBe('b')
   })

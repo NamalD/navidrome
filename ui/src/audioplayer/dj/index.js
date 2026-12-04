@@ -16,6 +16,7 @@ import {
   clientUniqueId,
   clientUniqueIdHeader,
 } from '../../dataProvider/httpClient'
+import config from '../../config'
 import { REST_URL } from '../../consts'
 import { baseUrl } from '../../utils'
 import subsonic from '../../subsonic'
@@ -749,6 +750,7 @@ export const useDjPlayback = ({
           target,
           rating,
           client: {
+            uiVersion: config.version,
             ratedDuring: during,
             plan: plan
               ? { transition: plan.transition, score: plan.score }

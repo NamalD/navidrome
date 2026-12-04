@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/djmix"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
@@ -127,13 +128,14 @@ func (api *Router) postDJFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := model.DJFeedback{
-		FromID:  payload.FromID,
-		ToID:    payload.ToID,
-		Target:  payload.Target,
-		Rating:  payload.Rating,
-		Comment: payload.Comment,
-		Tags:    payload.Tags,
-		Context: snap,
+		FromID:     payload.FromID,
+		ToID:       payload.ToID,
+		Target:     payload.Target,
+		Rating:     payload.Rating,
+		Comment:    payload.Comment,
+		Tags:       payload.Tags,
+		Context:    snap,
+		AppVersion: consts.Version,
 	}
 	if err := api.ds.DJFeedback(ctx).Add(&f); err != nil {
 		log.Error(ctx, "Error storing DJ feedback", err)
