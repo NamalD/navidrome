@@ -89,13 +89,17 @@ def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    want_schema = STEM_SCHEMA_VERSION if want_stems else SCHEMA_VERSION
-    if data.get("schema", 0) < want_schema or data.get("source", {}).get("size") != song.get("size"):
+    if data.get("source", {}).get("size") != song.get("size"):
         return False
     if want_stems:
+        # Beatless tracks intentionally skip stem extraction; schema 2 is already current for them.
+        if data.get("beatless") and data.get("schema", 0) >= SCHEMA_VERSION:
+            return True
+        if data.get("schema", 0) < STEM_SCHEMA_VERSION:
+            return False
         parts = set((data.get("stems") or {}).get("parts") or [])
         return set(STEM_PARTS).issubset(parts)
-    return True
+    return data.get("schema", 0) >= SCHEMA_VERSION
 
 
 def free_vram_mb() -> int | None:

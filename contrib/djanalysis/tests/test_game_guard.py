@@ -1,4 +1,14 @@
-from djanalysis.__main__ import allowed_gpu_apps, find_blocking_game
+import json
+
+from djanalysis.__main__ import allowed_gpu_apps, find_blocking_game, is_current
+
+
+def test_is_current_treats_beatless_schema2_as_current_for_stems(tmp_path):
+    p = tmp_path / "song.json"
+    p.write_text(json.dumps({"schema": 2, "beatless": True, "source": {"size": 123}}))
+    assert is_current(p, {"size": 123}, want_stems=True) is True
+    p.write_text(json.dumps({"schema": 2, "beatless": False, "source": {"size": 123}}))
+    assert is_current(p, {"size": 123}, want_stems=True) is False
 
 
 def test_allowed_gpu_apps_reads_env_and_settings_file(monkeypatch, tmp_path):
