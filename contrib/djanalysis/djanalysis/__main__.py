@@ -76,9 +76,14 @@ def find_blocking_game(smi_output: str, allowed: list[str] | tuple[str, ...] = (
 def game_running() -> str | None:
     """A non-whitelisted game process using the GPU, if any: a Windows .exe under Proton, or anything from steamapps."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader"],
-                             capture_output=True, text=True, timeout=20).stdout
-        gfx = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=20).stdout
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader"],
+            capture_output=True, text=True, errors="replace", timeout=20,
+        ).stdout
+        gfx = subprocess.run(
+            ["nvidia-smi"],
+            capture_output=True, text=True, errors="replace", timeout=20,
+        ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     return find_blocking_game(out + "\n" + gfx, allowed_gpu_apps())
