@@ -13,7 +13,7 @@ Environment=TORCH_HOME=%h/hdd/djanalysis/torch
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Nice=10
 # "-": upload what did get analysed even if some songs failed.
-ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis run
+ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis run --stems
 # Lyric moods for lyrical DJ mode: only songs with new or changed lyrics go to the writer (DJ_LYRICS_WRITER).
 ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis lyrics
 ExecStart=%h/hdd/djanalysis/venv/bin/python -m djanalysis upload
