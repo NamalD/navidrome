@@ -726,6 +726,22 @@ def micromix_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def metrics_cmd(args: argparse.Namespace) -> int:
+    """Summarise versioned DJ ratings and passive playback outcomes with 95% Wilson bounds and drift monitors."""
+    from .metrics import format_markdown, load_jsonl, summarise_metrics
+
+    fb_paths = [Path(p) for p in args.feedback]
+    log_paths = [Path(p) for p in args.logs]
+    summary = summarise_metrics(load_jsonl(fb_paths), load_jsonl(log_paths))
+    out = json.dumps(summary, indent=2) + "\n" if args.json else format_markdown(summary)
+    if args.out:
+        Path(args.out).write_text(out, encoding="utf-8")
+        print(f"Wrote scorecard -> {args.out}", flush=True)
+    else:
+        print(out, end="")
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="djanalysis")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -778,6 +794,11 @@ def main() -> int:
     mm.add_argument("--chain", action="store_true", help="render 2 pairs (3 songs) as one continuous mini-mix")
     mm.add_argument("--drum-duck", action="store_true", help="use Demucs drum-stem envelope to sidechain-duck outgoing track")
     mm.add_argument("--title", default="", help="HTML listening bench page title")
+    mt = sub.add_parser("metrics", help="generate a versioned DJ scorecard from dj-feedback.jsonl and dj-mix-log.jsonl")
+    mt.add_argument("--feedback", action="append", default=[], help="path to dj-feedback.jsonl (repeatable)")
+    mt.add_argument("--logs", action="append", default=[], help="path to dj-mix-log.jsonl (repeatable)")
+    mt.add_argument("--out", default="", help="write report to file instead of stdout")
+    mt.add_argument("--json", action="store_true", help="output JSON instead of Markdown")
     args = p.parse_args()
     return {
         "run": run,
@@ -789,6 +810,7 @@ def main() -> int:
         "upload": upload,
         "status": status_cmd,
         "micromix": micromix_cmd,
+        "metrics": metrics_cmd,
     }[args.cmd](args)
 
 

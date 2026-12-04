@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/djmix"
 )
 
@@ -21,21 +22,33 @@ const (
 
 var djLogMu sync.Mutex
 
-// djLogEntry records one planner decision or browser mixer runtime event in the rolling mix log.
+// djLogEntry records one planner decision, browser mixer runtime event, or passive listening outcome
+// in the rolling mix log.
 type djLogEntry struct {
-	Timestamp   string            `json:"ts"`
-	Kind        string            `json:"kind"` // "next", "plan_to", "set", "sequence", or client event ("mix_start", "mix_fallback", ...)
-	FromID      string            `json:"fromId,omitempty"`
-	FromLabel   string            `json:"from,omitempty"`
-	ToID        string            `json:"toId,omitempty"`
-	ToLabel     string            `json:"to,omitempty"`
-	Transition  *djmix.Transition `json:"transition,omitempty"`
-	Score       *djmix.Score      `json:"score,omitempty"`
-	PlannedType string            `json:"plannedType,omitempty"`
-	ActualType  string            `json:"actualType,omitempty"`
-	Warp        map[string]any    `json:"warp,omitempty"`
-	Step        int               `json:"step,omitempty"`
-	Note        string            `json:"note,omitempty"`
+	Timestamp       string            `json:"ts"`
+	AppVersion      string            `json:"appVersion,omitempty"`
+	UIVersion       string            `json:"uiVersion,omitempty"`
+	SessionID       string            `json:"sessionId,omitempty"`
+	Kind            string            `json:"kind"` // "next", "plan_to", "set", "sequence", "mix_start", "mix_fallback", "play_outcome", "queue_override", ...
+	FromID          string            `json:"fromId,omitempty"`
+	FromLabel       string            `json:"from,omitempty"`
+	ToID            string            `json:"toId,omitempty"`
+	ToLabel         string            `json:"to,omitempty"`
+	ReplacedByID    string            `json:"replacedById,omitempty"`
+	ReplacedByLabel string            `json:"replacedBy,omitempty"`
+	Transition      *djmix.Transition `json:"transition,omitempty"`
+	Score           *djmix.Score      `json:"score,omitempty"`
+	PlannedType     string            `json:"plannedType,omitempty"`
+	ActualType      string            `json:"actualType,omitempty"`
+	Warp            map[string]any    `json:"warp,omitempty"`
+	Outcome         string            `json:"outcome,omitempty"` // "completed", "early_skip", "mid_skip", "skip_during_mix"
+	Reason          string            `json:"reason,omitempty"`  // "replaced", "removed", "reordered"
+	PlayedSec       *float64          `json:"playedSec,omitempty"`
+	DurationSec     *float64          `json:"durationSec,omitempty"`
+	AutoAdded       *bool             `json:"autoAdded,omitempty"`
+	ActiveSession   *bool             `json:"activeSession,omitempty"`
+	Step            int               `json:"step,omitempty"`
+	Note            string            `json:"note,omitempty"`
 }
 
 func djLogPath() string {
@@ -84,6 +97,9 @@ func appendDJLog(entries ...djLogEntry) {
 		if e.Timestamp == "" {
 			e.Timestamp = now
 		}
+		if e.AppVersion == "" {
+			e.AppVersion = consts.Version
+		}
 		_ = enc.Encode(e)
 	}
 }
@@ -95,29 +111,51 @@ func (api *Router) postDJLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Kind        string         `json:"kind"`
-		FromID      string         `json:"fromId"`
-		ToID        string         `json:"toId"`
-		PlannedType string         `json:"plannedType"`
-		ActualType  string         `json:"actualType"`
-		Warp        map[string]any `json:"warp"`
-		Note        string         `json:"note"`
+		Kind          string         `json:"kind"`
+		UIVersion     string         `json:"uiVersion"`
+		SessionID     string         `json:"sessionId"`
+		FromID        string         `json:"fromId"`
+		ToID          string         `json:"toId"`
+		ReplacedByID  string         `json:"replacedById"`
+		PlannedType   string         `json:"plannedType"`
+		ActualType    string         `json:"actualType"`
+		Warp          map[string]any `json:"warp"`
+		Outcome       string         `json:"outcome"`
+		Reason        string         `json:"reason"`
+		PlayedSec     *float64       `json:"playedSec"`
+		DurationSec   *float64       `json:"durationSec"`
+		AutoAdded     *bool          `json:"autoAdded"`
+		ActiveSession *bool          `json:"activeSession"`
+		Note          string         `json:"note"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil || payload.Kind == "" {
 		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
 		return
 	}
 	songs, _ := api.djLibrary.Songs(r.Context())
-	appendDJLog(djLogEntry{
-		Kind:        payload.Kind,
-		FromID:      payload.FromID,
-		FromLabel:   djSongLabel(songs, payload.FromID),
-		ToID:        payload.ToID,
-		ToLabel:     djSongLabel(songs, payload.ToID),
-		PlannedType: payload.PlannedType,
-		ActualType:  payload.ActualType,
-		Warp:        payload.Warp,
-		Note:        payload.Note,
-	})
+	entry := djLogEntry{
+		Kind:          payload.Kind,
+		UIVersion:     payload.UIVersion,
+		SessionID:     payload.SessionID,
+		FromID:        payload.FromID,
+		FromLabel:     djSongLabel(songs, payload.FromID),
+		ToID:          payload.ToID,
+		ToLabel:       djSongLabel(songs, payload.ToID),
+		ReplacedByID:  payload.ReplacedByID,
+		PlannedType:   payload.PlannedType,
+		ActualType:    payload.ActualType,
+		Warp:          payload.Warp,
+		Outcome:       payload.Outcome,
+		Reason:        payload.Reason,
+		PlayedSec:     payload.PlayedSec,
+		DurationSec:   payload.DurationSec,
+		AutoAdded:     payload.AutoAdded,
+		ActiveSession: payload.ActiveSession,
+		Note:          payload.Note,
+	}
+	if payload.ReplacedByID != "" {
+		entry.ReplacedByLabel = djSongLabel(songs, payload.ReplacedByID)
+	}
+	appendDJLog(entry)
 	w.WriteHeader(http.StatusNoContent)
 }

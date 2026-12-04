@@ -57,6 +57,7 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 ~/hdd/djanalysis/venv/bin/python -m djanalysis mood [--limit N] [--id SONG_ID] [--force] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics [--limit N] [--id SONG_ID] [--force] [--writer claude|agy] [--model M] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics-eval [--judge claude|agy] [--html] [--rankings FILE] [--new]
+~/hdd/djanalysis/venv/bin/python -m djanalysis metrics --feedback dj-feedback.jsonl [--logs dj-mix-log.jsonl] [--out report.md] [--json]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis upload
 journalctl --user -u djanalysis
 ```

@@ -117,6 +117,7 @@ export class DjEngine {
     this.mix = null
     this.playing = false
     this.continued = false
+    this.endedKey = null
     this.listeners = new Map()
     this.tick = this.tick.bind(this)
     this.interval = null
@@ -192,6 +193,27 @@ export class DjEngine {
 
   // Loads `track` ({ key, url, gain, duration, analysis, plan, stemUrl }) paused at its start.
   load(track) {
+    if (
+      this.current &&
+      this.current.key !== this.endedKey &&
+      this.current.segment
+    ) {
+      const playedSec = this.currentTime
+      const durationSec = this.duration
+      const mix = this.mix
+      const duringMix = Boolean(
+        mix && this.ctx && this.ctx.currentTime >= mix.timeline.b.startAt,
+      )
+      this.emit('skipped', {
+        key: this.current.key,
+        playedSec,
+        durationSec,
+        duringMix,
+        mixToId: duringMix ? mix.deck.key : null,
+        mixType: duringMix ? mix.timeline.type : null,
+      })
+    }
+    this.endedKey = null
     this.continued = false
     this.ensureContext()
     this.cancelMix()
@@ -305,6 +327,7 @@ export class DjEngine {
   stop() {
     this.playing = false
     this.continued = false
+    this.endedKey = null
     this.cancelMix()
     for (const deck of [this.current, this.incoming]) deck?.release()
     this.current = null
@@ -419,7 +442,13 @@ export class DjEngine {
       deck.halt(endAt)
       deck.target = deck.duration
       this.playing = false
-      this.emit('ended', { key: deck.key, continued: false })
+      this.endedKey = deck.key
+      this.emit('ended', {
+        key: deck.key,
+        continued: false,
+        playedSec: deck.duration,
+        durationSec: deck.duration,
+      })
     }
   }
 
@@ -845,6 +874,8 @@ export class DjEngine {
 
   handOver() {
     const from = this.current
+    const fromPlayed = from.position(this.ctx.currentTime)
+    const fromDur = from.duration
     const { deck } = this.mix
     this.mix = null
     this.incoming = null
@@ -855,7 +886,13 @@ export class DjEngine {
     deck.metadataSent = true
     deck.readySent = true
     this.continued = true
-    this.emit('ended', { key: from.key, continued: true })
+    this.endedKey = null
+    this.emit('ended', {
+      key: from.key,
+      continued: true,
+      playedSec: fromPlayed,
+      durationSec: fromDur,
+    })
   }
 }
 

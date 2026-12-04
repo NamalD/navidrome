@@ -292,7 +292,8 @@ describe('DjEngine', () => {
     await h.at(t0 + 19.9)
     expect(h.engine.currentKey).toBe('a')
     await h.at(t0 + 20)
-    expect(h.events.at(-1)).toEqual(['ended', { key: 'a', continued: true }])
+    expect(h.events.at(-1)[0]).toBe('ended')
+    expect(h.events.at(-1)[1]).toMatchObject({ key: 'a', continued: true })
     expect(h.engine.currentKey).toBe('b')
     // B starts easing back to its recorded tempo; the transposition stays.
     expect(h.engine.currentRate).toBeLessThan(1.02)
@@ -366,7 +367,8 @@ describe('DjEngine', () => {
     expect(h.nodes[1].schedules.at(-1)).toMatchObject({ input: 0, rate: 1 })
     expect(h.nodes[1].schedules.at(-1).output).toBeCloseTo(end)
     await h.at(end)
-    expect(h.events.at(-1)).toEqual(['ended', { key: 'a', continued: true }])
+    expect(h.events.at(-1)[0]).toBe('ended')
+    expect(h.events.at(-1)[1]).toMatchObject({ key: 'a', continued: true })
   })
 
   it('gives up the mix when playback has passed the mix point, and plays the next song after', async () => {
@@ -401,7 +403,40 @@ describe('DjEngine', () => {
     await startA(h)
     const t0 = h.engine.current.segment.t0
     await h.at(t0 + 25.1)
-    expect(h.events.at(-1)).toEqual(['ended', { key: 'a', continued: false }])
+    expect(h.events.at(-1)[0]).toBe('ended')
+    expect(h.events.at(-1)[1]).toMatchObject({ key: 'a', continued: false })
+  })
+
+  it('emits skipped with playback position and duringMix when switching tracks mid-play or mid-mix', async () => {
+    const h = setup()
+    const skipped = []
+    h.engine.on('skipped', (e) => skipped.push(e))
+    await startA(h, { analysis: beatsA })
+    const t0 = h.engine.current.segment.t0
+    await h.at(t0 + 6)
+    h.engine.load(track('c'))
+    expect(skipped).toHaveLength(1)
+    expect(skipped[0].key).toBe('a')
+    expect(skipped[0].playedSec).toBeCloseTo(6, 1)
+    expect(skipped[0].duringMix).toBe(false)
+
+    // Skipping while a mix overlap is audible flags duringMix with the incoming track and type.
+    const h2 = setup()
+    const skippedMix = []
+    h2.engine.on('skipped', (e) => skippedMix.push(e))
+    await startA(h2, { analysis: beatsA })
+    const t1 = h2.engine.current.segment.t0
+    h2.engine.setNext(track('b', { plan: blendPlan, analysis: beatsB }))
+    await h2.at(t1 + 12)
+    await h2.at(t1 + 17)
+    h2.engine.load(track('c'))
+    expect(skippedMix).toHaveLength(1)
+    expect(skippedMix[0]).toMatchObject({
+      key: 'a',
+      duringMix: true,
+      mixToId: 'b',
+      mixType: 'blend',
+    })
   })
 
   it('levels each deck by its measured loudness', async () => {

@@ -411,17 +411,43 @@ var _ = Describe("DJ analysis endpoints", func() {
 	It("records rolling DJ mix logs from client telemetry onto disk without exposing a read endpoint", func() {
 		dir := GinkgoT().TempDir()
 		conf.Server.DataFolder = conf.NewDir(dir)
-		postBody := bytes.NewBufferString(`{"kind":"mix_start","fromId":"song-1","toId":"song-2","plannedType":"duck","actualType":"duck","warp":{"locked":true,"aMovedMs":4}}`)
+		postBody := bytes.NewBufferString(`{"kind":"mix_start","sessionId":"sess-1","uiVersion":"0.64.2 (abc)","fromId":"song-1","toId":"song-2","plannedType":"duck","actualType":"duck","warp":{"locked":true,"aMovedMs":4}}`)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPost, "/dj/log", postBody, userToken))
 		Expect(w.Code).To(Equal(http.StatusNoContent))
 
+		outcomeBody := bytes.NewBufferString(`{"kind":"play_outcome","sessionId":"sess-1","fromId":"song-1","toId":"song-2","outcome":"early_skip","playedSec":12.4,"durationSec":200,"autoAdded":true,"activeSession":true}`)
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPost, "/dj/log", outcomeBody, userToken))
+		Expect(w.Code).To(Equal(http.StatusNoContent))
+
+		overrideBody := bytes.NewBufferString(`{"kind":"queue_override","sessionId":"sess-1","fromId":"song-1","toId":"song-2","replacedById":"song-1","reason":"replaced"}`)
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodPost, "/dj/log", overrideBody, userToken))
+		Expect(w.Code).To(Equal(http.StatusNoContent))
+
 		raw, err := os.ReadFile(filepath.Join(dir, djLogFilename))
 		Expect(err).ToNot(HaveOccurred())
+		lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+		Expect(lines).To(HaveLen(3))
 		var entry map[string]any
-		Expect(json.Unmarshal(bytes.TrimSpace(raw), &entry)).To(Succeed())
+		Expect(json.Unmarshal(lines[0], &entry)).To(Succeed())
 		Expect(entry).To(HaveKeyWithValue("kind", "mix_start"))
 		Expect(entry).To(HaveKeyWithValue("actualType", "duck"))
+		Expect(entry).To(HaveKeyWithValue("sessionId", "sess-1"))
+		Expect(entry).To(HaveKey("appVersion"))
+
+		var outcome map[string]any
+		Expect(json.Unmarshal(lines[1], &outcome)).To(Succeed())
+		Expect(outcome).To(HaveKeyWithValue("outcome", "early_skip"))
+		Expect(outcome).To(HaveKeyWithValue("autoAdded", true))
+		Expect(outcome).To(HaveKeyWithValue("activeSession", true))
+
+		var override map[string]any
+		Expect(json.Unmarshal(lines[2], &override)).To(Succeed())
+		Expect(override).To(HaveKeyWithValue("kind", "queue_override"))
+		Expect(override).To(HaveKeyWithValue("replacedById", "song-1"))
+		Expect(override).To(HaveKeyWithValue("reason", "replaced"))
 
 		// Retrieval endpoint should not exist (logs are read via SSH).
 		w = httptest.NewRecorder()

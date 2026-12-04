@@ -26,6 +26,12 @@ import { fetchContinuation } from '../useEndlessPlay'
 import { getEffectiveMood } from '../djMoodUtils'
 import { feedbackKey, postFeedback, putFeedback } from './feedback'
 import {
+  buildPlayOutcomeEvent,
+  createSessionId,
+  detectQueueOverride,
+  isSessionActive,
+} from './outcomes'
+import {
   DEFAULT_LOOKAHEAD,
   MAX_LOOKAHEAD,
   createWalk,
@@ -269,6 +275,12 @@ export const useDjPlayback = ({
   const [sequencing, setSequencing] = useState(false)
   // The mixer's last mix_start/mix_fallback report per song pair (planKey), kept to go with a rating of it.
   const mixEvents = useRef(new Map())
+  // Per-DJ-session ID and last user interaction timestamp (for passive listening outcomes and AFK filtering).
+  const sessionIdRef = useRef(null)
+  const lastInteractionRef = useRef(Date.now())
+  const suppressOverrideRef = useRef(false)
+  const prevQueueSnapRef = useRef({ playingId: null, nextId: null })
+  const logEventRef = useRef(null)
   // The listener's ratings this session, by feedbackKey: { id, rating, comment, tags, pending, error }.
   const feedback = useRef(new Map())
   const [feedbackVersion, setFeedbackVersion] = useState(0)
@@ -311,6 +323,15 @@ export const useDjPlayback = ({
 
   useEffect(() => {
     if (!active) return undefined
+    const sid = createSessionId()
+    sessionIdRef.current = sid
+    lastInteractionRef.current = Date.now()
+    const markActive = () => {
+      lastInteractionRef.current = Date.now()
+    }
+    window.addEventListener('pointerdown', markActive, { passive: true })
+    window.addEventListener('keydown', markActive, { passive: true })
+
     const reportMixEvent = (event) => {
       if (
         event?.fromId &&
@@ -324,13 +345,94 @@ export const useDjPlayback = ({
       }
       httpClient(`${REST_URL}/dj/log`, {
         method: 'POST',
-        body: JSON.stringify(event),
+        body: JSON.stringify({
+          sessionId: sid,
+          uiVersion: config.version,
+          ...event,
+        }),
       }).catch(() => {})
     }
+    logEventRef.current = reportMixEvent
+
+    const prevTrackBefore = (trackId) => {
+      const q = latest.current?.queue || []
+      const idx = q.findIndex((i) => i.trackId === trackId)
+      return idx > 0 ? q[idx - 1]?.trackId || '' : ''
+    }
+
     const engine = new DjEngine({
       onMixEvent: reportMixEvent,
       stemFetchFn: fetchDjStem,
     })
+    const offEnded = engine.on('ended', ({ key, playedSec, durationSec }) => {
+      if (!key) return
+      const fromId = prevTrackBefore(key)
+      const pair = fromId ? planKey(fromId, key) : null
+      const plan = pair ? plans.current.get(pair) : null
+      const mix = pair ? mixEvents.current.get(pair) : null
+      reportMixEvent(
+        buildPlayOutcomeEvent({
+          sessionId: sid,
+          uiVersion: config.version,
+          fromId,
+          toId: key,
+          autoAdded: autoAddedIds.current.has(key),
+          activeSession: isSessionActive(lastInteractionRef.current),
+          plannedType: plan?.transition?.type || mix?.plannedType || '',
+          actualType: mix?.actualType || plan?.transition?.type || '',
+          naturalEnd: true,
+          playedSec,
+          durationSec,
+        }),
+      )
+    })
+    const offSkipped = engine.on(
+      'skipped',
+      ({ key, playedSec, durationSec, duringMix, mixToId, mixType }) => {
+        markActive()
+        if (duringMix && mixToId) {
+          const pair = planKey(key, mixToId)
+          const plan = plans.current.get(pair)
+          const mix = mixEvents.current.get(pair)
+          reportMixEvent(
+            buildPlayOutcomeEvent({
+              sessionId: sid,
+              uiVersion: config.version,
+              fromId: key,
+              toId: mixToId,
+              autoAdded: autoAddedIds.current.has(mixToId),
+              activeSession: true,
+              plannedType: plan?.transition?.type || mix?.plannedType || '',
+              actualType: mixType || mix?.actualType || '',
+              skippedDuringMix: true,
+              playedSec,
+              durationSec,
+            }),
+          )
+          return
+        }
+        if (!key) return
+        const fromId = prevTrackBefore(key)
+        const pair = fromId ? planKey(fromId, key) : null
+        const plan = pair ? plans.current.get(pair) : null
+        const mix = pair ? mixEvents.current.get(pair) : null
+        reportMixEvent(
+          buildPlayOutcomeEvent({
+            sessionId: sid,
+            uiVersion: config.version,
+            fromId,
+            toId: key,
+            autoAdded: autoAddedIds.current.has(key),
+            activeSession: true,
+            plannedType: plan?.transition?.type || mix?.plannedType || '',
+            actualType: mix?.actualType || plan?.transition?.type || '',
+            naturalEnd: false,
+            playedSec,
+            durationSec,
+          }),
+        )
+      },
+    )
     const keeper = createSessionKeeper()
     const resolveTrack = (src) => {
       const id = songIdFromStreamUrl(src)
@@ -347,6 +449,12 @@ export const useDjPlayback = ({
     })
     engineRef.current = engine
     return () => {
+      offEnded()
+      offSkipped()
+      window.removeEventListener('pointerdown', markActive)
+      window.removeEventListener('keydown', markActive)
+      logEventRef.current = null
+      sessionIdRef.current = null
       engineRef.current = null
       detach()
       engine.destroy()
@@ -621,6 +729,7 @@ export const useDjPlayback = ({
         }
       }
       const nextQueue = [...past, ...reorderedTail]
+      suppressOverrideRef.current = true
       dispatch(syncQueue(ps.current || reorderedTail[0] || {}, nextQueue))
       setPlansVersion((v) => v + 1)
       return true
@@ -651,6 +760,7 @@ export const useDjPlayback = ({
       setWalk(nextWalk)
       const queue = dropAutoAdded(ps.queue, keepThrough, autoAddedIds.current)
       if (queue.length !== ps.queue.length) {
+        suppressOverrideRef.current = true
         dispatch(syncQueue(ps.current, queue))
       }
       autoExtended.current = true
@@ -665,6 +775,41 @@ export const useDjPlayback = ({
   const walkStep = walkProgress(walk, currentIndex)
   const prevItem =
     currentIndex > 0 ? playerState.queue[currentIndex - 1] || null : null
+
+  // Log when the listener manually replaces, removes, or reorders a DJ-picked next song before it plays.
+  useEffect(() => {
+    const prev = prevQueueSnapRef.current
+    const suppressed = suppressOverrideRef.current
+    suppressOverrideRef.current = false
+    if (active && logEventRef.current) {
+      const queueTrackIds = new Set(
+        (latest.current?.queue || []).map((i) => i.trackId).filter(Boolean),
+      )
+      const override = detectQueueOverride({
+        prevNextId: prev.nextId,
+        currNextId: nextId,
+        prevPlayingId: prev.playingId,
+        currPlayingId: currentId,
+        autoAddedIds: autoAddedIds.current,
+        queueTrackIds,
+        suppressed,
+      })
+      if (override) {
+        lastInteractionRef.current = Date.now()
+        const plan = plans.current.get(planKey(override.fromId, override.toId))
+        logEventRef.current({
+          ...override,
+          plannedType: plan?.transition?.type || '',
+          autoAdded: true,
+          activeSession: true,
+        })
+      }
+    }
+    prevQueueSnapRef.current = {
+      playingId: active ? currentId : null,
+      nextId: active ? nextId : null,
+    }
+  }, [active, currentId, nextId, queueIdsKey])
 
   // A walk ends when DJ mode turns off or the queue no longer holds its starting song where it began (a new
   // queue was played, or songs before it were removed).
@@ -751,6 +896,7 @@ export const useDjPlayback = ({
           rating,
           client: {
             uiVersion: config.version,
+            sessionId: sessionIdRef.current || undefined,
             ratedDuring: during,
             plan: plan
               ? { transition: plan.transition, score: plan.score }
