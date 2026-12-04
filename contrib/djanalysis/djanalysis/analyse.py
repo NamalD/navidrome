@@ -432,11 +432,14 @@ def extract_intro_outro_stems(
 
     env = dict(os.environ)
     env.setdefault("TORCH_HOME", str(HOME / "torch"))
+    threads = env.get("DJ_MAX_THREADS", "2")
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        env.setdefault(var, threads)
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         subprocess.run(
-            [demucs_bin, "-n", "htdemucs", "-o", str(tmp_path), str(path)],
+            [demucs_bin, "-n", "htdemucs", "-j", "1", "-o", str(tmp_path), str(path)],
             check=True, capture_output=True, env=env,
         )
         stem_dir = tmp_path / "htdemucs" / path.stem
@@ -451,7 +454,7 @@ def extract_intro_outro_stems(
             out_flac = dest_dir / f"{part}.flac"
             subprocess.run(
                 [
-                    "ffmpeg", "-v", "error", "-y",
+                    "ffmpeg", "-v", "error", "-y", "-threads", threads,
                     "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(src),
                     "-ar", str(SR), "-sample_fmt", "s16", "-ac", "2",
                     str(out_flac),
@@ -463,7 +466,7 @@ def extract_intro_outro_stems(
             out_flac = dest_dir / f"{part}.flac"
             subprocess.run(
                 [
-                    "ffmpeg", "-v", "error", "-y",
+                    "ffmpeg", "-v", "error", "-y", "-threads", threads,
                     "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(drums_wav),
                     "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(bass_wav),
                     "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(other_wav),
