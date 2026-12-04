@@ -34,7 +34,7 @@ from .status import (  # noqa: E402
     short_game_name,
     watch_loop,
 )
-from .subsonic import Client, Uploader  # noqa: E402
+from .subsonic import Client, Uploader, load_settings  # noqa: E402
 
 CACHE = HOME / "cache"
 LYRICS = HOME / "lyrics"
@@ -46,19 +46,42 @@ EX_TEMPFAIL = 75
 GPU_OK = ("kwin_wayland", "Xwayland", "plasmashell", "firefox", "chrome", "python", "ollama", "mpv", "vlc")
 
 
+def allowed_gpu_apps() -> list[str]:
+    """Comma-separated case-insensitive substrings of GPU apps permitted to run alongside analysis."""
+    raw = os.environ.get("DJ_ALLOWED_GPU_APPS")
+    if raw is None:
+        raw = load_settings().get("DJ_ALLOWED_GPU_APPS", "")
+    return [part.strip().lower() for part in raw.split(",") if part.strip()]
+
+
+# Wine/Proton system helpers (e.g. 2 MiB explorer.exe desktop shell) that accompany any Proton process
+# and are not games themselves; real games still show up under their own executable line.
+_WINE_SYSTEM_PREFIXES = ("c:\\windows\\system32\\", "c:\\windows\\syswow64\\")
+
+
+def find_blocking_game(smi_output: str, allowed: list[str] | tuple[str, ...] = ()) -> str | None:
+    """First non-whitelisted game line in nvidia-smi output, or None."""
+    allow = [a.strip().lower() for a in allowed if a.strip()]
+    for line in smi_output.splitlines():
+        low = line.lower()
+        if ".exe" in low or "steamapps" in low or "wine" in low:
+            if any(p in low for p in _WINE_SYSTEM_PREFIXES):
+                continue
+            if any(a in low for a in allow):
+                continue
+            return line.strip()
+    return None
+
+
 def game_running() -> str | None:
-    """A game process using the GPU, if any: a Windows .exe under Proton, or anything from steamapps."""
+    """A non-whitelisted game process using the GPU, if any: a Windows .exe under Proton, or anything from steamapps."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader"],
                              capture_output=True, text=True, timeout=20).stdout
         gfx = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=20).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
-    for line in (out + "\n" + gfx).splitlines():
-        low = line.lower()
-        if ".exe" in low or "steamapps" in low or "wine" in low:
-            return line.strip()
-    return None
+    return find_blocking_game(out + "\n" + gfx, allowed_gpu_apps())
 
 
 def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:

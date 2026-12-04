@@ -66,6 +66,8 @@ journalctl --user -u djanalysis
 
 The timer runs both every three hours. `run` won't start, and stops within ten songs, while a game is using the
 GPU (a Proton `.exe` or anything under `steamapps` in `nvidia-smi`), exiting 75; the next timer run carries on.
+Lightweight apps can be whitelisted with `DJ_ALLOWED_GPU_APPS` (comma-separated case-insensitive substrings, e.g.
+`DJ_ALLOWED_GPU_APPS=mygame.exe`) in `~/.config/nowplaylist/dj.env` or the environment.
 The whole library (657 songs) took 46 minutes, about 4 s a song, mostly CPU. `run -n` only reports how many
 songs need analysing.
 
