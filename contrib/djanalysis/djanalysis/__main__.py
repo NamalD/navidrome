@@ -742,6 +742,28 @@ def metrics_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def golden_cmd(args: argparse.Namespace) -> int:
+    """Import or run golden regression cases against the live Go DJ planner and cached library analyses."""
+    from .golden import DEFAULT_GOLDEN_PATH, format_golden_report, import_golden_file, run_golden_suite
+
+    cases_path = Path(args.cases) if args.cases else DEFAULT_GOLDEN_PATH
+    if args.action == "import":
+        total, added = import_golden_file(
+            cases_path,
+            [Path(p) for p in args.feedback],
+            [Path(p) for p in args.logs],
+        )
+        print(f"Golden fixtures: {added} added, {total} total -> {cases_path}", flush=True)
+        return 0
+
+    results = run_golden_suite(cases_path, Path(args.cache) if args.cache else CACHE)
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        print(format_golden_report(results), end="")
+    return 1 if any(not r.get("passed") for r in results) else 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="djanalysis")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -799,6 +821,13 @@ def main() -> int:
     mt.add_argument("--logs", action="append", default=[], help="path to dj-mix-log.jsonl (repeatable)")
     mt.add_argument("--out", default="", help="write report to file instead of stdout")
     mt.add_argument("--json", action="store_true", help="output JSON instead of Markdown")
+    gl = sub.add_parser("golden", help="import or run golden DJ regression fixtures against the live Go planner")
+    gl.add_argument("action", choices=["import", "run"], help="import ratings into fixtures, or run the suite")
+    gl.add_argument("--cases", default="", help="path to golden fixtures JSON (default ~/hdd/djanalysis/golden.json)")
+    gl.add_argument("--cache", default="", help="path to cached analyses dir (default ~/hdd/djanalysis/cache)")
+    gl.add_argument("--feedback", action="append", default=[], help="path to dj-feedback.jsonl (for import)")
+    gl.add_argument("--logs", action="append", default=[], help="path to dj-mix-log.jsonl (for import)")
+    gl.add_argument("--json", action="store_true", help="output JSON results (for run)")
     args = p.parse_args()
     return {
         "run": run,
@@ -811,6 +840,7 @@ def main() -> int:
         "status": status_cmd,
         "micromix": micromix_cmd,
         "metrics": metrics_cmd,
+        "golden": golden_cmd,
     }[args.cmd](args)
 
 

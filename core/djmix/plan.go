@@ -447,9 +447,9 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 
 	outBar, clash, loopOut := chooseBlendWindow(a, b, bars, inBar, bpbA)
 	// If vocal clash or marginal harmony + long overlap persists, try shortening to 8 or 4 bars.
-	if (clash > 0.14 || (bars >= 16 && clash > 0.08) || (keyScore < 0.55 && bars >= 16)) && bars > minBlendBars {
+	if (clash > 0.14 || (bars >= 16 && clash > 0.03) || (keyScore < 0.55 && bars >= 16)) && bars > minBlendBars {
 		if shortBar, shortClash, shortLoop := chooseBlendWindow(a, b, bars/2, inBar, bpbA); shortClash+0.04 < clash ||
-			(bars >= 16 && clash > 0.08 && shortClash <= clash+0.02) ||
+			(bars >= 16 && clash > 0.03 && shortClash <= clash+0.04) ||
 			(keyScore < 0.55 && shortClash <= clash+0.05) {
 			bars /= 2
 			outBar, clash, loopOut = shortBar, shortClash, shortLoop
@@ -1417,6 +1417,10 @@ func moodWhiplashPenalty(lib map[string]*Analysis, curID string, history []strin
 		}
 		if math.Abs(mCand.Relaxed-mCur.Relaxed) > 0.40 && math.Abs(mCand.Party-mCur.Party) > 0.40 {
 			// Intimate relaxed track slamming into a club party banger (e.g. Under -> B2b).
+			pen += 0.22
+		}
+		if math.Abs(mCand.Danceable-mCur.Danceable) > 0.30 && math.Abs(mCand.Party-mCur.Party) > 0.25 {
+			// Club/dancefloor groove abruptly dropping into a non-danceable track (or vice versa).
 			pen += 0.22
 		}
 		if d := moodDistance(mCur, mCand); d > 0.19 {
