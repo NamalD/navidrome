@@ -153,3 +153,59 @@ def test_summarise_metrics_groups_by_version_and_excludes_afk_completions():
     assert "0.64.2 (bbb2222)" in md
     assert "too abrupt: 1" in md
     assert "preferred `Y` over `X`" in md
+
+
+def test_pull_telemetry_and_metrics_cli(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from djanalysis import __main__ as cli
+
+    class FakeUploader:
+        def feedback(self) -> bytes:
+            return (
+                json.dumps({
+                    "createdAt": "2026-12-08T10:00:00Z",
+                    "appVersion": "0.64.2 (ccc3333)",
+                    "target": "song",
+                    "rating": 1,
+                    "tags": ["great pick"],
+                    "comment": "",
+                    "context": {"from": {"label": "A"}, "to": {"label": "B"}},
+                })
+                + "\n"
+            ).encode()
+
+        def logs(self) -> bytes:
+            return (
+                json.dumps({
+                    "ts": "2026-12-08T10:01:00Z",
+                    "appVersion": "0.64.2 (ccc3333)",
+                    "kind": "play_outcome",
+                    "outcome": "completed",
+                    "autoAdded": True,
+                    "activeSession": True,
+                })
+                + "\n"
+            ).encode()
+
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "FEEDBACK_FILE", tmp_path / "dj-feedback.jsonl")
+    monkeypatch.setattr(cli, "MIX_LOG_FILE", tmp_path / "dj-mix-log.jsonl")
+    monkeypatch.setattr(cli.Uploader, "from_settings", classmethod(lambda cls: FakeUploader()))
+
+    fb_path, log_path, fb_n, log_n = cli.pull_telemetry(out_dir=tmp_path)
+    assert fb_path == tmp_path / "dj-feedback.jsonl"
+    assert log_path == tmp_path / "dj-mix-log.jsonl"
+    assert fb_n == 1
+    assert log_n == 1
+
+    rc = cli.metrics_cmd(
+        argparse.Namespace(pull=True, feedback=[], logs=[], out="", json=True)
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert data["totals"]["explicitRatings"] == 1
+    assert data["totals"]["passiveActiveEvents"] == 1
+    assert data["versions"][0]["version"] == "0.64.2 (ccc3333)"

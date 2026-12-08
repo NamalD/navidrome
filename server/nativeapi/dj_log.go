@@ -1,7 +1,9 @@
 package nativeapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/djmix"
+	"github.com/navidrome/navidrome/log"
 )
 
 const (
@@ -158,4 +161,44 @@ func (api *Router) postDJLog(w http.ResponseWriter, r *http.Request) {
 	}
 	appendDJLog(entry)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func readDJLogBytes() ([]byte, error) {
+	p := djLogPath()
+	if p == "" {
+		return nil, nil
+	}
+	djLogMu.Lock()
+	defer djLogMu.Unlock()
+
+	var buf bytes.Buffer
+	for _, path := range []string{p + ".1", p} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		if len(data) == 0 {
+			continue
+		}
+		if buf.Len() > 0 && buf.Bytes()[buf.Len()-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+		buf.Write(data)
+	}
+	return buf.Bytes(), nil
+}
+
+func (api *Router) getDJUploadLogs(w http.ResponseWriter, r *http.Request) {
+	data, err := readDJLogBytes()
+	if err != nil {
+		log.Error(r.Context(), "Error reading DJ mix logs", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", `attachment; filename="dj-mix-log.jsonl"`)
+	_, _ = w.Write(data)
 }

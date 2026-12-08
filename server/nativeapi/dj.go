@@ -50,6 +50,8 @@ var validStemParts = map[string]bool{
 //
 //	GET /dj/upload                  {"<song id>": "<sha256 of the stored analysis>", ...}
 //	GET /dj/upload/lyrics           {"<song id>": {"sha256", "lang", "text"}, ...} for songs with lyrics
+//	GET /dj/upload/feedback         all stored DJ feedback ratings as JSON Lines (oldest first)
+//	GET /dj/upload/logs             rolling DJ mix & passive outcome logs (.1 + current) as JSON Lines
 //	PUT /dj/upload/status           current worker progress, last run summary, and next scheduled run
 //	PUT /dj/upload/{id}             the analysis JSON for song id
 //	PUT /dj/upload/{id}/stems/{part} optional intro/outro FLAC stem clip (Phase 3)
@@ -60,6 +62,8 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 	r.With(djUploadKeyMiddleware).Route("/dj/upload", func(r chi.Router) {
 		r.Get("/", api.getDJChecksums)
 		r.Get("/lyrics", api.getDJLyrics)
+		r.Get("/feedback", api.getDJUploadFeedback)
+		r.Get("/logs", api.getDJUploadLogs)
 		r.Put("/status", api.putDJStatus)
 		r.Put("/{id}", api.putDJAnalysis)
 		r.Put("/{id}/stems/{part}", api.putDJStem)

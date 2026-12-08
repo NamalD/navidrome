@@ -40,6 +40,8 @@ CACHE = HOME / "cache"
 LYRICS = HOME / "lyrics"
 STEMS = HOME / "stems"
 TMP = HOME / "tmp"
+FEEDBACK_FILE = HOME / "dj-feedback.jsonl"
+MIX_LOG_FILE = HOME / "dj-mix-log.jsonl"
 EX_TEMPFAIL = 75
 
 # Processes that use the GPU but are not games.
@@ -758,16 +760,89 @@ def micromix_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_atomic_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def _count_jsonl_lines(data: bytes) -> int:
+    return sum(1 for line in data.splitlines() if line.strip())
+
+
+def pull_telemetry(
+    out_dir: Path | None = None,
+    uploader: Uploader | None = None,
+) -> tuple[Path, Path, int, int]:
+    """Downloads latest dj-feedback.jsonl and dj-mix-log.jsonl from Navidrome via DJ_UPLOAD_KEY."""
+    up = uploader or Uploader.from_settings()
+    target_dir = out_dir or HOME
+    fb_path = target_dir / "dj-feedback.jsonl"
+    log_path = target_dir / "dj-mix-log.jsonl"
+    fb_bytes = up.feedback()
+    log_bytes = up.logs()
+    _write_atomic_bytes(fb_path, fb_bytes)
+    _write_atomic_bytes(log_path, log_bytes)
+    return fb_path, log_path, _count_jsonl_lines(fb_bytes), _count_jsonl_lines(log_bytes)
+
+
+def pull_cmd(args: argparse.Namespace) -> int:
+    """Download latest DJ ratings and passive listening logs from Navidrome."""
+    import urllib.error
+
+    out_dir = Path(args.out_dir).expanduser() if args.out_dir else HOME
+    try:
+        fb_path, log_path, fb_count, log_count = pull_telemetry(out_dir=out_dir)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            print(
+                f"pull failed (HTTP 404): {e.url} is not available on the server yet; deploy the latest Navidrome build first.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 1
+        raise
+    print(f"Downloaded {fb_count} ratings -> {fb_path}", flush=True)
+    print(f"Downloaded {log_count} log events -> {log_path}", flush=True)
+    return 0
+
+
 def metrics_cmd(args: argparse.Namespace) -> int:
     """Summarise versioned DJ ratings and passive playback outcomes with 95% Wilson bounds and drift monitors."""
+    import urllib.error
+
     from .metrics import format_markdown, load_jsonl, summarise_metrics
 
-    fb_paths = [Path(p) for p in args.feedback]
-    log_paths = [Path(p) for p in args.logs]
+    fb_paths = [Path(p).expanduser() for p in args.feedback]
+    log_paths = [Path(p).expanduser() for p in args.logs]
+    if getattr(args, "pull", False):
+        try:
+            fb_path, log_path, fb_count, log_count = pull_telemetry()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                print(
+                    f"pull failed (HTTP 404): {e.url} is not available on the server yet; deploy the latest Navidrome build first.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return 1
+            raise
+        print(f"Pulled {fb_count} ratings and {log_count} log events into {HOME}", file=sys.stderr, flush=True)
+        if not fb_paths:
+            fb_paths = [fb_path]
+        if not log_paths:
+            log_paths = [log_path]
+    else:
+        if not fb_paths and FEEDBACK_FILE.exists():
+            fb_paths = [FEEDBACK_FILE]
+        if not log_paths and MIX_LOG_FILE.exists():
+            log_paths = [MIX_LOG_FILE]
+
     summary = summarise_metrics(load_jsonl(fb_paths), load_jsonl(log_paths))
     out = json.dumps(summary, indent=2) + "\n" if args.json else format_markdown(summary)
     if args.out:
-        Path(args.out).write_text(out, encoding="utf-8")
+        Path(args.out).expanduser().write_text(out, encoding="utf-8")
         print(f"Wrote scorecard -> {args.out}", flush=True)
     else:
         print(out, end="")
@@ -776,19 +851,42 @@ def metrics_cmd(args: argparse.Namespace) -> int:
 
 def golden_cmd(args: argparse.Namespace) -> int:
     """Import or run golden regression cases against the live Go DJ planner and cached library analyses."""
+    import urllib.error
+
     from .golden import DEFAULT_GOLDEN_PATH, format_golden_report, import_golden_file, run_golden_suite
 
-    cases_path = Path(args.cases) if args.cases else DEFAULT_GOLDEN_PATH
+    cases_path = Path(args.cases).expanduser() if args.cases else DEFAULT_GOLDEN_PATH
     if args.action == "import":
-        total, added = import_golden_file(
-            cases_path,
-            [Path(p) for p in args.feedback],
-            [Path(p) for p in args.logs],
-        )
+        fb_paths = [Path(p).expanduser() for p in args.feedback]
+        log_paths = [Path(p).expanduser() for p in args.logs]
+        if getattr(args, "pull", False):
+            try:
+                fb_path, log_path, fb_count, log_count = pull_telemetry()
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    print(
+                        f"pull failed (HTTP 404): {e.url} is not available on the server yet; deploy the latest Navidrome build first.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    return 1
+                raise
+            print(f"Pulled {fb_count} ratings and {log_count} log events into {HOME}", file=sys.stderr, flush=True)
+            if not fb_paths:
+                fb_paths = [fb_path]
+            if not log_paths:
+                log_paths = [log_path]
+        else:
+            if not fb_paths and FEEDBACK_FILE.exists():
+                fb_paths = [FEEDBACK_FILE]
+            if not log_paths and MIX_LOG_FILE.exists():
+                log_paths = [MIX_LOG_FILE]
+
+        total, added = import_golden_file(cases_path, fb_paths, log_paths)
         print(f"Golden fixtures: {added} added, {total} total -> {cases_path}", flush=True)
         return 0
 
-    results = run_golden_suite(cases_path, Path(args.cache) if args.cache else CACHE)
+    results = run_golden_suite(cases_path, Path(args.cache).expanduser() if args.cache else CACHE)
     if args.json:
         print(json.dumps(results, indent=2))
     else:
@@ -848,13 +946,17 @@ def main() -> int:
     mm.add_argument("--chain", action="store_true", help="render 2 pairs (3 songs) as one continuous mini-mix")
     mm.add_argument("--drum-duck", action="store_true", help="use Demucs drum-stem envelope to sidechain-duck outgoing track")
     mm.add_argument("--title", default="", help="HTML listening bench page title")
+    pl = sub.add_parser("pull", help="download latest dj-feedback.jsonl and dj-mix-log.jsonl from Navidrome")
+    pl.add_argument("--out-dir", default="", help="destination directory (default ~/hdd/djanalysis)")
     mt = sub.add_parser("metrics", help="generate a versioned DJ scorecard from dj-feedback.jsonl and dj-mix-log.jsonl")
-    mt.add_argument("--feedback", action="append", default=[], help="path to dj-feedback.jsonl (repeatable)")
-    mt.add_argument("--logs", action="append", default=[], help="path to dj-mix-log.jsonl (repeatable)")
+    mt.add_argument("--pull", action="store_true", help="download latest ratings and logs from Navidrome first")
+    mt.add_argument("--feedback", action="append", default=[], help="path to dj-feedback.jsonl (repeatable; defaults to ~/hdd/djanalysis/dj-feedback.jsonl)")
+    mt.add_argument("--logs", action="append", default=[], help="path to dj-mix-log.jsonl (repeatable; defaults to ~/hdd/djanalysis/dj-mix-log.jsonl)")
     mt.add_argument("--out", default="", help="write report to file instead of stdout")
     mt.add_argument("--json", action="store_true", help="output JSON instead of Markdown")
     gl = sub.add_parser("golden", help="import or run golden DJ regression fixtures against the live Go planner")
     gl.add_argument("action", choices=["import", "run"], help="import ratings into fixtures, or run the suite")
+    gl.add_argument("--pull", action="store_true", help="download latest ratings and logs from Navidrome before importing")
     gl.add_argument("--cases", default="", help="path to golden fixtures JSON (default ~/hdd/djanalysis/golden.json)")
     gl.add_argument("--cache", default="", help="path to cached analyses dir (default ~/hdd/djanalysis/cache)")
     gl.add_argument("--feedback", action="append", default=[], help="path to dj-feedback.jsonl (for import)")
@@ -871,6 +973,7 @@ def main() -> int:
         "upload": upload,
         "status": status_cmd,
         "micromix": micromix_cmd,
+        "pull": pull_cmd,
         "metrics": metrics_cmd,
         "golden": golden_cmd,
     }[args.cmd](args)

@@ -449,10 +449,35 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(override).To(HaveKeyWithValue("replacedById", "song-1"))
 		Expect(override).To(HaveKeyWithValue("reason", "replaced"))
 
-		// Retrieval endpoint should not exist (logs are read via SSH).
+		// Retrieval endpoint should not exist for regular users (upload-key export lives under /dj/upload/logs).
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, createAuthenticatedRequest(http.MethodGet, "/dj/logs", &bytes.Buffer{}, userToken))
 		Expect(w.Code).To(Equal(http.StatusNotFound))
+
+		// Upload-key log export streams rotated (.1) then current log lines in chronological order.
+		Expect(os.WriteFile(filepath.Join(dir, djLogFilename+".1"), []byte(`{"kind":"mix_start","sessionId":"sess-0"}`+"\n"), 0o640)).To(Succeed())
+		Expect(upload(http.MethodGet, "/dj/upload/logs", "", "").Code).To(Equal(http.StatusUnauthorized))
+		Expect(upload(http.MethodGet, "/dj/upload/logs", "", "wrong").Code).To(Equal(http.StatusUnauthorized))
+		w = upload(http.MethodGet, "/dj/upload/logs", "", "s3cret")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		Expect(w.Header().Get("Content-Type")).To(Equal("application/x-ndjson"))
+		exportLines := bytes.Split(bytes.TrimSpace(w.Body.Bytes()), []byte("\n"))
+		Expect(exportLines).To(HaveLen(4))
+		Expect(string(exportLines[0])).To(ContainSubstring(`"sessionId":"sess-0"`))
+		Expect(string(exportLines[3])).To(ContainSubstring(`"kind":"queue_override"`))
+	})
+
+	It("exports DJ feedback via upload key only", func() {
+		fb := model.DJFeedback{FromID: "song-1", ToID: "song-2", Target: model.DJFeedbackTargetSong, Rating: -1, Comment: "off vibe"}
+		Expect(ds.DJFeedback(nil).Add(&fb)).To(Succeed())
+
+		Expect(upload(http.MethodGet, "/dj/upload/feedback", "", "").Code).To(Equal(http.StatusUnauthorized))
+		Expect(upload(http.MethodGet, "/dj/upload/feedback", "", "wrong").Code).To(Equal(http.StatusUnauthorized))
+
+		w := upload(http.MethodGet, "/dj/upload/feedback", "", "s3cret")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		Expect(w.Header().Get("Content-Type")).To(Equal("application/x-ndjson"))
+		Expect(w.Body.String()).To(ContainSubstring(`"comment":"off vibe"`))
 	})
 
 	It("stores worker status via upload key and exposes coverage + status to admins only", func() {

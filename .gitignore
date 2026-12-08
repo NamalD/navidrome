@@ -56,3 +56,8 @@ navidrome-password
 *.key
 *.pem
 !server/testdata/*.pem
+
+# Project skills tracked in this fork
+!.agents/
+.agents/*
+!.agents/skills/

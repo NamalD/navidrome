@@ -180,7 +180,8 @@ snapshot: both songs' features from their analyses (`core/djmix/features.go`: BP
 ratios and cadence) and how they relate, plus what the player knew (the plan, the mixer's mix report with warp lock
 telemetry, the mood walk, whether it was rated during the mix). `PUT /api/dj/feedback/{id}` changes the thumb,
 comment and tags; `GET /api/dj/feedback` downloads the user's ratings as JSON Lines (`dj-feedback.jsonl`), oldest
-first. Rows don't reference `media_file`, so they stay when songs leave the library. Thumb states shown in the player
+first, while `GET /api/dj/upload/feedback` and `GET /api/dj/upload/logs` export ratings and the rolling mix/outcome
+log behind `DJ.UploadKey` for `djanalysis pull` / `djanalysis metrics --pull`. Rows don't reference `media_file`, so they stay when songs leave the library. Thumb states shown in the player
 last for the browser session; the stored ratings don't change when it ends. Code: `db/dj_feedback.go`,
 `persistence/dj_feedback_repository.go`, `server/nativeapi/dj_feedback.go`, `ui/src/audioplayer/DjFeedback.jsx`,
 `ui/src/audioplayer/dj/feedback.js`.

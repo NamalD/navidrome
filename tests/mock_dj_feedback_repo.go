@@ -63,3 +63,7 @@ func (m *MockDJFeedbackRepo) GetAll() ([]model.DJFeedback, error) {
 	}
 	return append([]model.DJFeedback(nil), m.Data...), nil
 }
+
+func (m *MockDJFeedbackRepo) GetAllUsers() ([]model.DJFeedback, error) {
+	return m.GetAll()
+}

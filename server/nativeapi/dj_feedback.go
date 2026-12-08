@@ -170,6 +170,18 @@ func (api *Router) putDJFeedback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, f)
 }
 
+func writeDJFeedbackNDJSON(w http.ResponseWriter, r *http.Request, all []model.DJFeedback) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", `attachment; filename="dj-feedback.jsonl"`)
+	enc := json.NewEncoder(w)
+	for _, f := range all {
+		if err := enc.Encode(f); err != nil {
+			log.Error(r.Context(), "Error writing DJ feedback export", err)
+			return
+		}
+	}
+}
+
 func (api *Router) getDJFeedback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	all, err := api.ds.DJFeedback(ctx).GetAll()
@@ -178,13 +190,16 @@ func (api *Router) getDJFeedback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Content-Disposition", `attachment; filename="dj-feedback.jsonl"`)
-	enc := json.NewEncoder(w)
-	for _, f := range all {
-		if err := enc.Encode(f); err != nil {
-			log.Error(ctx, "Error writing DJ feedback export", err)
-			return
-		}
+	writeDJFeedbackNDJSON(w, r, all)
+}
+
+func (api *Router) getDJUploadFeedback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	all, err := api.ds.DJFeedback(ctx).GetAllUsers()
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
+		log.Error(ctx, "Error reading DJ feedback", err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
 	}
+	writeDJFeedbackNDJSON(w, r, all)
 }

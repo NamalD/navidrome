@@ -37,4 +37,6 @@ type DJFeedbackRepository interface {
 	Update(id string, rating int, comment string, tags []string) (*DJFeedback, error)
 	// GetAll lists the user's ratings, oldest first.
 	GetAll() ([]DJFeedback, error)
+	// GetAllUsers lists every stored rating across all users, oldest first (for upload-key exports).
+	GetAllUsers() ([]DJFeedback, error)
 }

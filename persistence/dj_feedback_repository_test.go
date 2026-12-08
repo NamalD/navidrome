@@ -50,5 +50,14 @@ var _ = Describe("DJFeedbackRepository", func() {
 		Expect(string(all[1].Context)).To(Equal("{}"))
 
 		Expect(theirs.GetAll()).To(BeEmpty())
+
+		third := model.DJFeedback{FromID: "c", ToID: "d", Target: model.DJFeedbackTargetSong, Rating: 1}
+		Expect(theirs.Add(&third)).To(Succeed())
+
+		allUsers, err := mine.GetAllUsers()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(allUsers).To(HaveLen(3))
+		Expect(allUsers[0].ID).To(Equal(first.ID))
+		Expect(allUsers[2].ID).To(Equal(third.ID))
 	})
 })

@@ -127,6 +127,16 @@ class Uploader:
         with urllib.request.urlopen(self._request("GET", "/lyrics"), timeout=120) as r:
             return json.load(r)
 
+    def feedback(self) -> bytes:
+        """All stored DJ feedback ratings as JSON Lines (oldest first)."""
+        with urllib.request.urlopen(self._request("GET", "/feedback"), timeout=60) as r:
+            return r.read()
+
+    def logs(self) -> bytes:
+        """Rolling DJ mix and passive listening logs (.1 + current) as JSON Lines."""
+        with urllib.request.urlopen(self._request("GET", "/logs"), timeout=60) as r:
+            return r.read()
+
     def put(self, song_id: str, body: bytes) -> None:
         with urllib.request.urlopen(self._request("PUT", "/" + urllib.parse.quote(song_id, safe=""), body), timeout=60):
             pass

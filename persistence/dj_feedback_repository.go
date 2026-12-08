@@ -120,3 +120,16 @@ func (r *djFeedbackRepository) GetAll() ([]model.DJFeedback, error) {
 	}
 	return out, nil
 }
+
+func (r *djFeedbackRepository) GetAllUsers() ([]model.DJFeedback, error) {
+	var rows []djFeedbackRow
+	sel := Select("*").From(r.tableName).OrderBy("created_at", "id")
+	if err := r.queryAll(sel, &rows); err != nil {
+		return nil, err
+	}
+	out := make([]model.DJFeedback, len(rows))
+	for i, row := range rows {
+		out[i] = row.toModel()
+	}
+	return out, nil
+}
