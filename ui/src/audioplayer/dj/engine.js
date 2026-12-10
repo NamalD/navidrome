@@ -466,6 +466,7 @@ export class DjEngine {
           rateA,
         })
         let warp = null
+        let warpDiag = null
         let fellBack = false
         if (
           timeline.type === 'blend' ||
@@ -473,7 +474,8 @@ export class DjEngine {
           timeline.type === 'duck' ||
           timeline.type === 'stem_blend'
         ) {
-          warp = this.lockBeats(deck, inc, timeline, rateA)
+          warpDiag = {}
+          warp = this.lockBeats(deck, inc, timeline, rateA, warpDiag)
           // Beats that can't be locked would blend at an unknown phase for the whole overlap: reverb wash instead.
           if (!warp) {
             fellBack = true
@@ -492,6 +494,7 @@ export class DjEngine {
         this.startMix(deck, inc, timeline, warp, {
           plannedType: tr.type,
           fellBack,
+          warpFail: fellBack && warpDiag?.reason ? warpDiag : null,
         })
         return
       }
@@ -754,22 +757,25 @@ export class DjEngine {
   }
 
   // The incoming deck's schedule that locks a blend onto the beats (warp.js), or null.
-  lockBeats(deck, inc, timeline, rateA) {
-    return beatWarp({
-      aBeats: deck.analysis?.beats,
-      bBeats: inc.analysis?.beats,
-      aDownbeats: deck.analysis?.downbeats,
-      bDownbeats: inc.analysis?.downbeats,
-      outStart: timeline.outStart,
-      inStart: timeline.b.input,
-      endAt: timeline.endAt,
-      aTimeOf: (x) => deck.timeOf(x),
-      rateA,
-      rateB: timeline.b.rate,
-      beatsPerBar: timeline.beatsPerBar || deck.analysis?.beats_per_bar || 4,
-      returnBars: timeline.b.returnBars || 0,
-      loopOut: timeline.loopOut || null,
-    })
+  lockBeats(deck, inc, timeline, rateA, diag = null) {
+    return beatWarp(
+      {
+        aBeats: deck.analysis?.beats,
+        bBeats: inc.analysis?.beats,
+        aDownbeats: deck.analysis?.downbeats,
+        bDownbeats: inc.analysis?.downbeats,
+        outStart: timeline.outStart,
+        inStart: timeline.b.input,
+        endAt: timeline.endAt,
+        aTimeOf: (x) => deck.timeOf(x),
+        rateA,
+        rateB: timeline.b.rate,
+        beatsPerBar: timeline.beatsPerBar || deck.analysis?.beats_per_bar || 4,
+        returnBars: timeline.b.returnBars || 0,
+        loopOut: timeline.loopOut || null,
+      },
+      diag,
+    )
   }
 
   applyDeckStrip(targetDeck, lanes) {
@@ -844,7 +850,7 @@ export class DjEngine {
               aRmsMs: Math.round((warp.lock.a.grid?.rms || 0) * 1000),
               bRmsMs: Math.round((warp.lock.b.grid?.rms || 0) * 1000),
             }
-          : { locked: false },
+          : { locked: false, ...(meta.warpFail || {}) },
       })
     }
     if (timeline.echoDelay) {

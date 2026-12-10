@@ -20,9 +20,15 @@ const powerCurve = (t0, t1, from, to) => {
   const points = []
   for (let i = 0; i <= CURVE_POINTS; i++) {
     const x = i / CURVE_POINTS
-    const up = Math.sin((x * Math.PI) / 2)
-    const down = Math.cos((x * Math.PI) / 2)
-    points.push([t0 + x * (t1 - t0), from < to ? up : down])
+    const val =
+      i === 0
+        ? from
+        : i === CURVE_POINTS
+          ? to
+          : from < to
+            ? Math.sin((x * Math.PI) / 2)
+            : Math.cos((x * Math.PI) / 2)
+    points.push([t0 + x * (t1 - t0), val])
   }
   return points
 }
@@ -331,28 +337,26 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
   }
 
   if (tr.type === 'reverb') {
-    // Reverb wash exit: A sends its last phrase into the stereo hall reverb while fading dry out; B enters cleanly
-    // under the warm tail after ~2 beats so there is no dead-air gap.
+    // Reverb wash exit: A sends its last phrase into the stereo hall reverb while easing dry out smoothly on an
+    // equal-power curve; B enters under the warm tail after ~2 beats with a gentle ramp so the handover never slams.
     const bars = tr.bars || 2
     const bpb = tr.beatsPerBar || 4
     const beat = D > 0 ? D / (bars * bpb) : 0.5
-    const dryFadeEnd = T + Math.min(D * 0.45, 2 * beat)
+    const dryFadeEnd = T + Math.min(D * 0.55, Math.max(1.4, 3 * beat))
     const startAt = T + Math.min(D * 0.38, 2 * beat)
+    const inFade = Math.min(D * 0.25, Math.max(0.35, beat))
     return {
       type: 'reverb',
       outStart: tr.outStart,
       endAt: round(T + D),
       a: {
-        fader: [
-          [T, 1],
-          [dryFadeEnd, 0],
-        ],
+        fader: powerCurve(T, dryFadeEnd, 1, 0),
         bass: [[T, 0]],
         reverbSend: [
           [Math.max(0, T - beat), 0],
           [T, 0.65],
           [dryFadeEnd, 0.65],
-          [dryFadeEnd + 0.08, 0],
+          [dryFadeEnd + 0.15, 0],
         ],
       },
       b: {
@@ -360,10 +364,7 @@ export const transitionTimeline = (tr, { outStartAt, rateA = 1 }) => {
         rate: 1,
         semitones: 0,
         startAt,
-        fader: [
-          [startAt, 0],
-          [startAt + 0.06, 1],
-        ],
+        fader: powerCurve(startAt, startAt + inFade, 0, 1),
         bass: [[startAt, 0]],
       },
     }

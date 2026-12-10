@@ -98,6 +98,10 @@ def is_current(path: Path, song: dict, want_stems: bool = False) -> bool:
         return False
     if data.get("source", {}).get("size") != song.get("size"):
         return False
+    # A track rescued from a false `beatless: true` classification via `regrid` has an empty `bar_energy_db`
+    # and needs a normal analysis pass to populate per-bar energy, vocals, phrases, and sections.
+    if not data.get("beatless") and "bar_energy_db" in data and not data["bar_energy_db"]:
+        return False
     if want_stems:
         # Beatless tracks intentionally skip stem extraction; schema 2 is already current for them.
         if data.get("beatless") and data.get("schema", 0) >= SCHEMA_VERSION:
@@ -296,35 +300,51 @@ def run(args: argparse.Namespace) -> int:
 
 
 def regrid(args: argparse.Namespace) -> int:
-    """Refits every cached analysis's beat grid (bpm, grid) from its stored beats, after a change to fit_grid.
+    """Refits every cached analysis's beat grid (bpm, grid, beatless, beats_per_bar) from its stored beats,
+    after a change to fit_grid or is_beatless_grid.
 
-    Needs no audio and no GPU; the beats themselves are kept. Run `upload` afterwards.
+    Needs no audio and no GPU; the beats themselves are kept. Run `run` (if any previously-beatless tracks were
+    rescued and need per-bar energy/vocals) and `upload` afterwards.
     """
     import numpy as np
 
-    from .music import fit_grid
+    from .music import beats_per_bar, fit_grid, is_beatless_grid
 
     changed = 0
+    rescued = 0
     shifts = []
     files = sorted(CACHE.glob("*.json"))
     for f in files:
         data = json.loads(f.read_text())
         beats = np.asarray(data.get("beats") or [], dtype=float)
+        downbeats = np.asarray(data.get("downbeats") or [], dtype=float)
+        duration = float(data.get("duration") or 0.0)
         grid = fit_grid(beats)
         bpm = grid["bpm"] if grid else 0.0
-        if grid == data.get("grid") and bpm == data.get("bpm"):
+        beatless = bool(is_beatless_grid(beats, downbeats, duration, grid))
+        bpb = beats_per_bar(beats, downbeats) if not beatless else 4
+        if (
+            grid == data.get("grid")
+            and bpm == data.get("bpm")
+            and beatless == bool(data.get("beatless"))
+            and bpb == data.get("beats_per_bar")
+        ):
             continue
         if data.get("bpm") and bpm:
             shifts.append(bpm / data["bpm"] - 1)
+        if data.get("beatless") and not beatless:
+            rescued += 1
         changed += 1
         if args.dry_run:
             continue
         data["grid"], data["bpm"] = grid, bpm
+        data["beatless"], data["beats_per_bar"] = beatless, bpb
         tmp_out = f.with_suffix(".json.tmp")
         tmp_out.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
         tmp_out.replace(f)
     s = np.abs(np.array(shifts)) if shifts else np.zeros(1)
-    print(f"{len(files)} analyses, {changed} {'would change' if args.dry_run else 'refitted'}; "
+    print(f"{len(files)} analyses, {changed} {'would change' if args.dry_run else 'refitted'} "
+          f"({rescued} rescued from beatless); "
           f"BPM moved by a median {np.median(s) * 100:.2f}%, over 1% in {int((s > 0.01).sum())}")
     return 0
 

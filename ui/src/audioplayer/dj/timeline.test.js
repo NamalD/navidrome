@@ -143,8 +143,11 @@ describe('transitionTimeline', () => {
     expect(tl.b.rate).toBe(1)
     expect(tl.b.semitones).toBe(0)
     expect(tl.a.reverbSend.some(([, v]) => v > 0.5 && v <= 0.7)).toBe(true)
+    expect(valueAt(tl.a.fader, 20.5)).toBeGreaterThan(0.5)
     expect(valueAt(tl.a.fader, 21.5)).toBe(0)
     expect(tl.b.startAt).toBeCloseTo(21)
+    expect(valueAt(tl.b.fader, 21.1)).toBeLessThan(0.8)
+    expect(valueAt(tl.b.fader, 21.5)).toBeCloseTo(1)
   })
 
   it('executes phrase-aligned hard cuts with a short de-click swap', () => {

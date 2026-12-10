@@ -336,15 +336,22 @@ describe('DjEngine', () => {
   })
 
   it('washes out with reverb instead of blending when the beats cannot be locked', async () => {
-    const h = setup()
+    const mixEvents = []
+    const h = setup({ onMixEvent: (e) => mixEvents.push(e) })
     await startA(h)
     const t0 = h.engine.current.segment.t0
     // No beats in the analyses to lock: a blend would overlap the songs at an unknown phase.
     h.engine.setNext(track('b', { plan: blendPlan }))
     await h.at(t0 + 12)
     expect(h.engine.mix.timeline.type).toBe('reverb')
+    expect(mixEvents.at(-1)).toMatchObject({
+      kind: 'mix_fallback',
+      plannedType: 'blend',
+      actualType: 'reverb',
+      warp: { locked: false, reason: 'too_few_beats' },
+    })
     const start = h.nodes[1].schedules.at(-1)
-    // A dissolves into stereo hall reverb over 2 beats while B enters smoothly under the tail, as recorded.
+    // A dissolves into stereo hall reverb while B enters smoothly under the tail, as recorded.
     expect(start.output).toBeCloseTo(t0 + 17)
     expect(start).toMatchObject({ rate: 1, semitones: 0, active: true })
     expect(

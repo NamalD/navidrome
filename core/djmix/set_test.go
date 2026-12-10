@@ -710,4 +710,88 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 		}
 		Expect(beatSwitch.localBeatSteady(beatSwitch.Beats[80], beatSwitch.Beats[120])).To(BeFalse())
 	})
+
+	It("prefers stem-covered exits, caps B-only vocal_tease over vocals, and guards non-blend cuts, ballad echoes, and vocal pickups", func() {
+		// 1. Stem-aware exit window: when both tracks have stems, prefer an exit inside OutroStart so stem_blend runs
+		// instead of picking an earlier non-stem bar that collapses into a 2-bar reverb wash.
+		stemA := songWithEnergy("StemA", 140, 68, cMajor, 0, 50, -8)
+		stemA.Phrases = []int{0, 8, 24, 44}
+		stemA.Stems = &StemInfo{IntroEnd: 45, OutroStart: stemA.Downbeats[48], Parts: []string{"outro_vocals", "outro_inst"}}
+		stemA.BarVocalRatio = make([]float64, 68)
+		for i := range 68 {
+			if i >= 44 && i <= 47 {
+				stemA.BarVocalRatio[i] = 0.25 // slightly lower vocal bar right before OutroStart
+			} else if i >= 48 {
+				stemA.BarVocalRatio[i] = 0.65 // vocals inside OutroStart, cleanly separable with stems
+			}
+		}
+		stemB := songWithEnergy("StemB", 70, 64, cMajor, 0, 50, -8)
+		stemB.Stems = &StemInfo{IntroEnd: 45, OutroStart: 120, Parts: []string{"intro_vocals", "intro_inst"}}
+		stemB.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			stemB.BarVocalRatio[i] = 0.65
+		}
+		pStem, err := PlanTo(map[string]*Analysis{"a": stemA, "b": stemB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pStem.Transition.Type).To(Equal(StemBlend))
+		Expect(pStem.Transition.OutStart).To(BeNumerically(">=", stemA.Stems.OutroStart-1.0))
+
+		// 2. B-only vocal_tease (A has no stems) caps a 16-bar overlap at 8 bars when A carries moderate vocals.
+		noStemA := songWithEnergy("NoStemA", 135, 96, cMajor, 0, 50, -10)
+		noStemA.BarVocalRatio = make([]float64, 96)
+		for i := range 96 {
+			noStemA.BarVocalRatio[i] = 0.20
+		}
+		teaseB := songWithEnergy("TeaseB", 67.5, 96, cMajor, 0, 50, -10)
+		teaseB.Stems = &StemInfo{IntroEnd: 45, OutroStart: 200, Parts: []string{"intro_vocals", "intro_inst"}}
+		teaseB.BarVocalRatio = make([]float64, 96)
+		for i := range 96 {
+			teaseB.BarVocalRatio[i] = 0.50
+		}
+		pTease, err := PlanTo(map[string]*Analysis{"a": noStemA, "b": teaseB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pTease.Transition.Type).To(Equal(StemBlend))
+		Expect(pTease.Transition.StemMode).To(Equal("vocal_tease"))
+		Expect(pTease.Transition.Bars).To(BeNumerically("<=", 8))
+
+		// 3. planNonBlend never hard-cuts out of a relaxed/ambient track across a large BPM gap.
+		relaxedA := songWithEnergy("RelaxedA", 120, 64, cMajor, 0, -14, -11)
+		relaxedA.Sections = []Section{{StartBar: 48, EndBar: 64, Label: "breakdown"}}
+		relaxedA.Mood = &Mood{Sad: 0.48, Relaxed: 0.86, Party: 0.25, Danceable: 0.75}
+		downtempoB := songWithEnergy("DowntempoB", 85, 64, cMajor, 0, -14, -10)
+		pCutGuard, err := PlanTo(map[string]*Analysis{"a": relaxedA, "b": downtempoB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pCutGuard.Transition.Type).To(Equal(Reverb))
+
+		// 4. planNonBlend routes slow/relaxed/non-danceable ballads to Reverb instead of rhythmic Echo.
+		balladA := songWithEnergy("BalladA", 152, 64, cMajor, 0, 50, -11)
+		balladA.Mood = &Mood{Sad: 0.92, Relaxed: 0.97, Party: 0.01, Danceable: 0.03}
+		balladA.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			balladA.BarVocalRatio[i] = 0.32
+		}
+		slowB := songWithEnergy("SlowB", 92, 64, cMajor, 0, 40, -15)
+		pBallad, err := PlanTo(map[string]*Analysis{"a": balladA, "b": slowB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pBallad.Transition.Type).To(Equal(Reverb))
+
+		// 5. Non-beatmatched transitions preserve pre-downbeat vocal pickups (Beats[0] before Downbeats[0]).
+		pickupB := songWithEnergy("PickupB", 125, 64, cMajor, 0, 60, -8)
+		pickupB.Downbeats[0] = 1.06
+		pickupB.Beats = append([]float64{0.08, 0.58}, pickupB.Beats...)
+		pickupB.BarVocalRatio = make([]float64, 64)
+		for i := range 8 {
+			pickupB.BarEnergy[i] = [4]float64{22, 36, 20, -14}
+			pickupB.BarVocalRatio[i] = 0.90
+		}
+		outA := songWithEnergy("OutA", 125, 64, cMajor, 0, 50, -10)
+		outA.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			outA.BarVocalRatio[i] = 0.30
+		}
+		pPickup, err := PlanTo(map[string]*Analysis{"a": outA, "b": pickupB}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pPickup.Transition.Type).To(Equal(Reverb))
+		Expect(pPickup.Transition.InStart).To(Equal(0.0))
+	})
 })

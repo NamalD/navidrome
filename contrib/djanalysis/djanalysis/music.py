@@ -107,7 +107,11 @@ def beats_per_bar(beats: np.ndarray, downbeats: np.ndarray) -> int:
 
 def is_beatless_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float, grid: dict | None) -> bool:
     """Reports whether a track lacks a DJ-mixable steady beat grid (ambient, rubato, or hallucinated rapid pulse)."""
-    if grid is None or len(beats) < duration / 4 or grid["local_jitter"] > 0.025 or len(downbeats) < 4:
+    if grid is None or len(beats) < duration / 4 or len(downbeats) < 4:
+        return True
+    jitter = grid["local_jitter"]
+    on_grid = grid.get("on_grid", 0.0)
+    if jitter > 0.035 or (jitter > 0.025 and on_grid < 0.85):
         return True
     if grid["bpm"] > 210 and grid["octave_switch_share"] > 0.28:
         return True
@@ -228,21 +232,33 @@ def fit_grid(beats: np.ndarray, window: int = 32) -> dict | None:
     # Fold: an interval near period/2 is half a beat, near 2*period two beats.
     steps = np.maximum(np.round(ibi / period * 2) / 2, 0.5)
     idx = np.concatenate([[0.0], np.cumsum(steps)])
-    local = []
-    for s in range(0, len(beats) - window + 1, window // 2):
-        i, t = idx[s:s + window], beats[s:s + window]
-        a, b = np.polyfit(i, t, 1)
-        local.append(float(np.sqrt(np.mean((t - (a * i + b)) ** 2))))
-    if not local:
-        a, b = np.polyfit(idx, beats, 1)
-        local = [float(np.sqrt(np.mean((beats - (a * idx + b)) ** 2)))]
     half_time_share = float(np.mean(steps != 1))
     g = majority_grid(beats)
     if g is None:
         return None
     t0, slope, on = g
-    first = t0 + np.round((beats[0] - t0) / slope) * slope
     k = np.round((beats - t0) / slope)
+
+    local = []
+    starts = list(range(0, len(beats) - window + 1, window // 2)) or [0]
+    for s in starts:
+        e = min(len(beats), s + window)
+        i, t = idx[s:e], beats[s:e]
+        a, b = np.polyfit(i, t, 1)
+        rms_steps = float(np.sqrt(np.mean((t - (a * i + b)) ** 2)))
+        # When >= 65% of a window sits on the fitted majority grid, also measure local jitter from grid indices
+        # so a single missed/off-beat breakdown beat does not accumulate a half-beat error in `cumsum(steps)`.
+        w_on = on[s:e]
+        if w_on.mean() >= 0.65 and w_on.sum() >= 6:
+            kw, tw = k[s:e][w_on], t[w_on]
+            if len(np.unique(kw)) >= 4:
+                ag, bg = np.polyfit(kw, tw, 1)
+                rms_grid = float(np.sqrt(np.mean((tw - (ag * kw + bg)) ** 2)))
+                local.append(min(rms_steps, rms_grid))
+                continue
+        local.append(rms_steps)
+
+    first = t0 + np.round((beats[0] - t0) / slope) * slope
     return {
         "bpm": round(60.0 / slope, 3),
         "first_beat": round(float(first), 4),

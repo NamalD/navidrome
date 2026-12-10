@@ -22,7 +22,7 @@ const SNAP = 0.2 // of a beat: how far off the grid a detected beat may be and s
 const MAX_SNAP = 0.08 // seconds a transition point may be from a detected beat
 const MAX_PHASE = 0.25 // of a beat: how far a transition point may be from its song's fitted grid
 const MAX_BEND = 0.035 // how far the locked rate may stray from the planned rate
-const MAX_RMS = 0.032 // seconds: beats scattered more than this around the grid aren't steady enough to lock
+const MAX_RMS = 0.04 // seconds: beats scattered more than this around the grid aren't steady enough to lock
 const BEFORE_BEATS = 32 // beats of the playing song before the blend that count towards its grid
 const AFTER_BEATS = 64 // beats of the next song after the blend that count towards its grid
 const ANCHORS = 16 // beats tried as the grid's starting point
@@ -84,10 +84,13 @@ const refit = (beats, g, maxK) => {
 }
 
 // A steady beat grid { t0, period, n, rms } through the beats between song times `from` and `to` (n of them on
-// it), or null when they don't hold one (too few, or too scattered).
-export const fitGrid = (beats, from, to) => {
+// it), or null when they don't hold one (too few, or too scattered). Populates optional `diag` on failure.
+export const fitGrid = (beats, from, to, diag = null) => {
   const sel = beats.filter((b) => b >= from && b <= to)
-  if (sel.length < 8) return null
+  if (sel.length < 8) {
+    if (diag) diag.detail = 'few_beats'
+    return null
+  }
   const period0 = median(sel.slice(1).map((b, i) => b - sel[i]))
   let best = null
   for (let a = 0; a < ANCHORS; a++) {
@@ -99,30 +102,114 @@ export const fitGrid = (beats, from, to) => {
     }
     if (g && (!best || g.n > best.n)) best = g
   }
-  if (!best || best.n < Math.max(12, sel.length / 3)) return null
+  if (!best || best.n < Math.max(12, sel.length / 3)) {
+    if (diag) diag.detail = 'few_inliers'
+    return null
+  }
   let sq = 0
   for (const b of sel) {
     const d = offGrid(best, b)
     if (d <= SNAP * best.period) sq += d * d
   }
   const rms = Math.sqrt(sq / best.n)
-  return rms <= MAX_RMS ? { ...best, rms } : null
+  if (rms > MAX_RMS) {
+    if (diag) {
+      diag.detail = 'rms'
+      diag.rmsMs = Math.round(rms * 1000)
+    }
+    return null
+  }
+  return { ...best, rms }
 }
 
 // The grid's beat nearest song time `t`.
 export const gridBeat = (g, t) => timeAt(g, indexOf(g, t))
 
-// Which grid indices (mod beatsPerBar) start bars, by the downbeats between `from` and `to` that sit on the grid;
-// null when none do.
-export const barPhase = (g, downbeats, from, to, beatsPerBar = 4) => {
+const barVotes = (g, downbeats, from, to, beatsPerBar = 4) => {
   const m = Math.max(2, Math.round(beatsPerBar || 4))
   const votes = new Array(m).fill(0)
   for (const d of downbeats ?? []) {
     if (d < from || d > to || offGrid(g, d) > SNAP * g.period) continue
     votes[((indexOf(g, d) % m) + m) % m]++
   }
+  return votes
+}
+
+// Which grid indices (mod beatsPerBar) start bars, by the downbeats between `from` and `to` that sit on the grid;
+// null when none do.
+export const barPhase = (g, downbeats, from, to, beatsPerBar = 4) => {
+  const votes = barVotes(g, downbeats, from, to, beatsPerBar)
   const most = Math.max(...votes)
   return most > 0 ? votes.indexOf(most) : null
+}
+
+// Prefers downbeats inside the actual blend overlap when at least 3 sit on the grid, so fills/turnarounds
+// outside the blend cannot outvote clean local outro/intro bars.
+const localBarPhase = (
+  g,
+  downbeats,
+  coreFrom,
+  coreTo,
+  wideFrom,
+  wideTo,
+  beatsPerBar = 4,
+) => {
+  const core = barVotes(g, downbeats, coreFrom, coreTo, beatsPerBar)
+  const coreTotal = core.reduce((s, v) => s + v, 0)
+  if (coreTotal >= 3) {
+    const most = Math.max(...core)
+    return { phase: core.indexOf(most), votes: core }
+  }
+  const wide = barVotes(g, downbeats, wideFrom, wideTo, beatsPerBar)
+  const most = Math.max(...wide)
+  return { phase: most > 0 ? wide.indexOf(most) : null, votes: wide }
+}
+
+const isDetectedDownbeat = (downbeats, t) =>
+  Boolean(
+    downbeats?.length &&
+    Math.abs(downbeats[nearestIndex(downbeats, t)] - t) <= MAX_SNAP,
+  )
+
+// Reports whether `t` is a detected downbeat followed by a shortened pickup/splinter bar (< beatsPerBar beats).
+const isSplinterDownbeat = (downbeats, t, period, beatsPerBar) => {
+  if (!downbeats?.length) return false
+  const i = nearestIndex(downbeats, t)
+  if (Math.abs(downbeats[i] - t) > MAX_SNAP) return false
+  return (
+    i + 1 < downbeats.length &&
+    downbeats[i + 1] - downbeats[i] < (beatsPerBar - 0.5) * period
+  )
+}
+
+// Snaps `target` to the fitted bar grid while guarding against unanchored multi-beat jumps across tempo switches.
+// Keeps `target`'s on-grid beat when half-bar downbeats are active (e.g. halftime tracks marking beats 1 and 3),
+// and permits a 1-beat snap onto bar 1 when `target` sits on a detected pickup/splinter downbeat.
+const resolveBarBeat = (g, phase, votes, downbeats, target, bpb) => {
+  let beat = barStart(g, phase, target, bpb)
+  if (beat < -MAX_SNAP) beat += bpb * g.period
+  if (Math.abs(beat - target) <= 0.45 * g.period) {
+    return { beat, ok: true }
+  }
+  if (isDetectedDownbeat(downbeats, target)) {
+    const m = Math.max(2, Math.round(bpb || 4))
+    const targetPhase = ((indexOf(g, target) % m) + m) % m
+    const most = votes?.length ? Math.max(...votes) : 0
+    if (
+      most > 0 &&
+      votes[targetPhase] >= 2 &&
+      votes[targetPhase] >= 0.4 * most
+    ) {
+      return { beat: gridBeat(g, target), ok: true }
+    }
+    if (
+      isSplinterDownbeat(downbeats, target, g.period, bpb) &&
+      Math.abs(beat - target) <= 1.15 * g.period
+    ) {
+      return { beat, ok: true }
+    }
+  }
+  return { beat, ok: false }
 }
 
 // The grid's bar start nearest song time `t` (its beat nearest `t` when the bars aren't known).
@@ -172,27 +259,37 @@ export const tempoReturnSegments = ({
 // Returns [{ t, input, rate }]: from context time t the incoming deck plays from song time `input` at `rate`;
 // after `endAt` it returns to `1.0`, stepping when within SNAP_RATE and otherwise easing over `returnBars` bars
 // (RETURN_BARS when 0); plus `lock` ({ a, b }) and optional `loopA` ({ start, end }) snapped onto A's grid.
-export const beatWarp = ({
-  aBeats,
-  bBeats,
-  aDownbeats,
-  bDownbeats,
-  outStart,
-  inStart,
-  endAt,
-  aTimeOf,
-  rateA,
-  rateB,
-  beatsPerBar = 4,
-  returnBars = 0,
-  loopOut = null,
-}) => {
-  if (!(aBeats?.length >= 8) || !(bBeats?.length >= 8)) return null
-  if (Math.abs(aBeats[nearestIndex(aBeats, outStart)] - outStart) > MAX_SNAP) {
+// When `diag` is passed and locking fails, `diag.reason` (and diagnostic measurements) are populated.
+export const beatWarp = (
+  {
+    aBeats,
+    bBeats,
+    aDownbeats,
+    bDownbeats,
+    outStart,
+    inStart,
+    endAt,
+    aTimeOf,
+    rateA,
+    rateB,
+    beatsPerBar = 4,
+    returnBars = 0,
+    loopOut = null,
+  },
+  diag = null,
+) => {
+  const fail = (reason, extra = {}) => {
+    if (diag) Object.assign(diag, { reason, ...extra })
     return null
   }
+  if (!(aBeats?.length >= 8) || !(bBeats?.length >= 8)) {
+    return fail('too_few_beats')
+  }
+  if (Math.abs(aBeats[nearestIndex(aBeats, outStart)] - outStart) > MAX_SNAP) {
+    return fail('out_snap')
+  }
   if (Math.abs(bBeats[nearestIndex(bBeats, inStart)] - inStart) > MAX_SNAP) {
-    return null
+    return fail('in_snap')
   }
   const bpb = Math.max(2, Math.round(beatsPerBar || 4))
   const span = endAt - aTimeOf(outStart) // context seconds of blend
@@ -202,14 +299,25 @@ export const beatWarp = ({
   const aTo = outStart + span * rateA + 4 * roughA
   const bFrom = inStart - roughB / 2
   const bTo = inStart + span * rateB + AFTER_BEATS * roughB
-  const ga = fitGrid(aBeats, aFrom, aTo)
-  const gb = fitGrid(bBeats, bFrom, bTo)
-  if (!ga || !gb) return null
-  if (
-    offGrid(ga, outStart) > MAX_PHASE * ga.period ||
-    offGrid(gb, inStart) > MAX_PHASE * gb.period
-  ) {
-    return null
+  const diagA = {}
+  const ga = fitGrid(aBeats, aFrom, aTo, diagA)
+  if (!ga) return fail('fit_grid_a', diagA.rmsMs ? { aRmsMs: diagA.rmsMs } : {})
+  const diagB = {}
+  const gb = fitGrid(bBeats, bFrom, bTo, diagB)
+  if (!gb) return fail('fit_grid_b', diagB.rmsMs ? { bRmsMs: diagB.rmsMs } : {})
+  const phaseA = offGrid(ga, outStart) / ga.period
+  if (phaseA > MAX_PHASE) {
+    return fail('phase_a', {
+      aPhase: Number(phaseA.toFixed(2)),
+      aRmsMs: Math.round(ga.rms * 1000),
+    })
+  }
+  const phaseB = offGrid(gb, inStart) / gb.period
+  if (phaseB > MAX_PHASE) {
+    return fail('phase_b', {
+      bPhase: Number(phaseB.toFixed(2)),
+      bRmsMs: Math.round(gb.rms * 1000),
+    })
   }
 
   // Beat periods as heard; B's may be half or double A's (the analysis heard one song in half time).
@@ -219,28 +327,47 @@ export const beatWarp = ({
   if (Math.abs(q - 1) < 0.2) ratio = 1
   else if (Math.abs(q - 2) < 0.4) ratio = 0.5
   else if (Math.abs(q - 0.5) < 0.1) ratio = 2
-  else return null
+  else return fail('ratio_mismatch', { ratioQ: Number(q.toFixed(3)) })
   const rate = (gb.period * ratio) / heardA
-  if (!(Math.abs(rate / rateB - 1) <= MAX_BEND)) return null
-
-  const barA = barPhase(ga, aDownbeats, aFrom, aTo, bpb)
-  const barB = barPhase(gb, bDownbeats, bFrom, bTo, bpb)
-  let beatA = barStart(ga, barA, outStart, bpb)
-  let beatB = barStart(gb, barB, inStart, bpb)
-  // Advance by a full bar when the fitted downbeat sits more than MAX_SNAP before 0 s.
-  // Sub-frame overshoots (-MAX_SNAP <= beat < 0) stay anchored at 0 s with exact phase offset below.
-  if (beatB < -MAX_SNAP) beatB += bpb * gb.period
-  if (beatA < -MAX_SNAP) beatA += bpb * ga.period
-  // Reject bar-phase snaps larger than ~half a beat so a shifted bar phase across a mid-song tempo switch
-  // (e.g. an -843 ms 2-beat jump) never silently desyncs a blend.
-  const maxBarShiftA = 0.45 * ga.period
-  const maxBarShiftB = 0.45 * gb.period
-  if (
-    Math.abs(beatA - outStart) > maxBarShiftA ||
-    Math.abs(beatB - inStart) > maxBarShiftB
-  ) {
-    return null
+  const bend = Math.abs(rate / rateB - 1)
+  if (!(bend <= MAX_BEND)) {
+    return fail('bend_too_high', { bendPct: Number((bend * 100).toFixed(2)) })
   }
+
+  const { phase: barA, votes: votesA } = localBarPhase(
+    ga,
+    aDownbeats,
+    outStart - 0.5 * roughA,
+    outStart + span * rateA + 0.5 * roughA,
+    aFrom,
+    aTo,
+    bpb,
+  )
+  const { phase: barB, votes: votesB } = localBarPhase(
+    gb,
+    bDownbeats,
+    inStart - 0.5 * roughB,
+    inStart + span * rateB + 0.5 * roughB,
+    bFrom,
+    bTo,
+    bpb,
+  )
+  const resA = resolveBarBeat(ga, barA, votesA, aDownbeats, outStart, bpb)
+  if (!resA.ok) {
+    return fail('bar_shift_a', {
+      aShift: Number((Math.abs(resA.beat - outStart) / ga.period).toFixed(2)),
+      aMovedMs: Math.round((resA.beat - outStart) * 1000),
+    })
+  }
+  const resB = resolveBarBeat(gb, barB, votesB, bDownbeats, inStart, bpb)
+  if (!resB.ok) {
+    return fail('bar_shift_b', {
+      bShift: Number((Math.abs(resB.beat - inStart) / gb.period).toFixed(2)),
+      bMovedMs: Math.round((resB.beat - inStart) * 1000),
+    })
+  }
+  const beatA = resA.beat
+  const beatB = resB.beat
   const tA = aTimeOf(Math.max(0, beatA))
   const inputB = Math.max(0, beatB)
   // When beatB sits slightly before 0 s, start B at 0 s shifted forward by -beatB/rate so all subsequent beats lock cleanly.

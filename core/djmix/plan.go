@@ -511,7 +511,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 			Type:          Reverb,
 			OutStart:      outStart,
 			OutEnd:        end,
-			InStart:       inStart,
+			InStart:       nonBlendInStart(b, inBar, inStart),
 			Bars:          reverbBars,
 			BeatsPerBar:   bpbA,
 			Rate:          1,
@@ -594,6 +594,15 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	} else if canVocalTease && !preferDrumDuck && typeAllowed(allowedTypes, StemBlend) {
 		trType = StemBlend
 		stemMode = "vocal_tease"
+		// B-only vocal_tease leaves A's main stereo strip un-muted, so cap long 16-bar overlaps to 8 bars
+		// whenever A still carries audible vocals to avoid vocal mud.
+		if bars > 8 && aOutVoc >= 0.15 {
+			bars = 8
+			outBar, clash, loopOut = chooseBlendWindow(a, b, bars, inBar, bpbA)
+			outStart = a.Downbeats[outBar]
+			outEnd = a.canonicalOutEnd(outBar, bars, bpbA)
+			swapAt, softSwap = chooseBassSwap(a, b, outBar, inBar, bars)
+		}
 	} else if canDuck && (lastTransition == Blend || lastTransition == Filter || lastTransition == StemBlend || !typeAllowed(allowedTypes, Blend)) && typeAllowed(allowedTypes, Duck) {
 		trType = Duck
 		duckDepth = 0.72
@@ -634,7 +643,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 				Type:          Reverb,
 				OutStart:      outStart,
 				OutEnd:        math.Min(outStart+float64(reverbBars*bpbA)*beat, a.Duration),
-				InStart:       inStart,
+				InStart:       nonBlendInStart(b, inBar, inStart),
 				Bars:          reverbBars,
 				BeatsPerBar:   bpbA,
 				Rate:          1,
@@ -669,18 +678,36 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	}, 1 - off/MaxRateChange, clash * clashWeight
 }
 
+// nonBlendInStart preserves pre-downbeat intro pickups (e.g. vocals starting before Downbeats[0]) on
+// non-beatmatched transitions (reverb, echo) where there is no beat-lock reason to clip the track's opening.
+func nonBlendInStart(b *Analysis, inBar int, inStart float64) float64 {
+	if inBar != 0 || inStart <= 0.25 {
+		return inStart
+	}
+	if len(b.Beats) > 0 && b.Beats[0] < inStart-0.15 {
+		return math.Max(0, b.Beats[0]-0.08)
+	}
+	return inStart
+}
+
 // planNonBlend selects among Cut, Reverb wash, and Echo-out when two steady-beat tracks are > ±8% apart in BPM
 // or have mismatched meters.
 func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransition string, allowedTypes []string) Transition {
 	beat := 60 / a.BPM
 	hasEnergy := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0
+	cueIn := nonBlendInStart(b, inBar, inStart)
 
 	if hasEnergy {
 		p := outPhrase(a, reverbBars)
 		// Phrase-aligned Hard Cut: A is in a breakdown or low-bass dip, and B enters with strong energy.
+		// Never hard-cut out of relaxed/ambient tracks, active vocals, or across a steep loudness cliff.
 		aLowDip := a.sectionAt(p) == "breakdown" || a.barLow(p) < a.medianLow()-6.0
 		bStrongEntry := b.barFull(inBar) >= b.medianFull()-2.5
-		if aLowDip && bStrongEntry && typeAllowed(allowedTypes, Cut) {
+		aRelaxed := a.effectiveMood() != nil && a.effectiveMood().Relaxed > 0.65
+		aVocAtCut := meanVocalRange(a, max(0, p-1), min(p+2, len(a.BarVocalRatio)))
+		bVocAtEntry := meanVocalRange(b, inBar, min(inBar+2, len(b.BarVocalRatio)))
+		loudnessJump := math.Abs(b.barFull(inBar) - a.barFull(p))
+		if aLowDip && bStrongEntry && !aRelaxed && aVocAtCut < 0.20 && bVocAtEntry < 0.20 && loudnessJump <= 10.5 && typeAllowed(allowedTypes, Cut) {
 			return Transition{
 				Type:        Cut,
 				OutStart:    a.Downbeats[p],
@@ -692,14 +719,18 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 			}
 		}
 
-		// Reverb wash: smoother than rhythmic echo on lower-energy, vocal, or indie tracks, or alternating with echo.
-		if (a.trackEnergy() < 0.52 || a.barVocal(p) > 0.45 || lastTransition == Echo || !typeAllowed(allowedTypes, Echo)) && typeAllowed(allowedTypes, Reverb) {
+		// Reverb wash: smoother than rhythmic echo on lower-energy, relaxed/non-danceable ballads, vocal exits,
+		// or alternating with echo.
+		aRelaxedBallad := a.effectiveMood() != nil &&
+			(a.effectiveMood().Relaxed > 0.72 || a.effectiveMood().Danceable < 0.35 ||
+				(a.effectiveMood().Relaxed > 0.60 && meanVocalRange(a, p, min(p+2, len(a.BarVocalRatio))) > 0.25))
+		if (a.trackEnergy() < 0.52 || a.barVocal(p) > 0.45 || aRelaxedBallad || lastTransition == Echo || !typeAllowed(allowedTypes, Echo)) && typeAllowed(allowedTypes, Reverb) {
 			end := math.Min(a.Downbeats[p]+float64(reverbBars*bpb)*beat, a.Duration)
 			return Transition{
 				Type:          Reverb,
 				OutStart:      a.Downbeats[p],
 				OutEnd:        end,
-				InStart:       inStart,
+				InStart:       cueIn,
 				Bars:          reverbBars,
 				BeatsPerBar:   bpb,
 				Rate:          1,
@@ -718,7 +749,7 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 		Type:        Echo,
 		OutStart:    a.Downbeats[p],
 		OutEnd:      end,
-		InStart:     inStart,
+		InStart:     cueIn,
 		Bars:        echoBars,
 		BeatsPerBar: bpb,
 		Rate:        1,
@@ -888,6 +919,39 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *Loo
 		}
 	}
 
+	// When both tracks have stems covering the transition, ensure at least one stem-covered outro candidate
+	// exists and discount vocal clash inside `OutroStart` so stem separation isn't bypassed for an earlier
+	// non-stem exit that collapses into a reverb wash.
+	bothHaveStems := a.hasOutroStems() && b.hasIntroStems() &&
+		inBar < len(b.Downbeats) && b.Downbeats[inBar] < b.Stems.IntroEnd
+	if bothHaveStems {
+		hasStemCand := false
+		for _, p := range cands {
+			if a.Downbeats[p] >= a.Stems.OutroStart-1.0 {
+				hasStemCand = true
+				break
+			}
+		}
+		if !hasStemCand {
+			anchor := max(0, latestPhrase)
+			for p := anchor; p <= last; p++ {
+				if a.Downbeats[p] < a.Stems.OutroStart-1.0 {
+					continue
+				}
+				if (p-anchor)%4 != 0 && p+4 <= last {
+					continue
+				}
+				if barSec > 0 && a.Downbeats[p]+float64(bars)*barSec*0.90 > a.Duration {
+					break
+				}
+				if !slices.Contains(cands, p) {
+					cands = append(cands, p)
+				}
+				break
+			}
+		}
+	}
+
 	hasOutroOrBreakdown := false
 	for _, p := range cands {
 		if s := a.sectionAt(p); s == "outro" || s == "breakdown" {
@@ -939,7 +1003,15 @@ func chooseBlendWindow(a, b *Analysis, bars, inBar, bpb int) (int, float64, *Loo
 		if !a.localBeatSteady(a.Downbeats[p], a.canonicalOutEnd(p, bars, bpb)) {
 			steadyPen = 0.85
 		}
-		score := posScore + dropBonus - 1.4*clash - steadyPen - deadAirPen
+		effectiveClash := clash
+		stemBonus := 0.0
+		if bothHaveStems && a.Downbeats[p] >= a.Stems.OutroStart-1.0 {
+			effectiveClash = clash * 0.2
+			if clash > 0.20 {
+				stemBonus = 0.12
+			}
+		}
+		score := posScore + dropBonus + stemBonus - 1.4*effectiveClash - steadyPen - deadAirPen
 		if score > bestScore {
 			bestScore = score
 			bestBar = p

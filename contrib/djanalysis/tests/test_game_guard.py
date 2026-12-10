@@ -9,6 +9,9 @@ def test_is_current_treats_beatless_schema2_as_current_for_stems(tmp_path):
     assert is_current(p, {"size": 123}, want_stems=True) is True
     p.write_text(json.dumps({"schema": 2, "beatless": False, "source": {"size": 123}}))
     assert is_current(p, {"size": 123}, want_stems=True) is False
+    # A track rescued from beatless=True by regrid has bar_energy_db=[] and needs re-analysis.
+    p.write_text(json.dumps({"schema": 2, "beatless": False, "bar_energy_db": [], "source": {"size": 123}}))
+    assert is_current(p, {"size": 123}, want_stems=False) is False
 
 
 def test_allowed_gpu_apps_reads_env_and_settings_file(monkeypatch, tmp_path):

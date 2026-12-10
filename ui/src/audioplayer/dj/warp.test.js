@@ -149,15 +149,76 @@ describe('beatWarp', () => {
     // A's downbeats sit two beats off outStart (e.g. shifted bar phase across a mid-song tempo switch):
     // snapping by 2 beats (~857 ms) would desync the phrase.
     const shiftedDownbeatsA = a.filter((_, i) => i % 4 === 2)
+    const diagShift = {}
     expect(
-      beatWarp({
-        ...setup(a, b),
-        aDownbeats: shiftedDownbeatsA,
-        bDownbeats: b.filter((_, i) => i % 4 === 0),
-      }),
+      beatWarp(
+        {
+          ...setup(a, b),
+          aDownbeats: shiftedDownbeatsA,
+          bDownbeats: b.filter((_, i) => i % 4 === 0),
+        },
+        diagShift,
+      ),
     ).toBeNull()
+    expect(diagShift.reason).toBe('bar_shift_a')
     // Fitted rate deviates > 3.5% from planned rate (e.g. DNA. straddling a beat switch).
-    expect(beatWarp(setup(a, grid(140, 200), { rateB: 1.07 }))).toBeNull()
+    const diagBend = {}
+    expect(
+      beatWarp(setup(a, grid(140, 200), { rateB: 1.07 }), diagBend),
+    ).toBeNull()
+    expect(diagBend.reason).toBe('bend_too_high')
+  })
+
+  it('snaps cleanly across a 1-beat intro pickup splinter on B onto true bar 1', () => {
+    const a = grid(132, 200)
+    const b = grid(132, 200, 0.08)
+    // B has a 1-beat pickup downbeat at b[0] followed by steady 4-beat bars starting at b[1].
+    const bDownbeats = [
+      b[0],
+      ...b.filter((_, i) => i >= 1 && (i - 1) % 4 === 0),
+    ]
+    const warp = beatWarp({
+      ...setup(a, b),
+      inStart: b[0],
+      aDownbeats: a.filter((_, i) => i % 4 === 0),
+      bDownbeats,
+    })
+    expect(warp).not.toBeNull()
+    expect(warp[0].input).toBeCloseTo(b[1], 4)
+  })
+
+  it('locks onto A’s downbeat when halftime half-bar downbeats mark beats 1 and 3', () => {
+    const a = grid(70.5, 200)
+    const b = grid(141, 200)
+    // A marks downbeats every 2 beats (halftime), with beat 3 slightly outvoted by earlier bars.
+    const aDownbeats = [
+      ...a.slice(0, 60).filter((_, i) => i % 4 === 2),
+      ...a.slice(60).filter((_, i) => i % 2 === 0),
+    ]
+    const warp = beatWarp({
+      ...setup(a, b),
+      aDownbeats,
+      bDownbeats: b.filter((_, i) => i % 4 === 0),
+    })
+    expect(warp).not.toBeNull()
+    expect(Math.abs(warp.lock.a.moved)).toBeLessThan(0.01)
+  })
+
+  it('prefers downbeats inside the blend window over an earlier pre-blend phase shift', () => {
+    const a = grid(128, 200)
+    const b = grid(128, 200)
+    // Earlier bars before beat 64 sat on beat index 1, while the outro blend (beats 64..96) sits cleanly on index 0.
+    const aDownbeats = [
+      ...a.slice(0, 64).filter((_, i) => i % 4 === 1),
+      ...a.slice(64).filter((_, i) => i % 4 === 0),
+    ]
+    const warp = beatWarp({
+      ...setup(a, b),
+      aDownbeats,
+      bDownbeats: b.filter((_, i) => i % 4 === 0),
+    })
+    expect(warp).not.toBeNull()
+    expect(Math.abs(warp.lock.a.moved)).toBeLessThan(0.01)
   })
 
   it('declines when a transition point is not on a beat or tempos do not pair', () => {

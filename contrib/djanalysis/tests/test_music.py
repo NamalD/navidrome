@@ -78,11 +78,40 @@ def test_fit_grid_is_exact_through_frame_rounded_beats_with_strays_and_an_off_be
 
 
 def test_fit_grid_flags_free_time():
-    from djanalysis.music import fit_grid
+    from djanalysis.music import fit_grid, is_beatless_grid
 
     rng = np.random.default_rng(3)
-    g = fit_grid(np.cumsum(rng.uniform(0.3, 1.4, 120)))
+    beats = np.cumsum(rng.uniform(0.3, 1.4, 120))
+    g = fit_grid(beats)
     assert g["local_jitter"] > 0.03
+    assert is_beatless_grid(beats, beats[::4], float(beats[-1]), g)
+
+
+def test_fit_grid_does_not_mark_steady_electronic_track_with_breakdown_gaps_beatless():
+    from djanalysis.music import fit_grid, is_beatless_grid
+
+    # 120 BPM electronic track where beat_this occasionally inserts a 0.75-beat glitch or drops a beat
+    # during breakdowns (as on Flume - Never Be Like You): majority_grid still fits cleanly.
+    p = 0.5
+    true = 0.06 + np.arange(320) * p
+    beats = [t for i, t in enumerate(true) if i not in (30, 31, 95, 160, 161, 220)]
+    beats += [true[30] + 0.37 * p, true[160] + 0.38 * p]
+    beats = np.round(np.sort(beats) * 50) / 50
+    downbeats = beats[::4]
+    g = fit_grid(beats)
+    assert g["local_jitter"] < 0.025
+    assert g["on_grid"] > 0.9
+    assert not is_beatless_grid(beats, downbeats, float(beats[-1]), g)
+
+    # Swung club tracks with high on_grid (>0.85) tolerate 25..35 ms jitter; low on_grid stays beatless.
+    assert not is_beatless_grid(
+        beats, downbeats, float(beats[-1]),
+        {"bpm": 140.0, "local_jitter": 0.031, "on_grid": 0.94, "octave_switch_share": 0.1},
+    )
+    assert is_beatless_grid(
+        beats, downbeats, float(beats[-1]),
+        {"bpm": 140.0, "local_jitter": 0.031, "on_grid": 0.55, "octave_switch_share": 0.1},
+    )
 
 
 def test_beats_per_bar_detects_waltz_and_four_four():
