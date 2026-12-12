@@ -28,11 +28,12 @@ import (
 )
 
 type Server struct {
-	router   chi.Router
-	ds       model.DataStore
-	appRoot  string
-	broker   events.Broker
-	insights metrics.Insights
+	router     chi.Router
+	ds         model.DataStore
+	appRoot    string
+	broker     events.Broker
+	insights   metrics.Insights
+	listenAddr chan string // optional test hook notified once the listener is bound
 }
 
 func New(ds model.DataStore, broker events.Broker, insights metrics.Insights) *Server {
@@ -90,6 +91,13 @@ func (s *Server) Run(ctx context.Context, addr string, port int, tlsCert string,
 		listener, err = net.Listen("tcp", addr)
 		if err != nil {
 			return fmt.Errorf("creating tcp listener: %w", err)
+		}
+	}
+
+	if s.listenAddr != nil {
+		select {
+		case s.listenAddr <- listener.Addr().String():
+		default:
 		}
 	}
 

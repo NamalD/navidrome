@@ -171,27 +171,30 @@ var _ = Describe("TLS support", func() {
 					},
 				}
 
-				// Start the server in a goroutine
+				server.listenAddr = make(chan string, 1)
+
+				// Start the server in a goroutine on an ephemeral port
 				ctx, cancel := context.WithCancel(GinkgoT().Context())
 				defer cancel()
 
 				errChan := make(chan error, 1)
 				go func() {
-					errChan <- server.Run(ctx, "127.0.0.1", 14534, certFile, keyFile)
+					errChan <- server.Run(ctx, "127.0.0.1", 0, certFile, keyFile)
 				}()
 
-				Eventually(func() error {
-					// Make an HTTPS request to the server
-					resp, err := httpClient.Get("https://127.0.0.1:14534/ping")
-					if err != nil {
-						return err
-					}
-					defer resp.Body.Close()
-					if resp.StatusCode != http.StatusOK {
-						return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-					}
-					return nil
-				}, 2*time.Second, 100*time.Millisecond).Should(Succeed())
+				var addr string
+				select {
+				case addr = <-server.listenAddr:
+				case err := <-errChan:
+					Fail(fmt.Sprintf("Server exited before listening: %v", err))
+				case <-time.After(10 * time.Second):
+					Fail("Server did not start listening in time")
+				}
+
+				resp, err := httpClient.Get("https://" + addr + "/ping")
+				Expect(err).ToNot(HaveOccurred())
+				defer resp.Body.Close()
+				Expect(resp.StatusCode).To(Equal(http.StatusOK))
 
 				// Stop the server
 				cancel()
@@ -200,7 +203,7 @@ var _ = Describe("TLS support", func() {
 				select {
 				case <-errChan:
 					// Server stopped
-				case <-time.After(2 * time.Second):
+				case <-time.After(5 * time.Second):
 					Fail("Server did not stop in time")
 				}
 			})
