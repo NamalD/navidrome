@@ -68,11 +68,37 @@ var _ = Describe("Camelot keys", func() {
 
 	It("finds the semitone shift that fits", func() {
 		// C# major, a semitone up from C: shifting it down a semitone makes it C.
-		s, score := bestShift(cMajor, Key{PitchClass: 1, Confidence: "high"}, 0)
+		s, score := bestShift(cMajor, Key{PitchClass: 1, Confidence: "high"}, 0, 0)
 		Expect(s).To(Equal(-1))
 		Expect(score).To(BeNumerically("~", 0.9, 1e-9))
-		s, _ = bestShift(cMajor, gMajor, 0)
+		s, _ = bestShift(cMajor, gMajor, 0, 0)
 		Expect(s).To(Equal(0))
+	})
+
+	It("never transposes when either key has low confidence", func() {
+		cLow := Key{PitchClass: 0, Confidence: "low"}
+		csharpHigh := Key{PitchClass: 1, Confidence: "high"}
+		csharpLow := Key{PitchClass: 1, Confidence: "low"}
+
+		s, score := bestShift(cLow, csharpHigh, 0, 0)
+		Expect(s).To(Equal(0))
+		Expect(score).To(BeNumerically("~", 0.25, 1e-9))
+
+		s, _ = bestShift(cMajor, csharpLow, 0, 0)
+		Expect(s).To(Equal(0))
+
+		s, _ = bestShift(cLow, csharpLow, 0, 0)
+		Expect(s).To(Equal(0))
+	})
+
+	It("penalises continuing a shifted chain so natural 0-semitone fits win", func() {
+		// Current track is already shifted -1 and sounding in C major.
+		// G major fits naturally at 0 semitones (0.85), while C# major needs -1 to match C (1.0 - 0.40 = 0.60).
+		sNat, scoreNat := bestShift(cMajor, gMajor, 0, -1)
+		sStay, scoreStay := bestShift(cMajor, Key{PitchClass: 1, Confidence: "high"}, 0, -1)
+		Expect(sNat).To(Equal(0))
+		Expect(sStay).To(Equal(-1))
+		Expect(scoreNat).To(BeNumerically(">", scoreStay))
 	})
 })
 
@@ -177,6 +203,47 @@ var _ = Describe("Choose", func() {
 		// The current song's own shift counts: C shifted up is C#, which fits C# as is.
 		p = best(lib, Request{Current: "a", Semitones: 1})
 		Expect(p.Transition.Semitones).To(Equal(0))
+	})
+
+	It("does not pitch-shift pairs when either key is low confidence", func() {
+		lib := map[string]*Analysis{
+			"a_low":      song("A Low", 124, 64, Key{PitchClass: 0, Confidence: "low"}, 0),
+			"a_high":     song("A High", 124, 64, cMajor, 0),
+			"csharp_low": song("C sharp Low", 124, 64, Key{PitchClass: 1, Confidence: "low"}, 0),
+			"csharp_hi":  song("C sharp Hi", 124, 64, Key{PitchClass: 1, Confidence: "high"}, 0),
+		}
+		p, err := PlanTo(lib, Request{Current: "a_low"}, "csharp_hi")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Semitones).To(Equal(0))
+
+		p, err = PlanTo(lib, Request{Current: "a_high"}, "csharp_low")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Semitones).To(Equal(0))
+
+		p, err = PlanTo(lib, Request{Current: "a_low"}, "csharp_low")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Semitones).To(Equal(0))
+	})
+
+	It("drifts a shifted chain back to 0 semitones when the keys allow", func() {
+		// Start on a C# major track currently playing shifted -1 (sounding in C major).
+		// Candidate "return_zero" (G major) matches C major at 0 semitones (0.85), while "stay_shifted"
+		// (C# major) would match C major only by staying at -1 semitone.
+		lib := map[string]*Analysis{
+			"cur":          song("Cur", 124, 64, Key{PitchClass: 1, Confidence: "high"}, 0),
+			"return_zero":  song("Return Zero", 124, 64, gMajor, 0),
+			"stay_shifted": song("Stay Shifted", 124, 64, Key{PitchClass: 1, Confidence: "high"}, 0),
+			"next_zero":    song("Next Zero", 124, 64, Key{PitchClass: 2, Confidence: "high"}, 0),
+		}
+		p := best(lib, Request{Current: "cur", Semitones: -1})
+		Expect(p.SongID).To(Equal("return_zero"))
+		Expect(p.Transition.Semitones).To(Equal(0))
+
+		set, err := PlanSet(lib, SetRequest{Current: "cur", Semitones: -1, Count: 2}, nil, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(set.Tracks).To(HaveLen(2))
+		Expect(set.Tracks[0].Transition.Semitones).To(Equal(0))
+		Expect(set.Tracks[1].Transition.Semitones).To(Equal(0))
 	})
 
 	It("plans into a song the user queued, even a poor fit", func() {

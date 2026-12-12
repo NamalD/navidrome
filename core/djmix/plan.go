@@ -311,7 +311,7 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 }
 
 func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float64, energyDelta float64) Plan {
-	semis, keyScore := bestShift(a.Key.Shifted(req.Semitones), b.Key, energyDelta)
+	semis, keyScore := bestShift(a.Key.Shifted(req.Semitones), b.Key, energyDelta, req.Semitones)
 	t, tempoScore, vocalPenalty := planTransition(a, b, req.Rate, keyScore, req.LastTransition, req.AllowedTypes)
 	isBeatmatched := t.Type == Blend || t.Type == Filter || t.Type == Duck || t.Type == StemBlend
 	if isBeatmatched {
@@ -1185,21 +1185,34 @@ func outPhrase(a *Analysis, bars int) int {
 	return last
 }
 
-// bestShift is the transposition of b (within MaxSemitones) that fits after a best, and its score. A key the
-// detectors disagreed on counts for less, and every semitone costs a little.
-func bestShift(a, b Key, energyDelta float64) (int, float64) {
-	best, bestScore := 0, -1.0
+// bestShift is the transposition of b (within MaxSemitones) that fits after a best, and its score.
+// When either key estimate is low confidence it never transposes (returns 0) and dampens the score
+// toward neutral. Every semitone costs a little, and continuing an already-shifted chain (curSemitones != 0)
+// costs more so the mix prefers candidates that fit naturally at 0 semitones and drifts back to original pitch.
+func bestShift(a, b Key, energyDelta float64, curSemitones int) (int, float64) {
+	if a.Confidence == "low" || b.Confidence == "low" {
+		raw := DirectionalKeyScore(a, b, energyDelta)
+		return 0, 0.5 + (math.Max(raw, 0)-0.5)*0.5
+	}
+	shiftCost := 0.10
+	if curSemitones != 0 {
+		shiftCost = 0.40
+	}
+	best, bestScore := 0, DirectionalKeyScore(a, b, energyDelta)
 	for s := -MaxSemitones; s <= MaxSemitones; s++ {
-		score := DirectionalKeyScore(a, b.Shifted(s), energyDelta) - 0.1*math.Abs(float64(s))
+		if s == 0 {
+			continue
+		}
+		raw := DirectionalKeyScore(a, b.Shifted(s), energyDelta)
+		if raw <= 0 {
+			continue
+		}
+		score := raw - shiftCost*math.Abs(float64(s))
 		if score > bestScore {
 			best, bestScore = s, score
 		}
 	}
-	trust := 1.0
-	if a.Confidence == "low" || b.Confidence == "low" {
-		trust = 0.5
-	}
-	return best, 0.5 + (math.Max(bestScore, 0)-0.5)*trust
+	return best, math.Max(bestScore, 0)
 }
 
 // sessionSound is the sound to stay close to: the current song, with the recent history pulling a little.
