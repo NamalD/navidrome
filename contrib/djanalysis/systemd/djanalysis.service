@@ -22,4 +22,6 @@ CPUQuota=25%
 ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis run --stems
 # Lyric moods for lyrical DJ mode: only songs with new or changed lyrics go to the writer (DJ_LYRICS_WRITER).
 ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis lyrics
+# Vocal harshness backfill for any cached stems not yet scored during `run --stems`.
+ExecStart=-%h/hdd/djanalysis/venv/bin/python -m djanalysis harshness
 ExecStart=%h/hdd/djanalysis/venv/bin/python -m djanalysis upload

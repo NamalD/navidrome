@@ -19,6 +19,7 @@ Per song, downloaded as the original file through the Subsonic `download` endpoi
 | `bar_energy_db` | Per bar: energy in low (<150 Hz), mid, high (>2.5 kHz) and full band, dB |
 | `beats_per_bar` | Detected meter (3, 4, or 6 beats per bar) from median beats between consecutive downbeats |
 | `bar_vocal_ratio` | Per-bar 0..1 vocal prominence (from Demucs vocal stem RMS when `--stems` is used, else a spectral vocal-band tonality estimate) |
+| `vocal_harshness` | Per-song 0..1 screamed-vocal harshness from the Demucs vocal stem (Discogs-EffNet + bundled linear head, RMS-gated; null for instrumentals), used by the planner's vocal-delivery guard |
 | `phrases` | Bar indices where a section starts: peaks in bar-to-bar change of the band energies, at least 8 bars apart, snapped to 4-bar steps |
 | `sections` | Named phrase spans (`intro`, `verse`, `chorus`, `breakdown`, `drop`, `outro`) classified from energy, low-end, vocal ratio, and position |
 | `stems` | Optional (`--stems`, schema 3): lossless 16-bit FLAC intro/outro 45 s clips (`intro_vocals`, `intro_inst`, `intro_drums`, `outro_vocals`, `outro_inst`, `outro_drums`) extracted via 4-stem `htdemucs` and uploaded to `/api/dj/upload/{id}/stems/{part}` |
@@ -55,6 +56,7 @@ Settings come from `~/.config/nowplaylist/`, shared with nowplaylist: the Navidr
 ~/hdd/djanalysis/venv/bin/python -m djanalysis status [--watch] [--offline] [--sync] [--json]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis regrid [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis mood [--limit N] [--id SONG_ID] [--force] [--dry-run]
+~/hdd/djanalysis/venv/bin/python -m djanalysis harshness [--limit N] [--id SONG_ID] [--force] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics [--limit N] [--id SONG_ID] [--force] [--writer claude|agy] [--model M] [--dry-run]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis lyrics-eval [--judge claude|agy] [--html] [--rankings FILE] [--new]
 ~/hdd/djanalysis/venv/bin/python -m djanalysis pull [--out-dir DIR]

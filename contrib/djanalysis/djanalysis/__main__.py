@@ -39,6 +39,7 @@ from .subsonic import Client, Uploader, load_settings  # noqa: E402
 CACHE = HOME / "cache"
 LYRICS = HOME / "lyrics"
 STEMS = HOME / "stems"
+VOCALS = HOME / "vocals"
 TMP = HOME / "tmp"
 FEEDBACK_FILE = HOME / "dj-feedback.jsonl"
 MIX_LOG_FILE = HOME / "dj-mix-log.jsonl"
@@ -655,6 +656,74 @@ def mood_pass(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def harshness_pass(args: argparse.Namespace) -> int:
+    """Backfills `vocal_harshness` (0..1) on cached analyses from existing Demucs vocal stems (CPU-only, offline)."""
+    import numpy as np
+
+    from . import harshness
+    from .analyse import Models
+
+    model = harshness.load_model()
+    if model is None:
+        print(f"vocal harshness model not found at {harshness.MODEL_PATH}", flush=True)
+        return 1
+
+    want_ids = set(args.id) if args.id else None
+    todo: list[tuple[str, Path, dict, str]] = []
+    for p in sorted(CACHE.glob("*.json")):
+        sid = p.stem
+        if want_ids and sid not in want_ids:
+            continue
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if not args.force and "vocal_harshness" in data:
+            continue
+        if (STEMS / sid / "intro_vocals.flac").exists():
+            todo.append((sid, p, data, "stems"))
+        elif (VOCALS / f"{sid}.npz").exists():
+            todo.append((sid, p, data, "vocals"))
+
+    if args.limit:
+        todo = todo[: args.limit]
+    print(f"{len(todo)} cached songs with vocal stems to score for vocal_harshness", flush=True)
+    if not todo or args.dry_run:
+        return 0
+
+    effnet = None
+    if any(src == "stems" for _, _, _, src in todo):
+        effnet, _ = Models.load_effnet_and_moods()
+
+    failed = 0
+    scored = 0
+    start = time.time()
+    for n, (sid, out, data, src) in enumerate(todo, 1):
+        meta = data.get("source") or {}
+        label = f"{meta.get('artist', '?')} - {meta.get('title', sid)}"
+        try:
+            if src == "stems":
+                score = harshness.score_stem_dir(effnet, STEMS / sid, data.get("stems"), model=model)
+            else:
+                v = np.load(VOCALS / f"{sid}.npz")
+                rms = np.nan_to_num(v["hand"][:, 3]) if "hand" in v else None
+                score = harshness.score_frames(model, v["emb"], rms)
+        except Exception as e:
+            failed += 1
+            print(f"[{n}/{len(todo)}] FAILED harshness {label}: {e}", flush=True)
+            continue
+        data["vocal_harshness"] = score
+        tmp_out = out.with_suffix(".json.tmp")
+        tmp_out.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
+        tmp_out.replace(out)
+        if score is not None:
+            scored += 1
+        tag = f"{score:.3f}" if score is not None else "none (instrumental)"
+        print(f"[{n}/{len(todo)}] (harshness/{src}) {label}: {tag}", flush=True)
+    print(f"done in {time.time() - start:.0f}s ({scored} scored, {len(todo) - scored - failed} skipped/instrumental, {failed} failed)", flush=True)
+    return 1 if failed else 0
+
+
 def cadence_pass(args: argparse.Namespace) -> int:
     """Backfills rhythmic `vocal_cadence` vectors on cached analyses (CPU-only, no GPU models required)."""
     import numpy as np
@@ -935,6 +1004,11 @@ def main() -> int:
     c.add_argument("--id", action="append", default=[])
     c.add_argument("--force", action="store_true")
     c.add_argument("-n", "--dry-run", action="store_true")
+    vh = sub.add_parser("harshness", help="populate vocal_harshness (0..1) from cached Demucs vocal stems (CPU-only)")
+    vh.add_argument("--limit", type=int, default=0)
+    vh.add_argument("--id", action="append", default=[])
+    vh.add_argument("--force", action="store_true")
+    vh.add_argument("-n", "--dry-run", action="store_true")
     g = sub.add_parser("regrid", help="refit cached beat grids from their beats (no audio needed)")
     g.add_argument("-n", "--dry-run", action="store_true", help="only say how many would change")
     ly = sub.add_parser("lyrics", help="describe lyric moods (Claude or Antigravity) and add them to cached analyses")
@@ -986,6 +1060,7 @@ def main() -> int:
     return {
         "run": run,
         "mood": mood_pass,
+        "harshness": harshness_pass,
         "cadence": cadence_pass,
         "regrid": regrid,
         "lyrics": lyrics_pass,

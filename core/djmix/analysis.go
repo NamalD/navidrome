@@ -103,8 +103,9 @@ type Analysis struct {
 	Key           Key           `json:"key"`
 	LoudnessLUFS  *float64      `json:"loudness_lufs,omitempty"`
 	BarEnergy     [][4]float64  `json:"bar_energy_db,omitempty"`   // [low, mid, high, full] dB per bar
-	BarVocalRatio []float64     `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
-	VocalCadence  *VocalCadence `json:"vocal_cadence,omitempty"`   // rhythmic vocal flow vectors
+	BarVocalRatio  []float64     `json:"bar_vocal_ratio,omitempty"` // 0..1 vocal prominence per bar (schema 2+)
+	VocalCadence   *VocalCadence `json:"vocal_cadence,omitempty"`   // rhythmic vocal flow vectors
+	VocalHarshness *float64      `json:"vocal_harshness,omitempty"` // 0..1 screamed-vocal harshness from Demucs vocal stem (nil when instrumental/unanalysed)
 	Phrases       []int         `json:"phrases"`                   // indices into Downbeats where a section starts
 	Sections      []Section     `json:"sections,omitempty"`        // named sections (schema 2+)
 	Mood          *Mood         `json:"mood,omitempty"`            // automatic Essentia mood probabilities
@@ -171,6 +172,15 @@ func ParseAnalysis(doc []byte) (*Analysis, error) {
 	normalize(a.Embedding)
 	if a.LyricsMood != nil {
 		normalize(a.LyricsMood.Embedding)
+	}
+	if a.VocalHarshness != nil {
+		v := *a.VocalHarshness
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			a.VocalHarshness = nil
+		} else {
+			c := clamp01(v)
+			a.VocalHarshness = &c
+		}
 	}
 	return &a, nil
 }

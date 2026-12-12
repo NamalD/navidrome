@@ -101,9 +101,11 @@ type Score struct {
 	// ValenceJump is what the valence guard took off Total (0..0.25) for a big jump in lyric valence.
 	ValenceJump float64 `json:"valenceJump,omitempty"`
 	// ArousalJump is what the upward lyric arousal guard took off Total (0..0.18).
-	ArousalJump  float64 `json:"arousalJump,omitempty"`
-	vocalPenalty float64
-	flowAdj      float64
+	ArousalJump float64 `json:"arousalJump,omitempty"`
+	// VocalHarshnessJump is what the vocal-delivery guard took off Total (0..0.35) for a big step in harshness.
+	VocalHarshnessJump float64 `json:"vocalHarshnessJump,omitempty"`
+	vocalPenalty       float64
+	flowAdj            float64
 }
 
 // Plan is the planner's answer: the next song and how to get there.
@@ -222,6 +224,7 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 	}
 	lyricCentroid, _ := sessionLyrics(lib, a, req.History)
 	ref := lyricRef(lib, req.Current, req.History)
+	hRef := harshnessRef(lib, req.Current, req.History)
 	candSongs := make([]*Analysis, len(cands))
 	for i, c := range cands {
 		candSongs[i] = c.b
@@ -247,13 +250,15 @@ func Rank(lib map[string]*Analysis, req Request) ([]Plan, error) {
 		whiplash, short := moodWhiplashPenalty(lib, req.Current, req.History, c.b), shortTrackPenalty(c.b)
 		vPen := valenceJumpPenalty(lib, req.Current, req.History, c.b)
 		aPen := arousalJumpPenalty(lib, req.Current, req.History, c.b)
+		hPen := vocalHarshnessJumpPenalty(lib, req.Current, req.History, c.b)
 		novAdj := noveltyAdjustment(req.Stats, now, req.Current, req.History, c.id)
-		p.Score.Novelty, p.Score.ValenceJump, p.Score.ArousalJump = novAdj, vPen, aPen
-		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen - aPen)
+		p.Score.Novelty, p.Score.ValenceJump, p.Score.ArousalJump, p.Score.VocalHarshnessJump = novAdj, vPen, aPen, hPen
+		p.Score.Total = clamp01(p.Score.Total + novAdj - divPen - whiplash - short - vPen - aPen - hPen)
 		p.Explain.splitSound(a, c.b, ref, rank, lyricRank[i], hasLyric[i])
 		p.Explain.adjustments(novAdj, divPen, whiplash, short)
 		p.Explain.valenceJump(vPen, ref, c.b)
 		p.Explain.arousalJump(aPen, ref, c.b)
+		p.Explain.vocalHarshnessJump(hPen, hRef, c.b)
 		plans[i] = p
 	}
 	sortPlans(plans)

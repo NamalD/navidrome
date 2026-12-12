@@ -152,6 +152,13 @@ analysis, made on the desktop by `djanalysis lyrics` (see `contrib/djanalysis/RE
 `GET /api/dj/upload/lyrics` (every song's lyrics, from tags or fetched, behind the upload key); the player never
 gets its embedding. Code: `core/djmix/lyrics.go`, `server/nativeapi/dj_lyrics.go`.
 
+**Vocal delivery.** Text-only lyrics cannot tell screamed delivery from laid-back singing. During stem extraction
+(`djanalysis run --stems`, or backfilled via `djanalysis harshness`), each song's isolated Demucs vocal stem is scored
+from 0 (clean/rapped/laid-back) to 1 (screamed) using Discogs-EffNet and a small bundled linear head
+(`contrib/djanalysis/djanalysis/harshness.py`), skipping instrumentals. In the planner (`core/djmix/harshness.go`),
+a jump in `vocal_harshness` above 0.30 (ramping to −0.35 at 0.65) penalises jarring screamed ↔ laid-back transitions
+in either direction and appears in the "Why?" breakdown.
+
 The mixer is `ui/src/audioplayer/dj`: `engine.js` has the gapless engine's interface, so the same `<audio>` facade
 puts it behind the player. Each song plays on a deck (`deck.js`): its FLAC stream is decoded piece by piece into a
 signalsmith-stretch node (with vocal formant compensation on pitch shifts and native loop segments), then through a trim

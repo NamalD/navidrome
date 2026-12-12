@@ -29,6 +29,7 @@ type SongFeatures struct {
 	HasStems         bool     `json:"hasStems,omitempty"`
 	LyricValence     *float64 `json:"lyricValence,omitempty"` // -1..1 from its lyric mood, when it has one
 	LyricArousal     *float64 `json:"lyricArousal,omitempty"`
+	VocalHarshness   *float64 `json:"vocalHarshness,omitempty"` // 0..1 screamed-vocal harshness, when scored
 }
 
 // PairFeatures describe the move from song From into song To.
@@ -80,6 +81,10 @@ func FeaturesFor(a *Analysis) *SongFeatures {
 	if a.hasLyricsMood() {
 		v, ar := round3(a.LyricsMood.Valence), round3(a.LyricsMood.Arousal)
 		f.LyricValence, f.LyricArousal = &v, &ar
+	}
+	if a.hasVocalHarshness() {
+		vh := round3(*a.VocalHarshness)
+		f.VocalHarshness = &vh
 	}
 	return f
 }

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import music
+from . import harshness, music
 
 SCHEMA_VERSION = 2
 STEM_SCHEMA_VERSION = 3
@@ -604,6 +604,7 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
 
     vocals = vocal_ratios(audio, bars, vocal_audio) if bars else []
     cadence = vocal_cadence(audio, bars, vocals, bpb=bpb, vocal_audio=vocal_audio) if bars else None
+    vocal_harsh = harshness.score_vocal_audio(models.effnet, vocal_audio, sr=SR) if vocal_audio is not None else None
     sections = music.classify_sections(energy, phrases, vocals) if len(bars) else []
     emb, mood, styles = embedding_mood_styles(models.effnet, models.mood_heads, models.style_head, path)
 
@@ -636,4 +637,6 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
         doc["styles"] = styles
     if stems_meta:
         doc["stems"] = stems_meta
+    if vocal_audio is not None:
+        doc["vocal_harshness"] = vocal_harsh
     return doc

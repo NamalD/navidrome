@@ -19,7 +19,7 @@ const runnersUp = 3
 // Factor is one part of a song's score: a weighted score (Weight × Score) or a signed adjustment (Score nil).
 // Points is what it added to the total (negative for a penalty).
 type Factor struct {
-	Name   string   `json:"name"`  // sound, lyrics, tempo, key, energy, trajectory, vocalClash, vocalFlow, novelty, spacing, moodJump, valenceJump, shortTrack, repeatExit, trajectoryStep
+	Name   string   `json:"name"`  // sound, lyrics, tempo, key, energy, trajectory, vocalClash, vocalFlow, novelty, spacing, moodJump, valenceJump, arousalJump, vocalHarshnessJump, shortTrack, repeatExit, trajectoryStep
 	Label  string   `json:"label"` // what it measures, in words, with the numbers behind it
 	Score  *float64 `json:"score,omitempty"`
 	Weight float64  `json:"weight,omitempty"`
@@ -294,6 +294,15 @@ func (e *Explanation) arousalJump(penalty float64, ref, b *Analysis) {
 	}
 	e.adjust("arousalJump", fmt.Sprintf("Lyrics jump sharply in intensity: arousal %+.2f (%s) → %+.2f (%s)",
 		ref.LyricsMood.Arousal, titleOf(ref, "the song before"), b.LyricsMood.Arousal, titleOf(b, "this song")), -penalty)
+}
+
+// vocalHarshnessJump adds the vocal-delivery guard's penalty (vocalHarshnessJumpPenalty) for b after ref, if any.
+func (e *Explanation) vocalHarshnessJump(penalty float64, ref, b *Analysis) {
+	if penalty <= 0 || !ref.hasVocalHarshness() || !b.hasVocalHarshness() {
+		return
+	}
+	e.adjust("vocalHarshnessJump", fmt.Sprintf("Vocal delivery jumps sharply: harshness %.2f (%s) → %.2f (%s)",
+		*ref.VocalHarshness, titleOf(ref, "the song before"), *b.VocalHarshness, titleOf(b, "this song")), -penalty)
 }
 
 // vocalFactors adds vocal clash and vocal flow adjustments to an explanation.
