@@ -39,6 +39,7 @@ from .subsonic import Client, Uploader, load_settings  # noqa: E402
 CACHE = HOME / "cache"
 LYRICS = HOME / "lyrics"
 STEMS = HOME / "stems"
+STEM_MANIFEST = HOME / "uploaded-stems.json"
 VOCALS = HOME / "vocals"
 TMP = HOME / "tmp"
 FEEDBACK_FILE = HOME / "dj-feedback.jsonl"
@@ -493,20 +494,90 @@ def lyrics_eval_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_stem_manifest(path: Path) -> dict[str, dict[str, dict[str, object]]]:
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _save_stem_manifest(path: Path, data: dict[str, dict[str, dict[str, object]]]) -> None:
+    _write_atomic_bytes(path, json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+
+
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        for chunk in iter(lambda: fp.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _stem_needs_upload(
+    song_id: str,
+    part: str,
+    local_size: int,
+    local_sha256: str,
+    remote_stems: dict[str, dict[str, int]] | None,
+    manifest: dict[str, dict[str, dict[str, object]]],
+) -> bool:
+    entry = (manifest.get(song_id) or {}).get(part)
+    manifest_sha = entry.get("sha256") if isinstance(entry, dict) else None
+    if remote_stems is not None:
+        remote_size = (remote_stems.get(song_id) or {}).get(part)
+        if remote_size is None or remote_size != local_size:
+            return True
+        if manifest_sha and manifest_sha != local_sha256:
+            return True
+        return False
+    return manifest_sha != local_sha256
+
+
 def upload(_: argparse.Namespace) -> int:
-    """Sends every cached analysis whose checksum differs from the one Navidrome holds."""
+    """Sends every cached analysis whose checksum differs from the one Navidrome holds,
+    skipping FLAC stem clips that are already unchanged on the server."""
     import hashlib
     import urllib.error
 
     up = Uploader.from_settings()
     remote = up.checksums()
-    sent = failed = 0
+    remote_stems = up.stems()
+    manifest = _load_stem_manifest(STEM_MANIFEST)
+    manifest_dirty = False
+
+    sent = failed = stems_sent = stems_skipped = 0
     files = sorted(CACHE.glob("*.json"))
-    to_upload: list[tuple[Path, bytes]] = []
+    # Collect work per song: (path, json_bytes_or_None, [(part, clip_path, size, sha256), ...])
+    to_upload: list[tuple[Path, bytes | None, list[tuple[str, Path, int, str]]]] = []
     for f in files:
+        sid = f.stem
         body = f.read_bytes()
-        if remote.get(f.stem) != hashlib.sha256(body).hexdigest():
-            to_upload.append((f, body))
+        json_changed = remote.get(sid) != hashlib.sha256(body).hexdigest()
+        stem_dir = STEMS / sid
+        pending_stems: list[tuple[str, Path, int, str]] = []
+        if stem_dir.is_dir():
+            for clip in sorted(stem_dir.glob("*.flac")):
+                if clip.stem not in STEM_PARTS:
+                    continue
+                local_size = clip.stat().st_size
+                local_sha = _file_sha256(clip)
+                if _stem_needs_upload(sid, clip.stem, local_size, local_sha, remote_stems, manifest):
+                    pending_stems.append((clip.stem, clip, local_size, local_sha))
+                else:
+                    stems_skipped += 1
+                    # Backfill local manifest when server already holds a matching stem clip.
+                    song_entry = manifest.setdefault(sid, {})
+                    if not isinstance(song_entry.get(clip.stem), dict) or song_entry[clip.stem].get("sha256") != local_sha:
+                        song_entry[clip.stem] = {"sha256": local_sha, "size": local_size}
+                        manifest_dirty = True
+        if json_changed or pending_stems:
+            to_upload.append((f, body if json_changed else None, pending_stems))
+
     if to_upload:
         report_status({
             "state": "uploading",
@@ -514,27 +585,33 @@ def upload(_: argparse.Namespace) -> int:
             "total": len(to_upload),
             "currentTrack": None,
         }, uploader=up)
-    for idx, (f, body) in enumerate(to_upload, 1):
+    for idx, (f, body, pending_stems) in enumerate(to_upload, 1):
+        sid = f.stem
         try:
-            up.put(f.stem, body)
-            sent += 1
-            # Upload cached intro/outro stem clips alongside updated schema 3 analyses.
-            stem_dir = STEMS / f.stem
-            if stem_dir.is_dir():
-                for clip in sorted(stem_dir.glob("*.flac")):
-                    if clip.stem in STEM_PARTS:
-                        up.put_stem(f.stem, clip.stem, clip.read_bytes())
+            if body is not None:
+                up.put(sid, body)
+                sent += 1
+            for part, clip, local_size, local_sha in pending_stems:
+                up.put_stem(sid, part, clip.read_bytes())
+                manifest.setdefault(sid, {})[part] = {"sha256": local_sha, "size": local_size}
+                manifest_dirty = True
+                stems_sent += 1
         except urllib.error.HTTPError as e:
             # 404: the song has gone from the library since it was analysed.
             failed += 1
-            print(f"upload {f.stem}: HTTP {e.code} {e.read(200).decode(errors='replace')}", flush=True)
+            print(f"upload {sid}: HTTP {e.code} {e.read(200).decode(errors='replace')}", flush=True)
         if idx % 5 == 0 or idx == len(to_upload):
+            if manifest_dirty:
+                _save_stem_manifest(STEM_MANIFEST, manifest)
+                manifest_dirty = False
             report_status({
                 "state": "uploading",
                 "current": idx,
                 "total": len(to_upload),
                 "currentTrack": None,
             }, uploader=up)
+    if manifest_dirty:
+        _save_stem_manifest(STEM_MANIFEST, manifest)
     if to_upload:
         report_status({
             "state": "error" if failed else "idle",
@@ -543,7 +620,12 @@ def upload(_: argparse.Namespace) -> int:
             "currentTrack": None,
             "lastUploadAt": now_iso(),
         }, uploader=up)
-    print(f"{len(files)} analyses, {sent} uploaded, {len(files) - sent - failed} unchanged, {failed} failed")
+    unchanged = max(0, len(files) - sent - failed)
+    print(
+        f"{len(files)} analyses, {sent} uploaded "
+        f"({stems_sent} stems uploaded, {stems_skipped} stems skipped), "
+        f"{unchanged} unchanged, {failed} failed"
+    )
     return 1 if failed else 0
 
 

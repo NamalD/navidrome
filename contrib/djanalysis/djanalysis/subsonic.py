@@ -122,6 +122,18 @@ class Uploader:
         with urllib.request.urlopen(self._request("GET", "/"), timeout=60) as r:
             return json.load(r)
 
+    def stems(self) -> dict[str, dict[str, int]] | None:
+        """Stored stem sizes per song/part on Navidrome, or None if the server doesn't expose /stems yet."""
+        import urllib.error
+
+        try:
+            with urllib.request.urlopen(self._request("GET", "/stems"), timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
     def lyrics(self) -> dict[str, dict]:
         """Every song's lyrics Navidrome holds, from tags or fetched: {"<id>": {"sha256", "lang", "text"}}."""
         with urllib.request.urlopen(self._request("GET", "/lyrics"), timeout=120) as r:

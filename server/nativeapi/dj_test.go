@@ -522,4 +522,31 @@ var _ = Describe("DJ analysis endpoints", func() {
 		Expect(got.Worker).To(HaveKeyWithValue("game", "game.exe"))
 		Expect(got.Worker).To(HaveKeyWithValue("nextRunAt", "2026-12-02T00:31:34Z"))
 	})
+
+	It("reports stored stem clip sizes via GET /dj/upload/stems", func() {
+		dir := GinkgoT().TempDir()
+		conf.Server.DataFolder = conf.NewDir(dir)
+
+		mf := ds.MockedMediaFile.(*tests.MockMediaFileRepo)
+		mf.SetData(model.MediaFiles{{ID: "song-1", Title: "One"}})
+
+		Expect(upload(http.MethodGet, "/dj/upload/stems", "", "").Code).To(Equal(http.StatusUnauthorized))
+		w := upload(http.MethodGet, "/dj/upload/stems", "", "s3cret")
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(MatchJSON(`{}`))
+
+		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/intro_vocals", "fLaC12345", "s3cret").Code).To(Equal(http.StatusNoContent))
+		Expect(upload(http.MethodPut, "/dj/upload/song-1/stems/outro_inst", "fLaC1234567890", "s3cret").Code).To(Equal(http.StatusNoContent))
+
+		w = upload(http.MethodGet, "/dj/upload/stems", "", "s3cret")
+		Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+		var manifest map[string]map[string]int64
+		Expect(json.Unmarshal(w.Body.Bytes(), &manifest)).To(Succeed())
+		Expect(manifest).To(Equal(map[string]map[string]int64{
+			"song-1": {
+				"intro_vocals": 9,
+				"outro_inst":   14,
+			},
+		}))
+	})
 })

@@ -49,6 +49,7 @@ var validStemParts = map[string]bool{
 // a key they don't exist.
 //
 //	GET /dj/upload                  {"<song id>": "<sha256 of the stored analysis>", ...}
+//	GET /dj/upload/stems            {"<song id>": {"<part>": <size bytes>, ...}, ...}
 //	GET /dj/upload/lyrics           {"<song id>": {"sha256", "lang", "text"}, ...} for songs with lyrics
 //	GET /dj/upload/feedback         all stored DJ feedback ratings as JSON Lines (oldest first)
 //	GET /dj/upload/logs             rolling DJ mix & passive outcome logs (.1 + current) as JSON Lines
@@ -61,6 +62,7 @@ func (api *Router) addDJUploadRoute(r chi.Router) {
 	}
 	r.With(djUploadKeyMiddleware).Route("/dj/upload", func(r chi.Router) {
 		r.Get("/", api.getDJChecksums)
+		r.Get("/stems", api.getDJStemManifest)
 		r.Get("/lyrics", api.getDJLyrics)
 		r.Get("/feedback", api.getDJUploadFeedback)
 		r.Get("/logs", api.getDJUploadLogs)
@@ -428,6 +430,50 @@ func djStemPath(songID, part string) (string, bool) {
 		return "", false
 	}
 	return target, true
+}
+
+func (api *Router) getDJStemManifest(w http.ResponseWriter, r *http.Request) {
+	base := filepath.Join(conf.Server.DataFolder.String(), "dj-stems")
+	manifest := make(map[string]map[string]int64)
+	songDirs, err := os.ReadDir(base)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Error(r.Context(), "Error reading DJ stem directory", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, r, manifest)
+		return
+	}
+	for _, sd := range songDirs {
+		if !sd.IsDir() {
+			continue
+		}
+		songID := sd.Name()
+		files, err := os.ReadDir(filepath.Join(base, songID))
+		if err != nil {
+			continue
+		}
+		parts := make(map[string]int64)
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".flac") {
+				continue
+			}
+			part := strings.TrimSuffix(f.Name(), ".flac")
+			if !validStemParts[part] {
+				continue
+			}
+			info, err := f.Info()
+			if err != nil {
+				continue
+			}
+			parts[part] = info.Size()
+		}
+		if len(parts) > 0 {
+			manifest[songID] = parts
+		}
+	}
+	writeJSON(w, r, manifest)
 }
 
 func (api *Router) putDJStem(w http.ResponseWriter, r *http.Request) {
