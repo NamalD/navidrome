@@ -311,13 +311,18 @@ func PlanTo(lib map[string]*Analysis, req Request, id string) (*Plan, error) {
 }
 
 func planFor(a *Analysis, id string, b *Analysis, req Request, similarity float64, energyDelta float64) Plan {
-	semis, keyScore := bestShift(a.Key.Shifted(req.Semitones), b.Key, energyDelta, req.Semitones)
+	aKey := a.Key.Shifted(req.Semitones)
+	semis, keyScore := bestShift(aKey, b.Key, energyDelta, req.Semitones)
 	t, tempoScore, vocalPenalty := planTransition(a, b, req.Rate, keyScore, req.LastTransition, req.AllowedTypes)
 	isBeatmatched := t.Type == Blend || t.Type == Filter || t.Type == Duck || t.Type == StemBlend
 	if isBeatmatched {
 		t.Semitones = semis
 	} else {
+		// Non-beatmatched transitions (echo, reverb, cut, fade) do not pitch-shift B,
+		// so score key compatibility on B's unshifted key rather than an unapplied shift.
+		semis = 0
 		t.Semitones = 0
+		keyScore = unshiftedKeyScore(aKey, b.Key, energyDelta)
 	}
 	flow, hasFlow := vocalFlowScore(a, b)
 	flowAdj := 0.0
@@ -1185,14 +1190,22 @@ func outPhrase(a *Analysis, bars int) int {
 	return last
 }
 
+// unshiftedKeyScore scores b after a without transposing b, damping toward neutral when either key is low confidence.
+func unshiftedKeyScore(a, b Key, energyDelta float64) float64 {
+	raw := math.Max(DirectionalKeyScore(a, b, energyDelta), 0)
+	if a.Confidence == "low" || b.Confidence == "low" {
+		return 0.5 + (raw-0.5)*0.5
+	}
+	return raw
+}
+
 // bestShift is the transposition of b (within MaxSemitones) that fits after a best, and its score.
 // When either key estimate is low confidence it never transposes (returns 0) and dampens the score
 // toward neutral. Every semitone costs a little, and continuing an already-shifted chain (curSemitones != 0)
 // costs more so the mix prefers candidates that fit naturally at 0 semitones and drifts back to original pitch.
 func bestShift(a, b Key, energyDelta float64, curSemitones int) (int, float64) {
 	if a.Confidence == "low" || b.Confidence == "low" {
-		raw := DirectionalKeyScore(a, b, energyDelta)
-		return 0, 0.5 + (math.Max(raw, 0)-0.5)*0.5
+		return 0, unshiftedKeyScore(a, b, energyDelta)
 	}
 	shiftCost := 0.10
 	if curSemitones != 0 {

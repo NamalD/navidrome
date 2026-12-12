@@ -246,6 +246,36 @@ var _ = Describe("Choose", func() {
 		Expect(set.Tracks[1].Transition.Semitones).To(Equal(0))
 	})
 
+	It("scores non-beatmatched transitions on the unshifted key instead of an unapplied shift", func() {
+		// C major -> C# major would get 0.9 if shifted -1 st, but at 124 -> 95 BPM it plans Echo with Semitones=0.
+		lib := map[string]*Analysis{
+			"a":       song("A", 124, 64, cMajor, 0),
+			"csharp":  song("C sharp Far", 95, 64, Key{PitchClass: 1, Confidence: "high"}, 0),
+			"natural": song("Natural Far", 95, 64, cMajor, 0),
+		}
+		pClash, err := PlanTo(lib, Request{Current: "a", Explain: true}, "csharp")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pClash.Transition.Type).To(Equal(Echo))
+		Expect(pClash.Transition.Semitones).To(Equal(0))
+		Expect(pClash.Score.Key).To(Equal(0.0))
+		Expect(pClash.Explain.label("key")).To(Equal("Key 8B → 3B"))
+
+		// Fade (beatless) also uses unshifted key score.
+		amb := song("Ambient C#", 60, 40, Key{PitchClass: 1, Confidence: "high"}, 0)
+		amb.Beatless = true
+		lib["amb"] = amb
+		pFade, err := PlanTo(lib, Request{Current: "a"}, "amb")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pFade.Transition.Type).To(Equal(Fade))
+		Expect(pFade.Transition.Semitones).To(Equal(0))
+		Expect(pFade.Score.Key).To(Equal(0.0))
+
+		// Among non-beatmatched candidates, an unshifted key match beats one that would have needed a shift.
+		ranked, err := Rank(lib, Request{Current: "a", Exclude: []string{"amb"}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ranked[0].SongID).To(Equal("natural"))
+	})
+
 	It("plans into a song the user queued, even a poor fit", func() {
 		lib := map[string]*Analysis{
 			"a":   song("A", 124, 64, cMajor, 0),
