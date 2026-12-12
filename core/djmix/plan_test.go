@@ -276,6 +276,73 @@ var _ = Describe("Choose", func() {
 		Expect(ranked[0].SongID).To(Equal("natural"))
 	})
 
+	It("prefers a short phrase-end fade or cut over an overlap for key-clash pairs without stems", func() {
+		// Key-clash pair without stems (Am high -> Cm low, keyScore = 0.25, mirroring Being You -> Everything In Its Right Place).
+		a := song("Being You", 128, 132, aMinor, 0)
+		a.Phrases = []int{0, 16, 48, 80, 104, 116, 128}
+		a.BarEnergy = make([][4]float64, 132)
+		a.BarVocalRatio = make([]float64, 132)
+		for i := range 132 {
+			a.BarEnergy[i] = [4]float64{-12, -10, -14, -9}
+			a.BarVocalRatio[i] = 0.55
+		}
+		b := song("Everything", 124, 120, Key{PitchClass: 0, Minor: true, Confidence: "low"}, 0)
+		b.BarEnergy = make([][4]float64, 120)
+		b.BarVocalRatio = make([]float64, 120)
+		for i := range 120 {
+			b.BarEnergy[i] = [4]float64{-12, -10, -14, -10}
+			b.BarVocalRatio[i] = 0.10
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(Equal(Fade))
+		Expect(p.Transition.OutStart).To(Equal(a.Downbeats[128]))
+		Expect(p.Transition.OutEnd - p.Transition.OutStart).To(BeNumerically("<=", 6.0))
+		Expect(p.Transition.Semitones).To(Equal(0))
+
+		// Clean non-vocal breakdown on A into strong non-vocal entry on B with clashing keys (C major -> F# minor, keyScore=0) uses Cut.
+		aCut := song("ClashBreak", 124, 64, cMajor, 0)
+		aCut.BarEnergy = make([][4]float64, 64)
+		aCut.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			aCut.BarEnergy[i] = [4]float64{-10, -10, -12, -9}
+		}
+		aCut.Sections = []Section{{StartBar: 48, EndBar: 64, Label: "breakdown"}}
+		bCut := song("ClashStrong", 124, 64, Key{PitchClass: 6, Minor: true, Confidence: "high"}, 0)
+		bCut.BarEnergy = make([][4]float64, 64)
+		bCut.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			bCut.BarEnergy[i] = [4]float64{-10, -10, -12, -9}
+		}
+		pCut, err := PlanTo(map[string]*Analysis{"a": aCut, "b": bCut}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pCut.Transition.Type).To(Equal(Cut))
+		Expect(pCut.Transition.OutEnd).To(Equal(pCut.Transition.OutStart))
+		Expect(pCut.Transition.OutStart).To(BeNumerically(">=", 0.85*aCut.Duration))
+	})
+
+	It("places the exit near the song's natural end for tempo-incompatible pairs", func() {
+		// 75 BPM -> 175 BPM (2.33x ratio, mirroring Dumbest Girl Alive -> Liquor & Cigarettes),
+		// where the last phrase marker is at bar 32 (~70% of the song).
+		a := song("Dumbest", 75, 46, Key{PitchClass: 9, Minor: true, Confidence: "low"}, 0)
+		a.Phrases = []int{0, 32}
+		a.BarEnergy = make([][4]float64, 46)
+		for i := range 46 {
+			a.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+		b := song("Liquor", 175, 142, Key{PitchClass: 4, Minor: true, Confidence: "high"}, 0)
+		b.BarEnergy = make([][4]float64, 142)
+		for i := range 142 {
+			b.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(BeElementOf(Echo, Reverb))
+		Expect(p.Transition.OutStart).To(BeNumerically(">=", 0.85*a.Duration))
+		Expect(p.Transition.OutStart).To(BeNumerically(">", a.Downbeats[32]))
+		Expect(p.Transition.Semitones).To(Equal(0))
+	})
+
 	It("plans into a song the user queued, even a poor fit", func() {
 		lib := map[string]*Analysis{
 			"a":   song("A", 124, 64, cMajor, 0),

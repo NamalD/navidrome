@@ -396,7 +396,7 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 	// Never beatmatch mismatched meters (e.g. 4/4 into 3/4) or large tempo jumps (> ±8%).
 	if bpbA != bpbB || off > MaxRateChange {
 		if inBar == 0 {
-			pOut := outPhrase(a, echoBars)
+			pOut := nonBlendOutBar(a, echoBars)
 			inBar = inPhraseFor(a, b, pOut, echoBars, false)
 			inStart = b.Downbeats[inBar]
 		}
@@ -527,6 +527,51 @@ func planTransition(a, b *Analysis, rateA float64, keyScore float64, lastTransit
 			Rate:          1,
 			ReverbSeconds: 3.5,
 		}, 1 - off/MaxRateChange, clash * 0.15
+	}
+
+	// Key-clash pair without stem separation (vocals/harmony cannot be isolated):
+	// prefer a clean phrase-end Cut or short Fade over an 8-16 bar harmonic overlap.
+	if keyScore <= 0.25 && !hasStemsForBoth {
+		p := nonBlendOutBar(a, 2)
+		beat := 60 / a.BPM
+		hasEnergy := len(a.BarEnergy) > 0 && len(b.BarEnergy) > 0
+		aLowDip := hasEnergy && (a.sectionAt(p) == "breakdown" || a.barLow(p) < a.medianLow()-6.0)
+		bStrongEntry := !hasEnergy || b.barFull(inBar) >= b.medianFull()-2.5
+		aRelaxed := a.effectiveMood() != nil && a.effectiveMood().Relaxed > 0.65
+		aVocAtCut := meanVocalRange(a, max(0, p-1), min(p+2, len(a.BarVocalRatio)))
+		bVocAtEntry := meanVocalRange(b, inBar, min(inBar+2, len(b.BarVocalRatio)))
+		loudnessJump := 0.0
+		if hasEnergy {
+			loudnessJump = math.Abs(b.barFull(inBar) - a.barFull(p))
+		}
+		if aLowDip && bStrongEntry && !aRelaxed && aVocAtCut < 0.20 && bVocAtEntry < 0.20 && loudnessJump <= 10.5 && typeAllowed(allowedTypes, Cut) {
+			return Transition{
+				Type:        Cut,
+				OutStart:    a.Downbeats[p],
+				OutEnd:      a.Downbeats[p],
+				InStart:     inStart,
+				Bars:        0,
+				BeatsPerBar: bpbA,
+				Rate:        1,
+			}, 1 - off/MaxRateChange, 0
+		}
+		if typeAllowed(allowedTypes, Fade) {
+			fadeDur := math.Min(6.0, float64(2*bpbA)*beat)
+			outAt := a.Downbeats[p]
+			end := math.Min(outAt+fadeDur, a.audibleEnd())
+			if end <= outAt {
+				end = math.Min(outAt+fadeDur, a.Duration)
+			}
+			return Transition{
+				Type:        Fade,
+				OutStart:    outAt,
+				OutEnd:      end,
+				InStart:     nonBlendInStart(b, inBar, inStart),
+				Bars:        2,
+				BeatsPerBar: bpbA,
+				Rate:        1,
+			}, 1 - off/MaxRateChange, clash * 0.15
+		}
 	}
 
 	// Exposed drumless instrumental melodic/horn hook intro (e.g. Run Away With Me sax intro): B has no bass/drums
@@ -708,7 +753,7 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 	cueIn := nonBlendInStart(b, inBar, inStart)
 
 	if hasEnergy {
-		p := outPhrase(a, reverbBars)
+		p := nonBlendOutBar(a, reverbBars)
 		// Phrase-aligned Hard Cut: A is in a breakdown or low-bass dip, and B enters with strong energy.
 		// Never hard-cut out of relaxed/ambient tracks, active vocals, or across a steep loudness cliff.
 		aLowDip := a.sectionAt(p) == "breakdown" || a.barLow(p) < a.medianLow()-6.0
@@ -749,7 +794,7 @@ func planNonBlend(a, b *Analysis, bpb, inBar int, inStart float64, lastTransitio
 		}
 	}
 
-	p := outPhrase(a, echoBars)
+	p := nonBlendOutBar(a, echoBars)
 	end := math.Min(a.Downbeats[p]+float64(echoBars*bpb)*beat, a.Duration)
 	echoBeat := beat
 	if lastTransition == Echo {
@@ -1188,6 +1233,67 @@ func outPhrase(a *Analysis, bars int) int {
 		}
 	}
 	return last
+}
+
+// nonBlendOutBar picks an exit downbeat near the song's natural end for short non-overlapping
+// transitions (echo, reverb, cut, short fade) so tempo-incompatible or key-clashing pairs don't
+// abruptly leave mid-song when the track has no late phrase marker.
+func nonBlendOutBar(a *Analysis, bars int) int {
+	last := len(a.Downbeats) - 1 - bars
+	if last < 0 {
+		return 0
+	}
+	silentFloor := math.Max(a.medianFull()-13.0, -25.0)
+	isAudible := func(p int) bool {
+		if len(a.BarEnergy) == 0 {
+			return true
+		}
+		return meanBandRange(a, p, min(p+max(bars, 2), len(a.BarEnergy)), 3) >= silentFloor
+	}
+	endBar := last
+	if len(a.BarEnergy) > 0 {
+		for endBar > 0 && !isAudible(endBar) {
+			endBar--
+		}
+	}
+
+	// Prefer a genuine late phrase boundary in the last 15% of the track.
+	anchor := -1
+	for i := len(a.Phrases) - 1; i >= 0; i-- {
+		p := a.Phrases[i]
+		if p <= endBar {
+			if anchor < 0 {
+				anchor = p
+			}
+			if a.Downbeats[p] >= 0.85*a.Duration && isAudible(p) {
+				return p
+			}
+		}
+	}
+
+	// No phrase marker near the end: advance from the latest phrase in musical 4-bar increments
+	// toward the last audible bar so the track plays out near its natural end.
+	if anchor < 0 {
+		anchor = 0
+	}
+	best := anchor
+	if !isAudible(best) {
+		best = endBar
+	}
+	for p := anchor + 4; p <= endBar; p += 4 {
+		if isAudible(p) {
+			best = p
+		}
+	}
+	// If 4-bar stepping still left the exit before 85% of the track, step by 2 bars toward endBar.
+	if a.Downbeats[best] < 0.85*a.Duration {
+		for p := best + 2; p <= endBar; p += 2 {
+			if isAudible(p) {
+				best = p
+			}
+		}
+	}
+	return best
 }
 
 // unshiftedKeyScore scores b after a without transposing b, damping toward neutral when either key is low confidence.
