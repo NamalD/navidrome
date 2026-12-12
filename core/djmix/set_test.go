@@ -455,11 +455,14 @@ var _ = Describe("Multi-track set composition (PlanSet & Sequence)", func() {
 
 		// When both groove tracks have lossless stems (including intro_drums) and follow a StemBlend,
 		// alternate into a drum-stem Duck transition instead of repeating StemBlend indefinitely.
-		d1Stems := *d1
-		d2Stems := *d2
-		d1Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d1.Duration - 60, Parts: []string{"outro_vocals", "outro_inst", "outro_drums"}}
-		d2Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d2.Duration - 60, Parts: []string{"intro_vocals", "intro_inst", "intro_drums"}}
-		p, err = PlanTo(map[string]*Analysis{"a": &d1Stems, "b": &d2Stems}, Request{Current: "a", Rate: 1, LastTransition: StemBlend}, "b")
+		d1Stems := songWithEnergy("Groove1", 124, 64, cMajor, 0, 52, -7)
+		d2Stems := songWithEnergy("Groove2", 124, 64, cMajor, 0, 52, -7)
+		d1Stems.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d2Stems.Grid = &Grid{BPM: 124, LocalJitter: 0.007, OnGrid: 0.99}
+		d2Stems.Mood = &Mood{Danceable: 0.95, Party: 0.85}
+		d1Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d1Stems.Duration - 60, Parts: []string{"outro_vocals", "outro_inst", "outro_drums"}}
+		d2Stems.Stems = &StemInfo{IntroEnd: 45, OutroStart: d2Stems.Duration - 60, Parts: []string{"intro_vocals", "intro_inst", "intro_drums"}}
+		p, err = PlanTo(map[string]*Analysis{"a": d1Stems, "b": d2Stems}, Request{Current: "a", Rate: 1, LastTransition: StemBlend}, "b")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(p.Transition.Type).To(Equal(Duck))
 		Expect(p.Transition.DuckDepth).To(BeNumerically(">", 0.5))
