@@ -205,12 +205,14 @@ func (a *Analysis) beatmatchable() bool {
 		return false
 	}
 	if a.Grid != nil {
-		// Reject hallucinated rapid-pulse grids on ambient/glitch tracks (e.g. >210 BPM with high octave hopping).
-		if a.Grid.BPM > 210 && a.Grid.OctaveSwitchShare > 0.28 {
+		// Reject hallucinated rapid-pulse grids on ambient/glitch tracks (e.g. >210 BPM with high octave hopping),
+		// while preserving rock-solid double-time tracks (e.g. Kendrick Lamar - FEEL. at 220 BPM, on_grid >= 0.95).
+		if a.Grid.BPM > 210 && a.Grid.OctaveSwitchShare > 0.28 && a.Grid.OnGrid < 0.95 {
 			return false
 		}
 	}
-	// Reject tracks where beat_this emitted mostly degenerate 1-beat "bars" (ambient/organ/drone hallucinations).
+	// Reject tracks where beat_this emitted mostly degenerate 1-beat "bars" (ambient/organ/drone hallucinations),
+	// allowing slightly more extra downbeat markers on metronome-tight electronic grids (e.g. Overmono Remix).
 	if len(a.Downbeats) >= 16 && len(a.Beats) >= 16 {
 		singleBeatBars, totalBars := 0, 0
 		bi := 0
@@ -231,7 +233,11 @@ func (a *Analysis) beatmatchable() bool {
 				singleBeatBars++
 			}
 		}
-		if totalBars >= 12 && float64(singleBeatBars)/float64(totalBars) > 0.42 {
+		sbLimit := 0.42
+		if a.Grid != nil && a.Grid.LocalJitter <= 0.016 && a.Grid.OnGrid >= 0.75 {
+			sbLimit = 0.48
+		}
+		if totalBars >= 12 && float64(singleBeatBars)/float64(totalBars) > sbLimit {
 			return false
 		}
 	}

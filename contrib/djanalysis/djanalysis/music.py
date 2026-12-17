@@ -113,7 +113,7 @@ def is_beatless_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float, 
     on_grid = grid.get("on_grid", 0.0)
     if jitter > 0.035 or (jitter > 0.025 and on_grid < 0.85):
         return True
-    if grid["bpm"] > 210 and grid["octave_switch_share"] > 0.28:
+    if grid["bpm"] > 210 and grid["octave_switch_share"] > 0.28 and on_grid < 0.95:
         return True
     if len(downbeats) >= 16 and len(beats) >= 16:
         single_beat = 0
@@ -124,7 +124,8 @@ def is_beatless_grid(beats: np.ndarray, downbeats: np.ndarray, duration: float, 
             total += 1
             if int(np.sum((beats >= d0 - 0.05) & (beats < d1 - 0.05))) <= 1:
                 single_beat += 1
-        if total >= 12 and single_beat / total > 0.42:
+        sb_limit = 0.48 if (jitter <= 0.016 and on_grid >= 0.75) else 0.42
+        if total >= 12 and single_beat / total > sb_limit:
             return True
     return False
 
