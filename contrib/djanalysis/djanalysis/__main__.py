@@ -145,6 +145,61 @@ def can_upgrade_v1(path: Path, song: dict) -> dict | None:
     return None
 
 
+def release_gpu_memory() -> None:
+    """Frees PyTorch CUDA caches when stepping down from GPU to CPU low-profile mode."""
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def select_run_mode(
+    songs: list[dict],
+    cache_dir: Path,
+    *,
+    requested_device: str,
+    want_stems: bool,
+    force: bool,
+    ignore_game: bool,
+    low_profile: bool,
+    limit: int = 0,
+    blocking_game: str | None = None,
+) -> tuple[str, bool, list[dict], str | None]:
+    """Resolves (device, effective_want_stems, todo, paused_game).
+
+    When `low_profile` is enabled and a game is using the GPU, steps down to CPU-only base analysis (skipping
+    heavy htdemucs stems) so new tracks keep analysing with zero GPU/VRAM impact. Returns `paused_game` only
+    when nothing should run right now (either low_profile is off, or only stem work remains while gaming).
+    """
+    device = resolve_device(requested_device)
+    if not ignore_game and device == "cuda" and blocking_game:
+        if low_profile:
+            base_todo = [
+                s for s in songs
+                if force or not is_current(cache_dir / f"{s['id']}.json", s, want_stems=False)
+            ]
+            if limit:
+                base_todo = base_todo[:limit]
+            if base_todo:
+                return "cpu", False, base_todo, None
+            return "cuda", want_stems, [], blocking_game
+        return "cuda", want_stems, [], blocking_game
+
+    todo = [
+        s for s in songs
+        if force or not is_current(cache_dir / f"{s['id']}.json", s, want_stems=want_stems)
+    ]
+    if limit:
+        todo = todo[:limit]
+    return device, want_stems, todo, None
+
+
 def run(args: argparse.Namespace) -> int:
     CACHE.mkdir(parents=True, exist_ok=True)
     TMP.mkdir(parents=True, exist_ok=True)
@@ -153,12 +208,58 @@ def run(args: argparse.Namespace) -> int:
     if args.id:
         songs = [s for s in songs if s["id"] in set(args.id)]
     want_stems = bool(getattr(args, "stems", False))
-    todo = [s for s in songs if args.force or not is_current(CACHE / f"{s['id']}.json", s, want_stems=want_stems)]
-    if args.limit:
-        todo = todo[: args.limit]
-    print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
+    ignore_game = bool(getattr(args, "ignore_game", False))
+    low_profile = bool(getattr(args, "low_profile", False))
+    requested_device = getattr(args, "device", "auto")
+
     if args.dry_run:
+        todo = [s for s in songs if args.force or not is_current(CACHE / f"{s['id']}.json", s, want_stems=want_stems)]
+        if args.limit:
+            todo = todo[: args.limit]
+        print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
         return 0
+
+    blocking = None if ignore_game else game_running()
+    device, active_stems, todo, paused_game = select_run_mode(
+        songs,
+        CACHE,
+        requested_device=requested_device,
+        want_stems=want_stems,
+        force=bool(args.force),
+        ignore_game=ignore_game,
+        low_profile=low_profile,
+        limit=int(args.limit or 0),
+        blocking_game=blocking,
+    )
+    if paused_game:
+        short_game = short_game_name(paused_game)
+        reason = (
+            f"a game is using the GPU ({paused_game}); only stem work remains — waiting for GPU"
+            if low_profile
+            else f"a game is using the GPU ({paused_game}); not starting"
+        )
+        print(reason, flush=True)
+        report_status({
+            "state": "paused_game",
+            "game": short_game,
+            "current": 0,
+            "total": len(todo),
+            "currentTrack": None,
+            "pending": len(todo),
+            "totalSongs": len(songs),
+            "lastRunAt": now_iso(),
+            "lastResult": f"Skipped — game using GPU ({short_game})" if short_game else "Skipped — game using GPU",
+        })
+        return EX_TEMPFAIL
+
+    if low_profile and blocking and device == "cpu":
+        short_game = short_game_name(blocking)
+        print(
+            f"game using GPU ({short_game or blocking}); running in low-profile CPU mode (stems deferred)",
+            flush=True,
+        )
+
+    print(f"{len(songs)} songs, {len(todo)} to analyse", flush=True)
     if not todo:
         report_status({
             "state": "idle",
@@ -173,33 +274,17 @@ def run(args: argparse.Namespace) -> int:
             "lastResult": "Up to date (0 to analyse)",
         })
         return 0
-    ignore_game = bool(getattr(args, "ignore_game", False))
-    device = resolve_device(getattr(args, "device", "auto"))
-    if not ignore_game and device == "cuda" and (game := game_running()):
-        short_game = short_game_name(game)
-        print(f"a game is using the GPU ({game}); not starting", flush=True)
-        report_status({
-            "state": "paused_game",
-            "game": short_game,
-            "current": 0,
-            "total": len(todo),
-            "currentTrack": None,
-            "pending": len(todo),
-            "totalSongs": len(songs),
-            "lastRunAt": now_iso(),
-            "lastResult": f"Skipped — game using GPU ({short_game})" if short_game else "Skipped — game using GPU",
-        })
-        return EX_TEMPFAIL
 
     from .analyse import Models, analyse, decode, upgrade_to_v2
 
     models = None
     failed = 0
     upgraded = 0
+    skipped_stems = 0
     start = time.time()
     report_status({
         "state": "running",
-        "game": None,
+        "game": short_game_name(blocking) if (low_profile and blocking and device == "cpu") else None,
         "startedAt": now_iso(),
         "current": 0,
         "total": len(todo),
@@ -209,28 +294,41 @@ def run(args: argparse.Namespace) -> int:
         "failed": 0,
     })
     for n, song in enumerate(todo, 1):
-        if not ignore_game and device == "cuda" and n % 10 == 0 and (game := game_running()):
+        if not ignore_game and device == "cuda" and (game := game_running()):
             short_game = short_game_name(game)
-            print(f"a game started using the GPU ({game}); stopping after {n - 1}", flush=True)
-            report_status({
-                "state": "paused_game",
-                "game": short_game,
-                "current": n - 1,
-                "total": len(todo),
-                "currentTrack": None,
-                "pending": len(todo) - (n - 1),
-                "totalSongs": len(songs),
-                "failed": failed,
-                "lastRunAt": now_iso(),
-                "lastResult": (
-                    f"Paused after {n - 1}/{len(todo)} — game using GPU ({short_game})"
-                    if short_game
-                    else f"Paused after {n - 1}/{len(todo)} — game using GPU"
-                ),
-            })
-            return EX_TEMPFAIL
+            if low_profile:
+                print(
+                    f"game started using GPU ({short_game or game}); releasing GPU and switching to low-profile CPU mode (stems deferred)",
+                    flush=True,
+                )
+                models = None
+                release_gpu_memory()
+                device = "cpu"
+                active_stems = False
+            else:
+                print(f"a game started using the GPU ({game}); stopping after {n - 1}", flush=True)
+                report_status({
+                    "state": "paused_game",
+                    "game": short_game,
+                    "current": n - 1,
+                    "total": len(todo),
+                    "currentTrack": None,
+                    "pending": len(todo) - (n - 1),
+                    "totalSongs": len(songs),
+                    "failed": failed,
+                    "lastRunAt": now_iso(),
+                    "lastResult": (
+                        f"Paused after {n - 1}/{len(todo)} — game using GPU ({short_game})"
+                        if short_game
+                        else f"Paused after {n - 1}/{len(todo)} — game using GPU"
+                    ),
+                })
+                return EX_TEMPFAIL
         label = f"{song.get('artist')} - {song.get('title')}"
         out = CACHE / f"{song['id']}.json"
+        if not active_stems and not args.force and is_current(out, song, want_stems=False):
+            skipped_stems += 1
+            continue
         report_status({
             "state": "running",
             "game": None,
@@ -243,7 +341,7 @@ def run(args: argparse.Namespace) -> int:
         })
 
         # Fast incremental upgrade from cached schema 1 -> schema 2 without re-running GPU models.
-        v1 = None if (args.force or want_stems) else can_upgrade_v1(out, song)
+        v1 = None if (args.force or active_stems) else can_upgrade_v1(out, song)
         if v1 is not None:
             try:
                 audio = None
@@ -264,8 +362,8 @@ def run(args: argparse.Namespace) -> int:
             with tempfile.TemporaryDirectory(dir=TMP) as tmp:
                 try:
                     f = client.download(song["id"], Path(tmp) / f"track.{song.get('suffix', 'bin')}")
-                    stems_dir = STEMS / song["id"] if want_stems else None
-                    result = analyse(models, f, stems_dir=stems_dir)
+                    stems_dir = STEMS / song["id"] if active_stems else None
+                    result = analyse(models, f, stems_dir=stems_dir, device=device)
                 except Exception as e:  # one bad file must not stop the run
                     failed += 1
                     print(f"[{n}/{len(todo)}] FAILED {label}: {e}", flush=True)
@@ -281,8 +379,10 @@ def run(args: argparse.Namespace) -> int:
         print(f"[{n}/{len(todo)}] ({tag}) {label}: {result['bpm']:.1f} BPM{' (beatless)' if result['beatless'] else ''}, "
               f"{k['name']} {k['camelot']} ({k['confidence']})", flush=True)
     elapsed = int(round(time.time() - start))
-    done_count = len(todo) - failed
+    done_count = len(todo) - failed - skipped_stems
     summary = f"Analysed {done_count} {'song' if done_count == 1 else 'songs'} in {elapsed}s"
+    if device == "cpu" and low_profile and not active_stems:
+        summary += " (low-profile CPU)"
     if failed:
         summary += f" ({failed} failed)"
     report_status({
@@ -291,13 +391,13 @@ def run(args: argparse.Namespace) -> int:
         "current": len(todo),
         "total": len(todo),
         "currentTrack": None,
-        "pending": failed,
+        "pending": failed + skipped_stems,
         "totalSongs": len(songs),
         "failed": failed,
         "lastRunAt": now_iso(),
         "lastResult": summary,
     })
-    print(f"done in {time.time() - start:.0f}s ({upgraded} upgraded, {len(todo) - upgraded - failed} full, {failed} failed)", flush=True)
+    print(f"done in {time.time() - start:.0f}s ({upgraded} upgraded, {done_count - upgraded} full, {failed} failed)", flush=True)
     return 1 if failed else 0
 
 
@@ -1074,6 +1174,7 @@ def main() -> int:
     r.add_argument("--force", action="store_true")
     r.add_argument("--stems", action="store_true", help="also extract lossless intro/outro vocal, instrumental, and drum FLAC clips via htdemucs")
     r.add_argument("--ignore-game", action="store_true", help="run even if a game is using the GPU")
+    r.add_argument("--low-profile", action="store_true", help="when a game uses the GPU, switch to CPU-only base analysis (0%% GPU/VRAM) and defer stems")
     r.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="torch device for beat_this (auto falls back to cpu when VRAM < 1 GB)")
     r.add_argument("-n", "--dry-run", action="store_true", help="only say how many songs need analysing")
     m = sub.add_parser("mood", help="populate Essentia mood tags and Discogs styles on cached analyses (CPU-only)")

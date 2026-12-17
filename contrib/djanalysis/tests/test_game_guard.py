@@ -1,6 +1,6 @@
 import json
 
-from djanalysis.__main__ import allowed_gpu_apps, find_blocking_game, is_current
+from djanalysis.__main__ import allowed_gpu_apps, find_blocking_game, is_current, select_run_mode
 
 
 def test_is_current_treats_beatless_schema2_as_current_for_stems(tmp_path):
@@ -43,3 +43,38 @@ def test_find_blocking_game_still_blocks_other_games_alongside_whitelisted():
     blocked = find_blocking_game(smi, ["lightgame.exe"])
     assert blocked is not None
     assert "HeavyGame.exe" in blocked
+
+
+def test_select_run_mode_low_profile_uses_cpu_for_new_songs_and_defers_stems(monkeypatch, tmp_path):
+    monkeypatch.setattr("djanalysis.__main__.resolve_device", lambda _: "cuda")
+    # s1 already has schema 2 (needs stems only); s2 is unanalysed.
+    (tmp_path / "s1.json").write_text(json.dumps({"schema": 2, "beatless": False, "source": {"size": 10}}))
+    songs = [{"id": "s1", "size": 10}, {"id": "s2", "size": 20}]
+
+    # With low_profile and a game running: switch to cpu, disable stems, only queue unanalysed s2.
+    device, stems, todo, paused = select_run_mode(
+        songs, tmp_path,
+        requested_device="auto", want_stems=True, force=False,
+        ignore_game=False, low_profile=True, blocking_game="PathOfExileSteam.exe",
+    )
+    assert device == "cpu"
+    assert stems is False
+    assert [s["id"] for s in todo] == ["s2"]
+    assert paused is None
+
+    # When only stem work remains while a game is running, defer cleanly instead of running htdemucs on CPU.
+    device, stems, todo, paused = select_run_mode(
+        [{"id": "s1", "size": 10}], tmp_path,
+        requested_device="auto", want_stems=True, force=False,
+        ignore_game=False, low_profile=True, blocking_game="PathOfExileSteam.exe",
+    )
+    assert todo == []
+    assert paused == "PathOfExileSteam.exe"
+
+    # Without low_profile, a game pauses the whole run as before.
+    device, stems, todo, paused = select_run_mode(
+        songs, tmp_path,
+        requested_device="auto", want_stems=True, force=False,
+        ignore_game=False, low_profile=False, blocking_game="PathOfExileSteam.exe",
+    )
+    assert paused == "PathOfExileSteam.exe"

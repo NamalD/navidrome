@@ -416,6 +416,7 @@ def extract_intro_outro_stems(
     duration: float,
     dest_dir: Path,
     window_sec: float = STEM_WINDOW_SECONDS,
+    device: str | None = None,
 ) -> tuple[dict | None, np.ndarray | None]:
     """Extracts lossless 44.1 kHz / 16-bit FLAC intro and outro stem clips via 4-stem `htdemucs`.
 
@@ -438,8 +439,12 @@ def extract_intro_outro_stems(
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
+        demucs_cmd = [demucs_bin, "-n", "htdemucs", "-j", "1"]
+        if device:
+            demucs_cmd.extend(["-d", device])
+        demucs_cmd.extend(["-o", str(tmp_path), str(path)])
         subprocess.run(
-            [demucs_bin, "-n", "htdemucs", "-j", "1", "-o", str(tmp_path), str(path)],
+            demucs_cmd,
             check=True, capture_output=True, env=env,
         )
         stem_dir = tmp_path / "htdemucs" / path.stem
@@ -578,7 +583,7 @@ def upgrade_to_v2(existing: dict, audio: np.ndarray | None) -> dict:
     return out
 
 
-def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
+def analyse(models: Models, path: Path, stems_dir: Path | None = None, device: str | None = None) -> dict:
     audio = decode(path)
     duration = len(audio) / SR
     beats, downbeats = models.beats(audio, SR)
@@ -596,7 +601,7 @@ def analyse(models: Models, path: Path, stems_dir: Path | None = None) -> dict:
     vocal_audio = None
     if stems_dir is not None and not beatless:
         try:
-            stems_meta, vocal_audio = extract_intro_outro_stems(path, duration, stems_dir)
+            stems_meta, vocal_audio = extract_intro_outro_stems(path, duration, stems_dir, device=device)
         except subprocess.CalledProcessError as e:
             err = (e.stderr or b"").decode(errors="replace").strip().splitlines()
             print(f"  stems failed: {err[-1] if err else e}", flush=True)
