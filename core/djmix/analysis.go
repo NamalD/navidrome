@@ -315,9 +315,20 @@ func (a *Analysis) barBeatCounts34() (int, int) {
 	return c3, c4
 }
 
-// localBeatSteady reports whether the detected beats around [fromSec, toSec] hold the song's canonical tempo
-// (allowing half/double time) rather than drifting into a 3:2 or broken beat-tracker stretch, or switching
-// tempo midway through the window (e.g. a beat switch in the second half of a blend).
+// gridPhaseOff returns how far timestamp `t` sits from the track's canonical fitted grid (0..0.5 beats).
+// Returns 0 when no grid metadata is present.
+func (a *Analysis) gridPhaseOff(t float64) float64 {
+	if a.Grid == nil || a.Grid.BPM <= 0 {
+		return 0
+	}
+	period := 60.0 / a.Grid.BPM
+	k := math.Round((t - a.Grid.FirstBeat) / period)
+	return math.Abs(t-(a.Grid.FirstBeat+k*period)) / period
+}
+
+// localBeatSteady reports whether the detected beats around [fromSec, toSec] hold a steady straight grid
+// matching the song's canonical tempo (allowing half/double time) with RMS scatter <= 40 ms and no mid-window
+// beat switch — mirroring the browser mixer's beatWarp constraints so doomed blends plan clean non-blend exits.
 func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 	if a.BPM <= 0 || len(a.Beats) < 8 {
 		return true
@@ -325,6 +336,7 @@ func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 	expected := 60.0 / a.BPM
 	lo := fromSec - 4*expected
 	hi := toSec + 2*expected
+	var sel []float64
 	var gaps []float64
 	prev := -1.0
 	for _, b := range a.Beats {
@@ -334,28 +346,36 @@ func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 		if b > hi {
 			break
 		}
+		sel = append(sel, b)
 		if prev >= 0 && b > prev {
 			gaps = append(gaps, b-prev)
 		}
 		prev = b
 	}
+	if len(sel) < 8 {
+		// Sparse/beatless intro or outro spanning >= 8 canonical beats with fewer than 8 beats cannot be locked.
+		return toSec-fromSec < 8*expected
+	}
 	if len(gaps) < 6 {
 		return true
 	}
-	steadySlice := func(s []float64) (float64, bool) {
-		cp := append([]float64(nil), s...)
-		sort.Float64s(cp)
-		med := cp[len(cp)/2]
+	periodMatches := func(p float64) (float64, bool) {
 		bestOff := math.Inf(1)
 		bestMult := 1.0
 		for _, mult := range []float64{0.5, 1.0, 2.0} {
-			off := math.Abs(med/(expected*mult) - 1.0)
+			off := math.Abs(p/(expected*mult) - 1.0)
 			if off < bestOff {
 				bestOff = off
 				bestMult = mult
 			}
 		}
-		return bestMult, bestOff <= 0.045
+		return bestMult, bestOff <= 0.035
+	}
+	steadySlice := func(s []float64) (float64, bool) {
+		cp := append([]float64(nil), s...)
+		sort.Float64s(cp)
+		med := cp[len(cp)/2]
+		return periodMatches(med)
 	}
 	if _, ok := steadySlice(gaps); !ok {
 		return false
@@ -370,7 +390,92 @@ func (a *Analysis) localBeatSteady(fromSec, toSec float64) bool {
 			return false
 		}
 	}
-	return true
+
+	// Fit a straight grid through `sel` (same snap/inlier/RMS criteria as ui/src/audioplayer/dj/warp.js fitGrid).
+	sortedGaps := append([]float64(nil), gaps...)
+	sort.Float64s(sortedGaps)
+	period0 := sortedGaps[len(sortedGaps)/2]
+	if period0 <= 0.1 {
+		return false
+	}
+	const snapFrac = 0.20
+	const maxRMS = 0.040
+	anchors := min(8, len(sel))
+	bestN := 0
+	bestT0, bestPeriod := 0.0, period0
+	for ai := 0; ai < anchors; ai++ {
+		idx := 0
+		if anchors > 1 {
+			idx = ai * (len(sel) - 1) / (anchors - 1)
+		}
+		t0, p := sel[idx], period0
+		ok := true
+		for _, maxK := range []int{4, 8, 16, 32, 64, 100000} {
+			for iter := 0; iter < 2; iter++ {
+				var n int
+				var sk, sy, skk, sky float64
+				for _, b := range sel {
+					k := math.Round((b - t0) / p)
+					if math.Abs(k) > float64(maxK) || math.Abs(b-(t0+k*p)) > snapFrac*p {
+						continue
+					}
+					n++
+					sk += k
+					sy += b
+					skk += k * k
+					sky += k * b
+				}
+				denom := float64(n)*skk - sk*sk
+				if n < 4 || math.Abs(denom) < 1e-9 {
+					ok = false
+					break
+				}
+				p = (float64(n)*sky - sk*sy) / denom
+				t0 = (sy - p*sk) / float64(n)
+				if p <= 0.1 {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		n := 0
+		for _, b := range sel {
+			k := math.Round((b - t0) / p)
+			if math.Abs(b-(t0+k*p)) <= snapFrac*p {
+				n++
+			}
+		}
+		if n > bestN {
+			bestN = n
+			bestT0, bestPeriod = t0, p
+		}
+	}
+	minInliers := max(len(sel)/3, min(12, len(sel)/2))
+	if len(sel) >= 12 {
+		minInliers = max(12, len(sel)/3)
+	}
+	if bestN < minInliers {
+		return false
+	}
+	if _, ok := periodMatches(bestPeriod); !ok {
+		return false
+	}
+	sq := 0.0
+	for _, b := range sel {
+		k := math.Round((b - bestT0) / bestPeriod)
+		d := math.Abs(b - (bestT0 + k*bestPeriod))
+		if d <= snapFrac*bestPeriod {
+			sq += d * d
+		}
+	}
+	rms := math.Sqrt(sq / float64(bestN))
+	return rms <= maxRMS
 }
 
 // canonicalOutEnd returns the recorded song time for the end of a `bars`-bar transition starting at `outBar`.

@@ -48,9 +48,9 @@ const (
 
 	// Upward lyric arousal guard: stepping down in intensity (cooling off) feels natural, while sudden
 	// upward spikes (e.g. a subdued, haunting track jumping into a hyped banger) feel jarring.
-	arousalJumpFree = 0.30
-	arousalJumpFull = 0.70
-	arousalJumpMax  = 0.18
+	arousalJumpFree = 0.25
+	arousalJumpFull = 0.60
+	arousalJumpMax  = 0.26
 )
 
 // lyricRef is the song a candidate's lyrics are set against: the current song, or, when that has no lyric mood

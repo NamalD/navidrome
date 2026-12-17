@@ -300,6 +300,32 @@ describe('beatWarp', () => {
     const bar2A = args.aTimeOf(args.outStart + (4 * 60) / 130)
     expect(Math.abs(playAt(warp, bar2B) - bar2A)).toBeLessThan(0.002)
   })
+
+  it('locks cleanly on a 4/4 half-bar intro pickup instead of rejecting with bar_shift_b', () => {
+    const a = grid(120, 200)
+    const b = grid(122, 200, 0)
+    // First 3 downbeats are half-bar (2 beats apart: indices 0, 2, 4), then steady 4-beat bars on index 2 (6, 10, 14...).
+    // Matches SBTRKT - The Light / Kiasmos - Looped where beat 0 is a detected half-bar pickup.
+    const bDownbeats = [
+      b[0],
+      b[2],
+      b[4],
+      ...b.filter((_, i) => i >= 6 && (i - 6) % 4 === 0),
+    ]
+    const diag = {}
+    const warp = beatWarp(
+      {
+        ...setup(a, b, { rateB: 120 / 122 }),
+        inStart: b[0],
+        aDownbeats: a.filter((_, i) => i % 4 === 0),
+        bDownbeats,
+      },
+      diag,
+    )
+    expect(warp).not.toBeNull()
+    expect(diag.reason).toBeUndefined()
+    expect(warp[0].input).toBeCloseTo(b[0], 4)
+  })
 })
 
 describe('bars', () => {

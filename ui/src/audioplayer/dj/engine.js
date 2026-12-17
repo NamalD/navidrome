@@ -25,15 +25,21 @@ import { beatWarp } from './warp'
 
 export const SAMPLE_RATE = 44100
 const LEAD = 0.1 // seconds between scheduling a start and hearing it
-// A blend's reverb-wash stand-in (see core/djmix): two bars from the same downbeat, dissolving A smoothly into a
-// stereo hall tail while the next song enters as recorded two beats later. Preferred over echo-out on beat-lock
-// fallbacks because an echo dry-cut feels abrupt when a song's tempo or grid is irregular.
-const reverbInstead = (tr) => {
+// A blend's reverb-wash stand-in (see core/djmix): two bars dissolving A smoothly into a stereo hall tail while
+// the next song enters as recorded two beats later. When falling back from a longer (e.g. 8–16 bar) blend, shift
+// the 2-bar wash to the END of the planned blend window so A plays out its vocal phrase instead of cutting early.
+const reverbInstead = (tr, maxDuration = Infinity) => {
   const bar = (tr.outEnd - tr.outStart) / (tr.bars || 1)
+  const effectiveEnd = Number.isFinite(maxDuration)
+    ? Math.min(tr.outEnd, maxDuration)
+    : tr.outEnd
+  const outStart = Math.max(tr.outStart, effectiveEnd - 2 * bar)
+  const outEnd = Math.min(effectiveEnd, outStart + 2 * bar)
   return {
     ...tr,
     type: 'reverb',
-    outEnd: tr.outStart + 2 * bar,
+    outStart,
+    outEnd,
     bars: 2,
     rate: 1,
     semitones: 0,
@@ -479,9 +485,11 @@ export class DjEngine {
           // Beats that can't be locked would blend at an unknown phase for the whole overlap: reverb wash instead.
           if (!warp) {
             fellBack = true
-            timeline = transitionTimeline(reverbInstead(tr), {
-              outStartAt: at,
-              rateA,
+            const fallbackTr = reverbInstead(tr, deck.duration)
+            const fallbackAt = deck.timeOf(fallbackTr.outStart)
+            timeline = transitionTimeline(fallbackTr, {
+              outStartAt: fallbackAt,
+              rateA: deck.rateAt(fallbackAt),
             })
           } else if (timeline.type === 'stem_blend') {
             // Attempt to arm Phase 3 stem clips in the background; main blend runs as seamless fallback if unavailable.

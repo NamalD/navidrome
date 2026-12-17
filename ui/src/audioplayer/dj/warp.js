@@ -202,11 +202,21 @@ const resolveBarBeat = (g, phase, votes, downbeats, target, bpb) => {
     ) {
       return { beat: gridBeat(g, target), ok: true }
     }
-    if (
-      isSplinterDownbeat(downbeats, target, g.period, bpb) &&
-      Math.abs(beat - target) <= 1.15 * g.period
-    ) {
-      return { beat, ok: true }
+    if (isSplinterDownbeat(downbeats, target, g.period, bpb)) {
+      // 1-beat intro pickup splinter: snap forward onto bar 1.
+      if (Math.abs(beat - target) <= 1.15 * g.period) {
+        return { beat, ok: true }
+      }
+      // Half-bar (2-beat) intro pickup in 4/4 (e.g. Kiasmos - Looped, SBTRKT - The Light):
+      // keep target's on-grid beat when at least two detected half-bar downbeats confirm that phase.
+      if (
+        m === 4 &&
+        phase !== null &&
+        (targetPhase - phase + m) % m === 2 &&
+        votes?.[targetPhase] >= 2
+      ) {
+        return { beat: gridBeat(g, target), ok: true }
+      }
     }
   }
   return { beat, ok: false }

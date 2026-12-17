@@ -343,6 +343,127 @@ var _ = Describe("Choose", func() {
 		Expect(p.Transition.Semitones).To(Equal(0))
 	})
 
+	It("plans a clean late-phrase non-blend when A switches tempo in the outro or B has a jittery intro", func() {
+		// Track A: 76 BPM canonical, switches to 100 BPM in the final third (like JID - Surround Sound).
+		a := song("BeatSwitch", 76, 64, cMajor, 0)
+		beat76 := 60.0 / 76.0
+		beat100 := 60.0 / 100.0
+		var beatsA []float64
+		t := 0.0
+		for t < 140.0 {
+			beatsA = append(beatsA, t)
+			t += beat76
+		}
+		for t < a.Duration {
+			beatsA = append(beatsA, t)
+			t += beat100
+		}
+		a.Beats = beatsA
+		a.BarEnergy = make([][4]float64, len(a.Downbeats))
+		for i := range a.BarEnergy {
+			a.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+
+		b := song("Steady", 150, 80, cMajor, 0)
+		b.BarEnergy = make([][4]float64, len(b.Downbeats))
+		for i := range b.BarEnergy {
+			b.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+
+		p, err := PlanTo(map[string]*Analysis{"a": a, "b": b}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p.Transition.Type).To(BeElementOf(Echo, Reverb))
+		Expect(p.Transition.OutStart).To(BeNumerically(">=", 0.85*a.Duration))
+
+		// Track A steady, Track B has a heavily scattered/jittery intro (like Marina Herlop - ubuntu).
+		aSteady := song("SteadyA", 75, 64, cMajor, 0)
+		aSteady.BarEnergy = make([][4]float64, len(aSteady.Downbeats))
+		for i := range aSteady.BarEnergy {
+			aSteady.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+		bLoose := song("LooseIntro", 150, 80, cMajor, 0)
+		bLoose.Beats = make([]float64, 0, 320)
+		bt := 0.1
+		// First 60 beats (~25 s intro) heavily scattered; rest of track steady at 150 BPM so track stays beatmatchable.
+		for i := range 60 {
+			bLoose.Beats = append(bLoose.Beats, bt)
+			if i%3 == 0 {
+				bt += 0.56
+			} else {
+				bt += 0.31
+			}
+		}
+		for bt < bLoose.Duration {
+			bLoose.Beats = append(bLoose.Beats, bt)
+			bt += 60.0 / 150.0
+		}
+		bLoose.BarEnergy = make([][4]float64, len(bLoose.Downbeats))
+		for i := range bLoose.BarEnergy {
+			bLoose.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+		p2, err := PlanTo(map[string]*Analysis{"a": aSteady, "b": bLoose}, Request{Current: "a", Rate: 1}, "b")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(p2.Transition.Type).To(BeElementOf(Echo, Reverb))
+		Expect(p2.Transition.OutStart).To(BeNumerically(">=", 0.85*aSteady.Duration))
+	})
+
+	It("advances inPhrase past an off-grid bar-0 pickup onto the first aligned downbeat", func() {
+		b := song("Pickup", 122, 64, cMajor, 0)
+		barSec := 4 * 60.0 / 122.0
+		beatSec := 60.0 / 122.0
+		b.Grid = &Grid{BPM: 122, FirstBeat: 0.18, OnGrid: 0.98, LocalJitter: 0.007}
+		b.Downbeats = make([]float64, 64)
+		b.Downbeats[0] = 0.02 // ~0.33 beats off-grid pickup
+		for i := 1; i < 64; i++ {
+			b.Downbeats[i] = 0.18 + float64(i)*barSec
+		}
+		b.Beats = make([]float64, 0, 256)
+		b.Beats = append(b.Beats, 0.02)
+		for i := 0; i < 256; i++ {
+			b.Beats = append(b.Beats, 0.18+float64(i)*beatSec)
+		}
+		b.BarEnergy = make([][4]float64, 64)
+		for i := range b.BarEnergy {
+			b.BarEnergy[i] = [4]float64{-8, -7, -9, -6}
+		}
+		Expect(inPhrase(b)).To(Equal(1))
+	})
+
+	It("does not abandon the final third of an active song to chase a lower-vocal mid-song bar", func() {
+		a := song("ActiveSong", 75, 64, cMajor, 0)
+		a.Phrases = []int{0, 8, 32, 40} // bar 40 sits at ~62% of the song
+		a.BarEnergy = make([][4]float64, 64)
+		a.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			a.BarEnergy[i] = [4]float64{-8, -7, -9, -7}
+			a.BarVocalRatio[i] = 0.55
+		}
+		for i := 40; i < 48; i++ {
+			a.BarVocalRatio[i] = 0.25 // slightly quieter vocal window at 62%
+		}
+		b := song("VocalIntro", 75, 64, cMajor, 0)
+		b.BarEnergy = make([][4]float64, 64)
+		b.BarVocalRatio = make([]float64, 64)
+		for i := range 64 {
+			b.BarEnergy[i] = [4]float64{-8, -7, -9, -7}
+			b.BarVocalRatio[i] = 0.70
+		}
+		outBar, _, _ := chooseBlendWindow(a, b, 8, 0, 4)
+		Expect(a.Downbeats[outBar]).To(BeNumerically(">=", 0.72*a.Duration))
+	})
+
+	It("penalises jumping from a melancholic relaxed ballad into an aggressive high-party club track", func() {
+		ballad := song("Loading", 132, 64, cMajor, 0)
+		ballad.Mood = &Mood{Sad: 0.34, Relaxed: 0.65, Aggressive: 0.11, Party: 0.50, Danceable: 0.82}
+		club := song("GoBang", 134, 64, cMajor, 0)
+		club.Mood = &Mood{Sad: 0.08, Relaxed: 0.59, Aggressive: 0.37, Party: 0.85, Danceable: 0.97}
+		fragile := song("Plastic", 132, 64, cMajor, 0)
+		fragile.Mood = &Mood{Sad: 0.55, Relaxed: 0.92, Aggressive: 0.04, Party: 0.15, Danceable: 0.67}
+
+		lib := map[string]*Analysis{"a": ballad, "club": club, "fragile": fragile}
+		Expect(moodWhiplashPenalty(lib, "a", nil, club)).To(BeNumerically(">", moodWhiplashPenalty(lib, "a", nil, fragile)+0.15))
+	})
+
 	It("plans into a song the user queued, even a poor fit", func() {
 		lib := map[string]*Analysis{
 			"a":   song("A", 124, 64, cMajor, 0),

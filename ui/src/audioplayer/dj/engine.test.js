@@ -361,6 +361,40 @@ describe('DjEngine', () => {
     expect(h.engine.currentKey).toBe('b')
   })
 
+  it('delays fallback reverb wash to the end of a long planned blend so vocals are not cut off early', async () => {
+    const mixEvents = []
+    const h = setup({ onMixEvent: (e) => mixEvents.push(e) })
+    await startA(h, { duration: 40 })
+    const t0 = h.engine.current.segment.t0
+    // 8-bar stem_blend from 8 s to 24 s (bar = 2 s): fallback should wash out at 20..24 s, not cut dry at 8 s.
+    const longStemPlan = {
+      from: 'a',
+      songId: 'b',
+      transition: {
+        type: 'stem_blend',
+        outStart: 8,
+        outEnd: 24,
+        inStart: 0,
+        bars: 8,
+        beatsPerBar: 4,
+        rate: 1,
+        semitones: 0,
+        bassSwapAt: 0.5,
+        stemMode: 'vocal_tease',
+      },
+    }
+    h.engine.setNext(track('b', { plan: longStemPlan }))
+    await h.at(t0 + 4)
+    expect(h.engine.mix.timeline.type).toBe('reverb')
+    expect(h.engine.mix.timeline.outStart).toBeCloseTo(20, 4)
+    expect(h.engine.mix.timeline.endAt).toBeCloseTo(t0 + 24, 4)
+    expect(mixEvents.at(-1)).toMatchObject({
+      kind: 'mix_fallback',
+      plannedType: 'stem_blend',
+      actualType: 'reverb',
+    })
+  })
+
   it('ignores a plan made for leaving another song, and plays the next song straight after', async () => {
     const h = setup()
     await startA(h)
