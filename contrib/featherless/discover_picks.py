@@ -189,49 +189,73 @@ def build_slice_prompt(slice_data: dict[str, Any], count: int = 18) -> str:
     )
 
 
-def verify_musicbrainz(artist: str, title: str, timeout: int = 15) -> dict[str, Any] | None:
-    """Verify an album exists as a MusicBrainz release-group; return canonical metadata or None."""
-    q = f'releasegroup:"{title}" AND artist:"{artist}" AND primarytype:album'
-    url = "https://musicbrainz.org/ws/2/release-group?" + urllib.parse.urlencode(
-        {"query": q, "fmt": "json", "limit": 5}
-    )
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "NavidromePersonalDiscovery/1.0 (https://github.com/navidrome/navidrome)",
-            "Accept": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception:
-        return None
-
+def verify_musicbrainz(artist: str, title: str, timeout: int = 15, max_retries: int = 4) -> dict[str, Any] | None:
+    """Verify an album exists as a MusicBrainz release-group; retries on 503/429."""
+    queries = [
+        f'releasegroup:"{title}" AND artist:"{artist}" AND primarytype:album',
+        f"releasegroup:{title} AND artist:{artist} AND primarytype:album",
+    ]
     target_a = normalize_key(artist)
     target_t = normalize_key(title)
-    for rg in data.get("release-groups") or []:
-        rg_title = str(rg.get("title") or "")
-        credits = rg.get("artist-credit") or []
-        rg_artist = "".join(str(c.get("name") or "") + str(c.get("joinphrase") or "") for c in credits if isinstance(c, dict)).strip()
-        if not rg_title or not rg_artist:
+
+    for q in queries:
+        url = "https://musicbrainz.org/ws/2/release-group?" + urllib.parse.urlencode(
+            {"query": q, "fmt": "json", "limit": 8}
+        )
+        data = None
+        for attempt in range(max_retries):
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "NavidromePersonalDiscovery/1.0 (https://github.com/navidrome/navidrome)",
+                    "Accept": "application/json",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (429, 500, 502, 503, 504) and attempt + 1 < max_retries:
+                    time.sleep(min(2.0 * (2**attempt), 15.0))
+                    continue
+                break
+            except Exception:
+                if attempt + 1 < max_retries:
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                break
+
+        if not data:
             continue
-        if normalize_key(rg_title) == target_t and (
-            normalize_key(rg_artist) == target_a
-            or target_a in normalize_key(rg_artist)
-            or normalize_key(rg_artist) in target_a
-        ):
-            mbid = rg.get("id", "")
-            first_date = str(rg.get("first-release-date") or "")
-            year = int(first_date[:4]) if len(first_date) >= 4 and first_date[:4].isdigit() else 0
-            return {
-                "mbid": mbid,
-                "artist": rg_artist,
-                "title": rg_title,
-                "year": year,
-                "infoUrl": f"https://musicbrainz.org/release-group/{mbid}" if mbid else "",
-                "artworkUrl": f"https://coverartarchive.org/release-group/{mbid}/front-250" if mbid else "",
-            }
+
+        for rg in data.get("release-groups") or []:
+            rg_title = str(rg.get("title") or "")
+            credits = rg.get("artist-credit") or []
+            rg_artist = "".join(
+                str(c.get("name") or "") + str(c.get("joinphrase") or "")
+                for c in credits
+                if isinstance(c, dict)
+            ).strip()
+            if not rg_title or not rg_artist:
+                continue
+            nt = normalize_key(rg_title)
+            na = normalize_key(rg_artist)
+            if (nt == target_t or (len(target_t) >= 5 and (target_t in nt or nt in target_t))) and (
+                na == target_a or target_a in na or na in target_a
+            ):
+                mbid = rg.get("id", "")
+                first_date = str(rg.get("first-release-date") or "")
+                year = int(first_date[:4]) if len(first_date) >= 4 and first_date[:4].isdigit() else 0
+                return {
+                    "mbid": mbid,
+                    "artist": rg_artist,
+                    "title": rg_title,
+                    "year": year,
+                    "infoUrl": f"https://musicbrainz.org/release-group/{mbid}" if mbid else "",
+                    "artworkUrl": f"https://coverartarchive.org/release-group/{mbid}/front-250" if mbid else "",
+                }
+        time.sleep(1.3)
     return None
 
 
@@ -343,7 +367,7 @@ def run_discover(args: argparse.Namespace) -> int:
             seen_artists.add(akey)
             continue
         mb = verify_musicbrainz(cand["artist"], cand["title"])
-        time.sleep(1.1)  # MusicBrainz public API rate limit (1 req/sec)
+        time.sleep(1.4)  # MusicBrainz public API rate limit (~1 req/sec)
         if not mb:
             print(f"  [skip unverified] {cand['artist']} - {cand['title']}", flush=True)
             continue
