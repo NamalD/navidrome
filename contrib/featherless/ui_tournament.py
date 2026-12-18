@@ -492,7 +492,7 @@ def run_generate(args: argparse.Namespace) -> int:
             return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
         try:
             prompt = build_round1_prompt(screen, dname, dnotes, tracks)
-            raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.85, max_tokens=4500)
+            raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.85, max_tokens=9000)
             html = extract_html(raw)
             fpath.write_text(html, encoding="utf-8")
             return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
@@ -555,7 +555,7 @@ def run_evolve(args: argparse.Namespace) -> int:
         fname = f"{vid}.html"
         try:
             prompt = build_evolve_prompt(screen, label, ps, notes_text, goal)
-            raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.7, max_tokens=4800)
+            raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.7, max_tokens=9000)
             (next_dir / fname).write_text(extract_html(raw), encoding="utf-8")
             return {"id": vid, "name": f"Gen {next_round} · #{idx:02d}", "direction": label, "file": fname}, None
         except Exception as e:
