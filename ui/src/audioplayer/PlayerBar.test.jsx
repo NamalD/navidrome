@@ -222,6 +222,60 @@ describe('<PlayerBar />', () => {
     expect(bar.style.boxShadow).toContain('rgba(40, 140, 130')
   })
 
+  it('uses flat Studio Noir docked bar with integrated DJ seam and suppresses ambient gradients', () => {
+    const noirTheme = createTheme({
+      palette: { type: 'dark' },
+      studioNoir: true,
+    })
+    render(
+      <ThemeProvider theme={noirTheme}>
+        <PlayerBar
+          currentItem={sampleItem}
+          queueLength={5}
+          isPlaying
+          currentTime={30}
+          duration={243}
+          canGoPrev
+          canGoNext
+          onTogglePlay={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          onSeek={vi.fn()}
+          onVolumeChange={vi.fn()}
+          onToggleMute={vi.fn()}
+          onCoverClick={vi.fn()}
+          onClosePlayer={vi.fn()}
+          onToggleQueueDrawer={vi.fn()}
+          toolbarLyricsProps={{ onToggleLyrics: vi.fn() }}
+          coverPalette={{
+            accent: 'rgb(80, 200, 190)',
+            accentRgb: '80, 200, 190',
+            accentContrastText: '#111318',
+            glowRgb: '40, 140, 130',
+            secondaryRgb: '210, 130, 50',
+          }}
+          djStatus={{
+            active: true,
+            currentBpm: 124,
+            nextItem: { name: 'Next Track', song: { title: 'Next Track' } },
+          }}
+        />
+      </ThemeProvider>,
+    )
+
+    expect(screen.getByTestId('floating-player-dock')).toHaveAttribute(
+      'data-studio-noir',
+      'true',
+    )
+    const bar = screen.getByTestId('floating-player-bar')
+    expect(bar.style.backgroundImage).toBe('')
+    expect(bar.style.boxShadow).toBe('')
+    expect(screen.getByTestId('dj-transition-hud')).toHaveAttribute(
+      'data-layout',
+      'seam',
+    )
+  })
+
   it('renders play and pause icons without horizontal margin offset inside the circle', () => {
     const { rerender } = renderBar({ isPlaying: false })
     const playSvg = screen.getByTestId('play-pause-button').querySelector('svg')

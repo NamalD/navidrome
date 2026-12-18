@@ -151,4 +151,50 @@ describe('<NowPlayingStage />', () => {
     })
     expect(screen.getByTestId('stage-context-menu')).toHaveTextContent('song-1')
   })
+
+  it('renders Studio Noir Ultra-Quiet Focus Mode without ambient mesh and shows Next up', () => {
+    const noirTheme = createTheme({
+      palette: { type: 'dark' },
+      studioNoir: true,
+    })
+    const nextItem = {
+      uuid: 'u-2',
+      trackId: 'song-2',
+      name: 'Solo',
+      singer: 'Frank Ocean',
+      song: { id: 'song-2', title: 'Solo', artist: 'Frank Ocean' },
+    }
+    render(
+      <ThemeProvider theme={noirTheme}>
+        <NowPlayingStage
+          open
+          onClose={vi.fn()}
+          currentItem={sampleItem}
+          queue={[sampleItem, nextItem]}
+          activeIndex={0}
+          isPlaying
+          currentTime={45}
+          duration={307}
+          canGoPrev
+          canGoNext
+          onTogglePlay={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          onSeek={vi.fn()}
+          onVolumeChange={vi.fn()}
+          onToggleMute={vi.fn()}
+          lyricsProps={{ labels: {} }}
+        />
+      </ThemeProvider>,
+    )
+
+    expect(screen.getByTestId('now-playing-stage')).toHaveAttribute(
+      'data-studio-noir',
+      'true',
+    )
+    expect(screen.queryByTestId('stage-ambient-backdrop')).toBeNull()
+    expect(screen.getByTestId('stage-next-up')).toHaveTextContent(
+      'Solo — Frank Ocean',
+    )
+  })
 })

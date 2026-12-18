@@ -12,14 +12,13 @@ import {
   List,
   ListItem,
   ListItemAvatar,
-  ListItemSecondaryAction,
   ListItemText,
   Link,
   TextField,
   Tooltip,
   Typography,
 } from '@material-ui/core'
-import { makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles } from '@material-ui/core/styles'
 import AlbumIcon from '@material-ui/icons/Album'
 import ExpandLessIcon from '@material-ui/icons/ExpandLess'
 import ExpandMoreIcon from '@material-ui/icons/ExpandMore'
@@ -30,6 +29,7 @@ import { REST_URL } from '../consts'
 const POLL_INTERVAL = 3000
 const POST_SCAN_REFRESH_DELAY = 6000
 const SUGGESTIONS_COLLAPSED_KEY = 'nd.downloader.suggestionsCollapsed'
+const FEATURED_COUNT = 3
 
 const readSuggestionsCollapsed = () => {
   try {
@@ -39,60 +39,380 @@ const readSuggestionsCollapsed = () => {
   }
 }
 
-const useStyles = makeStyles((theme) => ({
-  root: { marginTop: '1em' },
-  searchForm: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: theme.spacing(2),
-  },
-  searchInput: { flex: 1 },
-  section: { marginTop: theme.spacing(3) },
-  sectionHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing(1),
-  },
-  sectionTitle: {
-    display: 'flex',
-    alignItems: 'baseline',
-    gap: theme.spacing(1),
-  },
-  sectionCount: {
-    fontSize: '0.875rem',
-    fontWeight: 400,
-    color: theme.palette.text.secondary,
-  },
-  collapseButton: {
-    color: theme.palette.text.secondary,
-    textTransform: 'none',
-  },
-  cover: { width: 56, height: 56, marginRight: theme.spacing(2) },
-  // Leaves room for the button, which is wider than the icon a secondary action usually holds
-  item: { paddingRight: theme.spacing(18) },
-  resultItem: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: theme.spacing(1.5),
-  },
-  resultText: { minWidth: 0, flex: 1 },
-  resultActions: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: theme.spacing(2),
-    flexShrink: 0,
-  },
-  listens: {
-    color: theme.palette.text.secondary,
-    opacity: 0.72,
-    fontSize: '0.8125rem',
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
-  },
-  progress: { marginTop: theme.spacing(0.5) },
-  reason: { display: 'block' },
-}))
+const useStyles = makeStyles((theme) => {
+  const isDark = theme.palette.type === 'dark'
+  const isStudioNoir = Boolean(theme.studioNoir)
+  const hairline = isStudioNoir
+    ? 'rgba(240, 240, 244, 0.085)'
+    : alpha(theme.palette.divider, isDark ? 0.16 : 0.12)
+  const ground = isStudioNoir ? '#19191b' : theme.palette.background.paper
+  const recessed = isStudioNoir
+    ? '#131315'
+    : alpha(theme.palette.text.primary, isDark ? 0.05 : 0.04)
+  const quietSurface = isStudioNoir
+    ? '#212124'
+    : alpha(theme.palette.text.primary, isDark ? 0.04 : 0.03)
+  const accent = isStudioNoir ? '#98a2eb' : theme.palette.primary.main
+
+  return {
+    root: {
+      marginTop: '1em',
+      backgroundColor: isStudioNoir ? ground : undefined,
+      boxShadow: isStudioNoir ? 'none' : undefined,
+      border: isStudioNoir ? 'none' : undefined,
+      position: 'relative',
+    },
+    content: {
+      padding: isStudioNoir ? theme.spacing(3, 4, 2) : undefined,
+      '&:last-child': {
+        paddingBottom: isStudioNoir ? theme.spacing(2) : undefined,
+      },
+    },
+    searchForm: {
+      display: 'flex',
+      alignItems: 'flex-start',
+      gap: theme.spacing(2),
+    },
+    searchInput: { flex: 1 },
+    section: { marginTop: theme.spacing(4) },
+    sectionHeader: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: theme.spacing(1),
+      marginBottom: theme.spacing(1.5),
+    },
+    sectionTitle: {
+      display: 'flex',
+      alignItems: 'baseline',
+      gap: theme.spacing(1),
+      fontWeight: 500,
+      letterSpacing: '-0.015em',
+    },
+    sectionCount: {
+      fontSize: '0.875rem',
+      fontWeight: 400,
+      color: theme.palette.text.secondary,
+      fontVariantNumeric: 'tabular-nums',
+    },
+    collapseButton: {
+      color: theme.palette.text.secondary,
+      textTransform: 'none',
+    },
+    suggestionsHelp: {
+      marginBottom: theme.spacing(2.5),
+    },
+    featuredRow: {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+      gap: theme.spacing(4),
+      marginBottom: theme.spacing(4),
+      [theme.breakpoints.down('md')]: {
+        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+      },
+      [theme.breakpoints.down('xs')]: {
+        gridTemplateColumns: '1fr',
+      },
+    },
+    featuredCard: {
+      display: 'flex',
+      gap: theme.spacing(2.25),
+      alignItems: 'center',
+      minWidth: 0,
+    },
+    coverFeatured: {
+      width: 120,
+      height: 120,
+      borderRadius: 4,
+      flexShrink: 0,
+      backgroundColor: recessed,
+      border: `1px solid ${hairline}`,
+    },
+    featuredMeta: {
+      display: 'flex',
+      flexDirection: 'column',
+      minWidth: 0,
+      flex: 1,
+      gap: 4,
+    },
+    featuredTitle: {
+      fontSize: '1.05rem',
+      fontWeight: 500,
+      lineHeight: 1.25,
+      color: theme.palette.text.primary,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      display: '-webkit-box',
+      WebkitLineClamp: 2,
+      WebkitBoxOrient: 'vertical',
+    },
+    featuredArtist: {
+      fontSize: '0.84rem',
+      color: theme.palette.text.secondary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
+    featuredReason: {
+      fontSize: '0.75rem',
+      color: theme.palette.text.secondary,
+      opacity: 0.82,
+      lineHeight: 1.4,
+      marginBottom: theme.spacing(0.75),
+    },
+    shelfDivider: {
+      height: 1,
+      width: '100%',
+      backgroundColor: hairline,
+      marginBottom: theme.spacing(3.5),
+    },
+    shelfGrid: {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+      gap: theme.spacing(3),
+    },
+    shelfCard: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: theme.spacing(1.25),
+      minWidth: 0,
+    },
+    coverShelf: {
+      width: '100%',
+      height: 'auto',
+      aspectRatio: '1 / 1',
+      borderRadius: 4,
+      backgroundColor: recessed,
+      border: `1px solid ${hairline}`,
+    },
+    shelfMeta: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 3,
+      minWidth: 0,
+      flex: 1,
+    },
+    shelfTitle: {
+      fontSize: '0.84rem',
+      fontWeight: 500,
+      color: theme.palette.text.primary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
+    shelfArtist: {
+      fontSize: '0.76rem',
+      color: theme.palette.text.secondary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
+    shelfReason: {
+      fontSize: '0.7rem',
+      color: theme.palette.text.secondary,
+      opacity: 0.72,
+      lineHeight: 1.35,
+      marginTop: 2,
+    },
+    findButton: {
+      alignSelf: 'flex-start',
+      borderColor: hairline,
+      color: theme.palette.text.secondary,
+      fontSize: '0.72rem',
+      padding: '3px 12px',
+      textTransform: 'none',
+      borderRadius: 4,
+      '&:hover': {
+        borderColor: accent,
+        color: theme.palette.text.primary,
+        backgroundColor: quietSurface,
+      },
+    },
+    shelfFindButton: {
+      width: '100%',
+      marginTop: 'auto',
+      borderColor: hairline,
+      color: theme.palette.text.secondary,
+      fontSize: '0.72rem',
+      padding: '4px 8px',
+      textTransform: 'none',
+      borderRadius: 4,
+      '&:hover': {
+        borderColor: accent,
+        color: theme.palette.text.primary,
+        backgroundColor: quietSurface,
+      },
+    },
+    albumLink: {
+      color: 'inherit',
+      textDecoration: 'none',
+      '&:hover': {
+        textDecoration: 'underline',
+      },
+    },
+    cover: {
+      width: 52,
+      height: 52,
+      borderRadius: 4,
+      marginRight: theme.spacing(2),
+      backgroundColor: recessed,
+      border: `1px solid ${hairline}`,
+    },
+    resultItem: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: theme.spacing(1.5),
+      borderBottom: `1px solid ${hairline}`,
+      paddingLeft: 0,
+      paddingRight: 0,
+    },
+    resultText: { minWidth: 0, flex: 1 },
+    resultActions: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: theme.spacing(2),
+      flexShrink: 0,
+    },
+    listens: {
+      color: theme.palette.text.secondary,
+      opacity: 0.72,
+      fontSize: '0.8125rem',
+      fontVariantNumeric: 'tabular-nums',
+      whiteSpace: 'nowrap',
+    },
+    progress: {
+      marginTop: theme.spacing(0.75),
+      height: 2,
+      borderRadius: 0,
+      backgroundColor: recessed,
+      '& .MuiLinearProgress-bar': {
+        backgroundColor: accent,
+      },
+    },
+    /* Docked Bottom Queue Seam (R2 Variant 02) */
+    queueDock: {
+      position: 'sticky',
+      bottom: 0,
+      marginTop: theme.spacing(5),
+      backgroundColor: ground,
+      borderTop: `1px solid ${hairline}`,
+      zIndex: 5,
+    },
+    queueBar: {
+      width: '100%',
+      minHeight: 44,
+      padding: theme.spacing(0.75, 2),
+      backgroundColor: ground,
+      border: 0,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: theme.spacing(2),
+      cursor: 'pointer',
+      color: theme.palette.text.primary,
+      textAlign: 'left',
+      fontFamily: 'inherit',
+      transition: 'background-color 140ms ease',
+      '&:hover': {
+        backgroundColor: recessed,
+      },
+      '&:focus-visible': {
+        outline: `2px solid ${accent}`,
+        outlineOffset: -2,
+      },
+    },
+    queueBarLeft: {
+      display: 'flex',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: theme.spacing(1.5),
+      minWidth: 0,
+      fontSize: '0.8rem',
+    },
+    queueBarLabel: {
+      fontWeight: 500,
+      color: theme.palette.text.primary,
+    },
+    queueBarActive: {
+      color: accent,
+      fontWeight: 500,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      maxWidth: 340,
+    },
+    queueBarMeta: {
+      fontFamily:
+        "'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', monospace",
+      fontSize: '0.72rem',
+      color: theme.palette.text.secondary,
+      fontVariantNumeric: 'tabular-nums',
+    },
+    queueBarTrack: {
+      width: 96,
+      height: 2,
+      backgroundColor: recessed,
+      overflow: 'hidden',
+      flexShrink: 0,
+    },
+    queueBarFill: {
+      height: '100%',
+      backgroundColor: accent,
+      transition: 'width 200ms linear',
+    },
+    queueBarToggle: {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
+      fontSize: '0.75rem',
+      color: theme.palette.text.secondary,
+      flexShrink: 0,
+    },
+    queueDrawer: {
+      backgroundColor: recessed,
+      borderTop: `1px solid ${hairline}`,
+      padding: theme.spacing(2),
+    },
+    queueGrid: {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+      gap: theme.spacing(1.5),
+      padding: 0,
+      margin: 0,
+      listStyle: 'none',
+    },
+    queueCard: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: theme.spacing(1.5),
+      padding: theme.spacing(1.25, 1.5),
+      backgroundColor: quietSurface,
+      border: `1px solid ${hairline}`,
+      borderRadius: 4,
+      minWidth: 0,
+    },
+    queueCover: {
+      width: 40,
+      height: 40,
+      borderRadius: 3,
+      flexShrink: 0,
+      backgroundColor: ground,
+      border: `1px solid ${hairline}`,
+    },
+    queueCardMeta: {
+      minWidth: 0,
+      flex: 1,
+    },
+    queueCardTitle: {
+      fontSize: '0.82rem',
+      fontWeight: 500,
+      color: theme.palette.text.primary,
+      whiteSpace: 'nowrap',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
+  }
+})
 
 const isActive = (job) => job.status === 'queued' || job.status === 'running'
 
@@ -104,6 +424,12 @@ const Cover = ({ src, className }) => (
       <AlbumIcon />
     </Avatar>
   </ListItemAvatar>
+)
+
+const ArtTile = ({ src, className }) => (
+  <Avatar variant="rounded" src={src || undefined} className={className}>
+    <AlbumIcon />
+  </Avatar>
 )
 
 const jobStatus = (job, translate) => {
@@ -162,8 +488,25 @@ const compactNumber = new Intl.NumberFormat('en', {
 
 const formatListens = (count) => compactNumber.format(count)
 
-// The albums contrib/nowplaylist picked from the listening history this week. "Find" searches the catalog for
-// one, the same as typing it.
+const AlbumTitle = ({ album, className, linkClassName }) => (
+  <Typography component="div" className={className}>
+    {album.infoUrl ? (
+      <Link
+        href={album.infoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={linkClassName}
+      >
+        {album.title}
+      </Link>
+    ) : (
+      album.title
+    )}
+  </Typography>
+)
+
+// Two-row Studio Noir Picks layout (R2 Variant 02):
+// Row 1: Featured Row (first 3 albums) + 1px hairline + Row 2: Quiet Shelf (remaining albums).
 const Suggestions = ({
   suggestions,
   collapsed,
@@ -175,6 +518,9 @@ const Suggestions = ({
   if (!suggestions?.albums?.length) {
     return null
   }
+  const featured = suggestions.albums.slice(0, FEATURED_COUNT)
+  const shelf = suggestions.albums.slice(FEATURED_COUNT)
+
   return (
     <div className={classes.section}>
       <div className={classes.sectionHeader}>
@@ -199,61 +545,223 @@ const Suggestions = ({
       </div>
       <Collapse in={!collapsed} unmountOnExit>
         <div id="downloader-suggestions-list">
-          <Typography variant="body2" color="textSecondary">
+          <Typography
+            variant="body2"
+            color="textSecondary"
+            className={classes.suggestionsHelp}
+          >
             {translate('downloader.suggestionsHelp', {
               date: formatDate(suggestions.generatedAt),
             })}
           </Typography>
-          <List>
-            {suggestions.albums.map((album) => (
-              <ListItem
+
+          <div className={classes.featuredRow} data-testid="picks-featured-row">
+            {featured.map((album) => (
+              <div
                 key={`${album.artist}/${album.title}`}
-                className={classes.item}
+                className={classes.featuredCard}
               >
-                <Cover src={album.artworkUrl} className={classes.cover} />
-                <ListItemText
-                  disableTypography
-                  primary={
-                    <Typography>
-                      {album.infoUrl ? (
-                        <Link
-                          href={album.infoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {album.title}
-                        </Link>
-                      ) : (
-                        album.title
-                      )}
-                    </Typography>
-                  }
-                  secondary={
-                    <Typography variant="body2" color="textSecondary">
-                      {[album.artist, album.year || null]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      {album.reason && (
-                        <span className={classes.reason}>{album.reason}</span>
-                      )}
-                    </Typography>
-                  }
+                <ArtTile
+                  src={album.artworkUrl}
+                  className={classes.coverFeatured}
                 />
-                <ListItemSecondaryAction>
+                <div className={classes.featuredMeta}>
+                  <AlbumTitle
+                    album={album}
+                    className={classes.featuredTitle}
+                    linkClassName={classes.albumLink}
+                  />
+                  <div className={classes.featuredArtist}>
+                    {[album.artist, album.year || null]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  {album.reason && (
+                    <div className={classes.featuredReason}>{album.reason}</div>
+                  )}
                   <Button
                     variant="outlined"
                     size="small"
+                    className={classes.findButton}
                     onClick={() => onFind(`${album.artist} ${album.title}`)}
                   >
                     {translate('downloader.find')}
                   </Button>
-                </ListItemSecondaryAction>
-              </ListItem>
+                </div>
+              </div>
             ))}
-          </List>
+          </div>
+
+          {shelf.length > 0 && (
+            <>
+              <div
+                className={classes.shelfDivider}
+                data-testid="picks-shelf-divider"
+              />
+              <div
+                className={classes.shelfGrid}
+                data-testid="picks-quiet-shelf"
+              >
+                {shelf.map((album) => (
+                  <div
+                    key={`${album.artist}/${album.title}`}
+                    className={classes.shelfCard}
+                  >
+                    <ArtTile
+                      src={album.artworkUrl}
+                      className={classes.coverShelf}
+                    />
+                    <div className={classes.shelfMeta}>
+                      <AlbumTitle
+                        album={album}
+                        className={classes.shelfTitle}
+                        linkClassName={classes.albumLink}
+                      />
+                      <div className={classes.shelfArtist}>
+                        {[album.artist, album.year || null]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                      {album.reason && (
+                        <div className={classes.shelfReason}>
+                          {album.reason}
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      className={classes.shelfFindButton}
+                      onClick={() => onFind(`${album.artist} ${album.title}`)}
+                    >
+                      {translate('downloader.find')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </Collapse>
     </div>
+  )
+}
+
+const DownloadQueueDock = ({ jobs, open, onToggle, classes, translate }) => {
+  if (!jobs.length) {
+    return null
+  }
+  const running = jobs.find((j) => j.status === 'running')
+  const queuedCount = jobs.filter((j) => j.status === 'queued').length
+  const completedCount = jobs.filter((j) => j.status === 'completed').length
+  const failedCount = jobs.filter((j) => j.status === 'failed').length
+
+  const runningPct =
+    running && running.tracksTotal > 0
+      ? Math.round(
+          ((running.tracksDone + running.tracksFailed + running.tracksSkipped) /
+            running.tracksTotal) *
+            100,
+        )
+      : null
+
+  const summaryParts = []
+  if (queuedCount > 0) summaryParts.push(`${queuedCount} queued`)
+  if (completedCount > 0) summaryParts.push(`${completedCount} done`)
+  if (failedCount > 0) summaryParts.push(`${failedCount} failed`)
+
+  return (
+    <section
+      className={classes.queueDock}
+      aria-label={translate('downloader.downloads')}
+      data-testid="download-queue-dock"
+    >
+      <Collapse in={open} unmountOnExit>
+        <div
+          id="downloader-queue-drawer"
+          className={classes.queueDrawer}
+          data-testid="download-queue-drawer"
+        >
+          <ul className={classes.queueGrid}>
+            {jobs.map((job) => (
+              <li key={job.id} className={classes.queueCard}>
+                <ArtTile src={job.artworkUrl} className={classes.queueCover} />
+                <div className={classes.queueCardMeta}>
+                  <Typography
+                    component="div"
+                    className={classes.queueCardTitle}
+                  >
+                    {[job.title || job.url, job.artist]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    color={job.status === 'failed' ? 'error' : 'textSecondary'}
+                  >
+                    {jobStatus(job, translate)}
+                  </Typography>
+                  <JobProgress job={job} className={classes.progress} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Collapse>
+
+      <button
+        type="button"
+        className={classes.queueBar}
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls="downloader-queue-drawer"
+        data-testid="download-queue-bar"
+      >
+        <div className={classes.queueBarLeft}>
+          <span className={classes.queueBarLabel}>
+            {translate('downloader.downloads')}
+          </span>
+          {running && (
+            <>
+              <span className={classes.queueBarActive}>
+                {[running.artist, running.title || running.url]
+                  .filter(Boolean)
+                  .join(' — ')}
+              </span>
+              {runningPct !== null && (
+                <>
+                  <span className={classes.queueBarTrack} aria-hidden="true">
+                    <span
+                      className={classes.queueBarFill}
+                      style={{ width: `${runningPct}%`, display: 'block' }}
+                    />
+                  </span>
+                  <span className={classes.queueBarMeta}>{runningPct}%</span>
+                </>
+              )}
+            </>
+          )}
+          {summaryParts.length > 0 && (
+            <span className={classes.queueBarMeta}>
+              {summaryParts.join(' · ')}
+            </span>
+          )}
+        </div>
+        <span className={classes.queueBarToggle}>
+          {open ? (
+            <>
+              <span>Hide queue</span>
+              <ExpandMoreIcon fontSize="small" />
+            </>
+          ) : (
+            <>
+              <span>Show queue ({jobs.length})</span>
+              <ExpandLessIcon fontSize="small" />
+            </>
+          )}
+        </span>
+      </button>
+    </section>
   )
 }
 
@@ -267,6 +775,7 @@ const Downloader = () => {
   // null until a search has been made
   const [results, setResults] = useState(null)
   const [jobs, setJobs] = useState([])
+  const [queueOpen, setQueueOpen] = useState(true)
   const [suggestions, setSuggestions] = useState(null)
   const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(
     readSuggestionsCollapsed,
@@ -282,6 +791,10 @@ const Downloader = () => {
       }
       return next
     })
+  }, [])
+
+  const toggleQueue = useCallback(() => {
+    setQueueOpen((prev) => !prev)
   }, [])
 
   const completedJobIdsRef = useRef(null)
@@ -367,6 +880,7 @@ const Downloader = () => {
     })
       .then(({ json }) => {
         setJobs((prev) => [json, ...prev.filter((job) => job.id !== json.id)])
+        setQueueOpen(true)
         const name = item.title || json.title
         if (name) {
           notify('downloader.queuedToast', 'info', { name })
@@ -405,7 +919,7 @@ const Downloader = () => {
   return (
     <Card className={classes.root}>
       <Title title={'Navidrome - ' + translate('menu.downloader')} />
-      <CardContent>
+      <CardContent className={classes.content}>
         <form className={classes.searchForm} onSubmit={handleSubmit}>
           <TextField
             id="downloader-search"
@@ -438,7 +952,7 @@ const Downloader = () => {
 
         {results && (
           <div className={classes.section}>
-            <Typography variant="h6">
+            <Typography variant="h6" className={classes.sectionTitle}>
               {translate('downloader.results')}
             </Typography>
             {results.length === 0 && (
@@ -503,43 +1017,13 @@ const Downloader = () => {
           translate={translate}
         />
 
-        {jobs.length > 0 && (
-          <div className={classes.section}>
-            <Typography variant="h6">
-              {translate('downloader.downloads')}
-            </Typography>
-            <List>
-              {jobs.map((job) => (
-                <ListItem key={job.id}>
-                  <Cover src={job.artworkUrl} className={classes.cover} />
-                  <ListItemText
-                    disableTypography
-                    primary={
-                      <Typography>
-                        {[job.title || job.url, job.artist]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </Typography>
-                    }
-                    secondary={
-                      <>
-                        <Typography
-                          variant="body2"
-                          color={
-                            job.status === 'failed' ? 'error' : 'textSecondary'
-                          }
-                        >
-                          {jobStatus(job, translate)}
-                        </Typography>
-                        <JobProgress job={job} className={classes.progress} />
-                      </>
-                    }
-                  />
-                </ListItem>
-              ))}
-            </List>
-          </div>
-        )}
+        <DownloadQueueDock
+          jobs={jobs}
+          open={queueOpen}
+          onToggle={toggleQueue}
+          classes={classes}
+          translate={translate}
+        />
       </CardContent>
     </Card>
   )

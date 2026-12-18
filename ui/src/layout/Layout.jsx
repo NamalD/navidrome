@@ -52,7 +52,8 @@ const resolveTranslucentPaper = (theme, isDark) => {
 const useStyles = makeStyles(
   {
     root: {
-      paddingBottom: (props) => (props.addPadding ? '106px' : 0),
+      paddingBottom: (props) =>
+        props.addPadding ? (props.isStudioNoir ? '88px' : '106px') : 0,
       transition: 'background-color 700ms ease',
       '& .RaLayout-content': {
         transition: 'background-color 700ms ease',
@@ -104,8 +105,12 @@ const Layout = (props) => {
   const activeCoverUrl = useSelector((state) =>
     selectActiveCoverUrl(state.player),
   )
-  const coverPalette = useCoverPalette(activeCoverUrl, isDark)
-  const hasAmbient = Boolean(coverPalette)
+  const isStudioNoir = Boolean(theme.studioNoir)
+  const coverPalette = useCoverPalette(
+    isStudioNoir ? null : activeCoverUrl,
+    isDark,
+  )
+  const hasAmbient = Boolean(coverPalette) && !isStudioNoir
 
   const baseBackground = useMemo(
     () => resolveBaseBackground(theme, isDark),
@@ -118,6 +123,7 @@ const Layout = (props) => {
 
   const classes = useStyles({
     addPadding: Array.isArray(queue) && queue.length > 0,
+    isStudioNoir,
     translucentPaper,
   })
   const dispatch = useDispatch()

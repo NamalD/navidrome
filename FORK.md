@@ -20,7 +20,10 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
   (`LyricsSidebar.jsx`, `QueuePanel.jsx`), a mobile mini-bar and expandable sheet (`MobilePlayer.jsx`), dynamic
   cover-art color extraction (`coverColor.js`, `useCoverPalette.js`) tinting the player bar, drawer, and album hero
   banner (`AlbumDetails.jsx`), a visual DJ transition HUD (`DjTransitionHud.jsx`) with mix-out scrubber zones, and a
-  full-screen Now Playing Stage mode (`NowPlayingStage.jsx`) with an ambient cover-art mesh backdrop.
+  full-screen Now Playing Stage mode (`NowPlayingStage.jsx`) with an ambient cover-art mesh backdrop. A matte-charcoal
+  **Studio Noir** theme (`ui/src/themes/studioNoir.js`) switches the app shell, split `Queue | Lyrics` inspector, docked
+  player bar + integrated DJ HUD top seam, and ultra-quiet Now Playing stage to flat `#19191b` surfaces with 1px
+  hairlines and zero gradients or glows.
 - **Endless play.** The ∞ button in the player bar. While it is on, the queue is extended when its last track
   starts: 10 songs similar to that track that are not queued yet, topped up with random ones, so playback never
   stops. The setting is per browser. Code: `ui/src/audioplayer/useEndlessPlay.js`.
@@ -42,9 +45,9 @@ Remotes in a checkout: `origin` is this fork, `upstream` is navidrome/navidrome.
   setting the page and the endpoints don't exist. Our service is `contrib/antra-downloader`: a small HTTP server
   around [Antra](https://github.com/anandprtp/Antra), run as a second container (see below).
   Code: `core/downloader`, `server/nativeapi/downloader.go` and `ui/src/downloader`.
-  `/downloader?q=<text>` opens the page with that search made. Above the downloads it shows "Picks for you": the
-  week's album suggestions `contrib/nowplaylist discover` makes from the listening history, each with a Find button
-  that searches for it. The desktop uploads them to `PUT /api/suggestions/upload` with `DJ.UploadKey` as a bearer
+  `/downloader?q=<text>` opens the page with that search made. Above the docked collapsible download queue seam it shows
+  "Picks for you" in a 2-row layout (3-up Featured Row + 1px hairline + Quiet Shelf): the week's album suggestions
+  `contrib/nowplaylist discover` makes from the listening history, each with a Find button that searches for it. The desktop uploads them to `PUT /api/suggestions/upload` with `DJ.UploadKey` as a bearer
   token (the key the desktop tools share; the endpoint doesn't exist without it), Navidrome keeps the latest list
   in the `property` table, and `GET /api/downloader/suggestions` filters out albums already in the library and
   re-orders the remaining picks by live likeliness as new albums are added, played, or starred.

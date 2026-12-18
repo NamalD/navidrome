@@ -1,5 +1,5 @@
 import React from 'react'
-import { alpha, makeStyles } from '@material-ui/core/styles'
+import { alpha, makeStyles, useTheme } from '@material-ui/core/styles'
 import clsx from 'clsx'
 import { RiDiscLine, RiMusic2Line } from 'react-icons/ri'
 import { formatTransitionSummary, getDjMixProgress } from './djTransitionUtils'
@@ -55,6 +55,63 @@ const useStyles = makeStyles(
       },
       pillWarning: {
         borderColor: alpha(theme.palette.warning.main, isDark ? 0.45 : 0.4),
+      },
+      seam: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        rowGap: 4,
+        columnGap: 14,
+        width: '100%',
+        maxWidth: 'none',
+        minHeight: 34,
+        boxSizing: 'border-box',
+        padding: '4px 20px',
+        borderRadius: 0,
+        backgroundColor: '#19191b',
+        backdropFilter: 'none',
+        WebkitBackdropFilter: 'none',
+        border: 'none',
+        borderTop: '1px solid rgba(240, 240, 244, 0.085)',
+        boxShadow: 'none',
+        color: '#c3c3c9',
+        fontSize: '0.75rem',
+        lineHeight: 1.2,
+        pointerEvents: 'auto',
+      },
+      seamMixing: {
+        borderTopColor: '#98a2eb',
+      },
+      seamWarning: {
+        borderTopColor: '#e3ba69',
+      },
+      seamBadge: {
+        fontFamily:
+          "'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', monospace",
+        fontSize: '0.7rem',
+        fontWeight: 500,
+        fontVariantNumeric: 'tabular-nums',
+        color: '#8e8e98',
+        padding: 0,
+        borderRadius: 0,
+        backgroundColor: 'transparent',
+        flexShrink: 0,
+        whiteSpace: 'nowrap',
+      },
+      seamCrossfadeWrap: {
+        position: 'relative',
+        width: 110,
+        height: 2,
+        borderRadius: 0,
+        backgroundColor: '#131315',
+        overflow: 'hidden',
+        flexShrink: 0,
+      },
+      seamCrossfadeFill: {
+        height: '100%',
+        borderRadius: 0,
+        backgroundColor: '#98a2eb',
+        transition: 'width 180ms linear',
       },
       statusWarning: {
         color: theme.palette.warning.main,
@@ -186,9 +243,12 @@ const DjTransitionHud = ({
   currentItem,
   currentTime = 0,
   isPlaying = false,
+  integrated = false,
   className,
 }) => {
   const classes = useStyles()
+  const theme = useTheme()
+  const isSeam = Boolean(integrated || theme.studioNoir)
 
   const visible = Boolean(djStatus?.enabled || djStatus?.active)
   if (!visible) return null
@@ -233,12 +293,13 @@ const DjTransitionHud = ({
   return (
     <div
       className={clsx(
-        classes.pill,
-        isMixing && classes.pillMixing,
-        isWarning && classes.pillWarning,
+        isSeam ? classes.seam : classes.pill,
+        isMixing && (isSeam ? classes.seamMixing : classes.pillMixing),
+        isWarning && (isSeam ? classes.seamWarning : classes.pillWarning),
         className,
       )}
       data-testid="dj-transition-hud"
+      data-layout={isSeam ? 'seam' : 'pill'}
       data-mixing={isMixing ? 'true' : 'false'}
       data-status={status || (djStatus.active ? 'ready' : 'off')}
       role="status"
@@ -298,11 +359,13 @@ const DjTransitionHud = ({
 
       {isMixing && (
         <div
-          className={classes.crossfadeWrap}
+          className={isSeam ? classes.seamCrossfadeWrap : classes.crossfadeWrap}
           data-testid="dj-crossfade-progress"
         >
           <div
-            className={classes.crossfadeFill}
+            className={
+              isSeam ? classes.seamCrossfadeFill : classes.crossfadeFill
+            }
             style={{ width: `${Math.round(progress * 100)}%` }}
           />
           {(transition?.type === 'blend' ||
@@ -319,19 +382,28 @@ const DjTransitionHud = ({
       )}
 
       {showCountdown && (
-        <span className={classes.badge} data-testid="dj-mix-countdown">
+        <span
+          className={isSeam ? classes.seamBadge : classes.badge}
+          data-testid="dj-mix-countdown"
+        >
           in {startsIn}s
         </span>
       )}
 
       {summary && (
-        <span className={classes.badge} data-testid="dj-transition-summary">
+        <span
+          className={isSeam ? classes.seamBadge : classes.badge}
+          data-testid="dj-transition-summary"
+        >
           {summary}
         </span>
       )}
 
       {!isMixing && currentBpm && (
-        <span className={classes.badge} data-testid="dj-current-bpm">
+        <span
+          className={isSeam ? classes.seamBadge : classes.badge}
+          data-testid="dj-current-bpm"
+        >
           {currentBpm} BPM
         </span>
       )}

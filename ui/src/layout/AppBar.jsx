@@ -35,14 +35,21 @@ import config from '../config'
 const useStyles = makeStyles(
   (theme) => {
     const isDark = theme.palette.type === 'dark'
+    const isStudioNoir = Boolean(theme.studioNoir)
     return {
       appBar: {
-        backdropFilter: 'blur(18px) saturate(150%)',
-        WebkitBackdropFilter: 'blur(18px) saturate(150%)',
-        borderBottom: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.08 : 0.06,
-        )}`,
+        backdropFilter: isStudioNoir ? 'none' : 'blur(18px) saturate(150%)',
+        WebkitBackdropFilter: isStudioNoir
+          ? 'none'
+          : 'blur(18px) saturate(150%)',
+        backgroundColor: isStudioNoir ? '#19191b' : undefined,
+        boxShadow: isStudioNoir ? 'none' : undefined,
+        borderBottom: isStudioNoir
+          ? '1px solid rgba(240, 240, 244, 0.085)'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.08 : 0.06,
+            )}`,
       },
       root: {
         color: theme.palette.text.secondary,

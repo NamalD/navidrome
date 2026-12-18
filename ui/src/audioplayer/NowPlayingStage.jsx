@@ -41,6 +41,7 @@ const REPEAT_MODES = ['order', 'orderLoop', 'singleLoop']
 const useStyles = makeStyles(
   (theme) => {
     const isDark = theme.palette.type === 'dark'
+    const isStudioNoir = Boolean(theme.studioNoir)
     return {
       overlay: {
         position: 'fixed',
@@ -49,9 +50,15 @@ const useStyles = makeStyles(
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        backgroundColor: isDark ? '#0c0e14' : '#f4f6fa',
+        backgroundColor: isStudioNoir
+          ? '#19191b'
+          : isDark
+            ? '#0c0e14'
+            : '#f4f6fa',
         color: theme.palette.text.primary,
-        animation: '$stageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both',
+        animation: isStudioNoir
+          ? 'none'
+          : '$stageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both',
         '@media (prefers-reduced-motion: reduce)': {
           animation: 'none',
         },
@@ -130,29 +137,33 @@ const useStyles = makeStyles(
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '18px 28px 8px',
+        padding: isStudioNoir ? '20px 48px 8px' : '18px 28px 8px',
         flexShrink: 0,
+        opacity: isStudioNoir ? 0.45 : 1,
+        transition: isStudioNoir ? 'opacity 200ms ease' : undefined,
+        '&:hover, &:focus-within': isStudioNoir ? { opacity: 1 } : undefined,
       },
       contextPill: {
         display: 'inline-flex',
         alignItems: 'center',
         gap: 8,
-        padding: '6px 14px',
-        borderRadius: 999,
+        padding: isStudioNoir ? '4px 0' : '6px 14px',
+        borderRadius: isStudioNoir ? 0 : 999,
         fontSize: '0.78rem',
-        fontWeight: 600,
+        fontWeight: isStudioNoir ? 500 : 600,
         letterSpacing: '0.02em',
-        color: theme.palette.text.secondary,
-        backgroundColor: alpha(
-          theme.palette.background.paper,
-          isDark ? 0.42 : 0.6,
-        ),
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
-        border: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.1 : 0.08,
-        )}`,
+        color: isStudioNoir ? '#8e8e98' : theme.palette.text.secondary,
+        backgroundColor: isStudioNoir
+          ? 'transparent'
+          : alpha(theme.palette.background.paper, isDark ? 0.42 : 0.6),
+        backdropFilter: isStudioNoir ? 'none' : 'blur(14px)',
+        WebkitBackdropFilter: isStudioNoir ? 'none' : 'blur(14px)',
+        border: isStudioNoir
+          ? 'none'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.1 : 0.08,
+            )}`,
         maxWidth: '40vw',
         whiteSpace: 'nowrap',
         overflow: 'hidden',
@@ -166,28 +177,29 @@ const useStyles = makeStyles(
       modeTabs: {
         display: 'inline-flex',
         alignItems: 'center',
-        padding: 3,
-        borderRadius: 999,
-        backgroundColor: alpha(
-          theme.palette.background.paper,
-          isDark ? 0.48 : 0.65,
-        ),
-        backdropFilter: 'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
-        border: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.1 : 0.08,
-        )}`,
+        padding: isStudioNoir ? 2 : 3,
+        borderRadius: isStudioNoir ? 4 : 999,
+        backgroundColor: isStudioNoir
+          ? '#131315'
+          : alpha(theme.palette.background.paper, isDark ? 0.48 : 0.65),
+        backdropFilter: isStudioNoir ? 'none' : 'blur(16px)',
+        WebkitBackdropFilter: isStudioNoir ? 'none' : 'blur(16px)',
+        border: isStudioNoir
+          ? '1px solid rgba(240, 240, 244, 0.085)'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.1 : 0.08,
+            )}`,
         gap: 2,
       },
       modeTabBtn: {
         border: 0,
         background: 'transparent',
-        color: theme.palette.text.secondary,
-        fontSize: '0.78rem',
-        fontWeight: 600,
-        padding: '6px 14px',
-        borderRadius: 999,
+        color: isStudioNoir ? '#6a6a73' : theme.palette.text.secondary,
+        fontSize: '0.76rem',
+        fontWeight: isStudioNoir ? 500 : 600,
+        padding: isStudioNoir ? '5px 12px' : '6px 14px',
+        borderRadius: isStudioNoir ? 2 : 999,
         cursor: 'pointer',
         transition: 'background-color 150ms ease, color 150ms ease',
         '&:hover:not(:disabled)': {
@@ -199,29 +211,32 @@ const useStyles = makeStyles(
         },
       },
       modeTabBtnActive: {
-        backgroundColor: alpha(theme.palette.text.primary, isDark ? 0.16 : 0.1),
+        backgroundColor: isStudioNoir
+          ? '#212124'
+          : alpha(theme.palette.text.primary, isDark ? 0.16 : 0.1),
         color: theme.palette.text.primary,
       },
       topIconBtn: {
-        width: 36,
-        height: 36,
+        width: 34,
+        height: 34,
+        borderRadius: isStudioNoir ? 4 : undefined,
         color: theme.palette.text.secondary,
-        backgroundColor: alpha(
-          theme.palette.background.paper,
-          isDark ? 0.42 : 0.6,
-        ),
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
-        border: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.1 : 0.08,
-        )}`,
+        backgroundColor: isStudioNoir
+          ? 'transparent'
+          : alpha(theme.palette.background.paper, isDark ? 0.42 : 0.6),
+        backdropFilter: isStudioNoir ? 'none' : 'blur(14px)',
+        WebkitBackdropFilter: isStudioNoir ? 'none' : 'blur(14px)',
+        border: isStudioNoir
+          ? '1px solid rgba(240, 240, 244, 0.085)'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.1 : 0.08,
+            )}`,
         '&:hover': {
           color: theme.palette.text.primary,
-          backgroundColor: alpha(
-            theme.palette.background.paper,
-            isDark ? 0.68 : 0.85,
-          ),
+          backgroundColor: isStudioNoir
+            ? '#212124'
+            : alpha(theme.palette.background.paper, isDark ? 0.68 : 0.85),
         },
       },
       body: {
@@ -230,11 +245,13 @@ const useStyles = makeStyles(
         flex: 1,
         minHeight: 0,
         display: 'grid',
-        gridTemplateColumns: 'minmax(340px, 44%) minmax(360px, 56%)',
+        gridTemplateColumns: isStudioNoir
+          ? 'minmax(320px, 420px) minmax(360px, 1fr)'
+          : 'minmax(340px, 44%) minmax(360px, 56%)',
         alignItems: 'center',
-        gap: 40,
-        padding: '16px 56px 36px',
-        maxWidth: 1520,
+        gap: isStudioNoir ? 64 : 40,
+        padding: isStudioNoir ? '16px 48px 40px' : '16px 56px 36px',
+        maxWidth: isStudioNoir ? 1360 : 1520,
         width: '100%',
         margin: '0 auto',
       },
@@ -252,19 +269,23 @@ const useStyles = makeStyles(
         width: '100%',
       },
       artworkFrame: {
-        width: 'min(42vh, 400px)',
+        width: isStudioNoir ? 'min(40vh, 360px)' : 'min(42vh, 400px)',
         maxWidth: '100%',
         aspectRatio: '1 / 1',
-        borderRadius: 22,
+        borderRadius: isStudioNoir ? 4 : 22,
         overflow: 'hidden',
-        backgroundColor: alpha(theme.palette.text.primary, 0.08),
-        boxShadow: isDark
-          ? '0 28px 72px rgba(0, 0, 0, 0.6)'
-          : '0 22px 54px rgba(0, 0, 0, 0.22)',
+        backgroundColor: isStudioNoir
+          ? '#131315'
+          : alpha(theme.palette.text.primary, 0.08),
+        boxShadow: isStudioNoir
+          ? 'none'
+          : isDark
+            ? '0 28px 72px rgba(0, 0, 0, 0.6)'
+            : '0 22px 54px rgba(0, 0, 0, 0.22)',
         transform: 'scale(1)',
         transition:
           'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 450ms ease',
-        border: 0,
+        border: isStudioNoir ? '1px solid rgba(240, 240, 244, 0.085)' : 0,
         padding: 0,
         cursor: 'pointer',
         display: 'flex',
@@ -275,7 +296,7 @@ const useStyles = makeStyles(
         },
       },
       artworkPaused: {
-        transform: 'scale(0.94)',
+        transform: isStudioNoir ? 'scale(0.98)' : 'scale(0.94)',
       },
       artworkImg: {
         width: '100%',
@@ -343,17 +364,24 @@ const useStyles = makeStyles(
         gap: 16,
       },
       playCircle: {
-        width: 54,
-        height: 54,
+        width: isStudioNoir ? 48 : 54,
+        height: isStudioNoir ? 48 : 54,
         padding: 0,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         lineHeight: 0,
         borderRadius: '50%',
-        backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
-        color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
-        boxShadow: `0 8px 26px ${alpha(theme.palette.primary.main, isDark ? 0.45 : 0.34)}`,
+        backgroundColor: isStudioNoir
+          ? '#212124'
+          : `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        color: isStudioNoir
+          ? '#eaeaed'
+          : `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
+        border: isStudioNoir ? '1px solid rgba(240, 240, 244, 0.12)' : 'none',
+        boxShadow: isStudioNoir
+          ? 'none'
+          : `0 8px 26px ${alpha(theme.palette.primary.main, isDark ? 0.45 : 0.34)}`,
         transition:
           'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease',
         '& .MuiIconButton-label': {
@@ -367,9 +395,11 @@ const useStyles = makeStyles(
           display: 'block',
         },
         '&:hover': {
-          backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
-          filter: 'brightness(1.08)',
-          transform: 'scale(1.06)',
+          backgroundColor: isStudioNoir
+            ? '#2a2a2e'
+            : `var(--nd-player-accent, ${theme.palette.primary.dark})`,
+          filter: isStudioNoir ? 'none' : 'brightness(1.08)',
+          transform: isStudioNoir ? 'none' : 'scale(1.06)',
         },
         '&:active': {
           transform: 'scale(0.95)',
@@ -421,20 +451,41 @@ const useStyles = makeStyles(
         position: 'relative',
         display: 'flex',
         flexDirection: 'column',
-        borderRadius: 22,
+        borderRadius: isStudioNoir ? 4 : 22,
         overflow: 'hidden',
       },
       queueSurface: {
-        backgroundColor: alpha(
-          theme.palette.background.paper,
-          isDark ? 0.52 : 0.68,
-        ),
-        backdropFilter: 'blur(20px) saturate(155%)',
-        WebkitBackdropFilter: 'blur(20px) saturate(155%)',
-        border: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.1 : 0.08,
-        )}`,
+        backgroundColor: isStudioNoir
+          ? '#131315'
+          : alpha(theme.palette.background.paper, isDark ? 0.52 : 0.68),
+        backdropFilter: isStudioNoir ? 'none' : 'blur(20px) saturate(155%)',
+        WebkitBackdropFilter: isStudioNoir
+          ? 'none'
+          : 'blur(20px) saturate(155%)',
+        border: isStudioNoir
+          ? '1px solid rgba(240, 240, 244, 0.085)'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.1 : 0.08,
+            )}`,
+      },
+      nextUpRow: {
+        marginTop: 4,
+        paddingTop: 12,
+        borderTop: '1px solid rgba(240, 240, 244, 0.085)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        fontSize: '0.78rem',
+        color: '#6a6a73',
+      },
+      nextUpTitle: {
+        color: '#9b9ba4',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        minWidth: 0,
       },
       livePill: {
         alignSelf: 'flex-start',
@@ -490,7 +541,9 @@ const NowPlayingStage = ({
   const classes = useStyles()
   const dispatch = useDispatch()
   const translate = useTranslate()
-  const isDark = useTheme().palette.type === 'dark'
+  const theme = useTheme()
+  const isDark = theme.palette.type === 'dark'
+  const isStudioNoir = Boolean(theme.studioNoir)
 
   const isRadio = Boolean(currentItem?.isRadio)
   const trackId = currentItem?.trackId
@@ -600,25 +653,41 @@ const NowPlayingStage = ({
     repeatMode === 'singleLoop' ? RiRepeatOneLine : RiRepeat2Line
   const repeatActive = repeatMode !== 'order'
 
-  const accentStyle = coverPalette
-    ? {
-        '--nd-player-accent': coverPalette.accent,
-        '--nd-player-accent-rgb': coverPalette.accentRgb,
-        '--nd-player-accent-contrast': coverPalette.accentContrastText,
-      }
-    : undefined
+  const accentStyle =
+    coverPalette && !isStudioNoir
+      ? {
+          '--nd-player-accent': coverPalette.accent,
+          '--nd-player-accent-rgb': coverPalette.accentRgb,
+          '--nd-player-accent-contrast': coverPalette.accentContrastText,
+        }
+      : undefined
 
-  const scrimGradient = coverPalette
-    ? {
-        backgroundImage: `radial-gradient(65% 65% at 22% 35%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.3 : 0.18}), transparent 72%), radial-gradient(60% 60% at 82% 70%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%)`,
-      }
-    : undefined
+  const scrimGradient =
+    coverPalette && !isStudioNoir
+      ? {
+          backgroundImage: `radial-gradient(65% 65% at 22% 35%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.3 : 0.18}), transparent 72%), radial-gradient(60% 60% at 82% 70%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.24 : 0.14}), transparent 72%)`,
+        }
+      : undefined
 
-  const coverGlow = coverPalette
-    ? {
-        boxShadow: `0 32px 84px rgba(${coverPalette.glowRgb}, ${isDark ? 0.56 : 0.34})`,
-      }
-    : undefined
+  const coverGlow =
+    coverPalette && !isStudioNoir
+      ? {
+          boxShadow: `0 32px 84px rgba(${coverPalette.glowRgb}, ${isDark ? 0.56 : 0.34})`,
+        }
+      : undefined
+
+  const nextQueueItem =
+    !isRadio && activeIndex >= 0 && activeIndex + 1 < queue.length
+      ? queue[activeIndex + 1]
+      : null
+  const nextQueueLabel = nextQueueItem
+    ? [
+        nextQueueItem.song?.title || nextQueueItem.name,
+        nextQueueItem.song?.artist || nextQueueItem.singer,
+      ]
+        .filter(Boolean)
+        .join(' — ')
+    : ''
 
   const showRightColumn = rightMode === 'lyrics' || rightMode === 'queue'
   const canFullscreen =
@@ -634,23 +703,30 @@ const NowPlayingStage = ({
       aria-label="Now Playing Stage"
       data-testid="now-playing-stage"
       data-right-mode={rightMode}
+      data-studio-noir={isStudioNoir ? 'true' : 'false'}
     >
-      {/* Ambient Cover-Art Mesh Backdrop */}
-      <div className={classes.backdrop} aria-hidden="true">
-        {highResCover && (
-          <>
-            <div
-              className={classes.meshLayerA}
-              style={{ backgroundImage: `url("${highResCover}")` }}
-            />
-            <div
-              className={classes.meshLayerB}
-              style={{ backgroundImage: `url("${highResCover}")` }}
-            />
-          </>
-        )}
-        <div className={classes.scrim} style={scrimGradient} />
-      </div>
+      {/* Ambient Cover-Art Mesh Backdrop (suppressed in Studio Noir Ultra-Quiet Focus Mode) */}
+      {!isStudioNoir && (
+        <div
+          className={classes.backdrop}
+          aria-hidden="true"
+          data-testid="stage-ambient-backdrop"
+        >
+          {highResCover && (
+            <>
+              <div
+                className={classes.meshLayerA}
+                style={{ backgroundImage: `url("${highResCover}")` }}
+              />
+              <div
+                className={classes.meshLayerB}
+                style={{ backgroundImage: `url("${highResCover}")` }}
+              />
+            </>
+          )}
+          <div className={classes.scrim} style={scrimGradient} />
+        </div>
+      )}
 
       {/* Top Chrome */}
       <header className={classes.chrome}>
@@ -950,6 +1026,15 @@ const NowPlayingStage = ({
                 label={translate('player.volumeText')}
               />
             </div>
+
+            {isStudioNoir && nextQueueLabel && (
+              <div className={classes.nextUpRow} data-testid="stage-next-up">
+                <span>Next up</span>
+                <span className={classes.nextUpTitle} title={nextQueueLabel}>
+                  {nextQueueLabel}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

@@ -310,4 +310,61 @@ describe('<Downloader />', () => {
       vi.useRealTimers()
     }
   })
+
+  it('splits picks into a 3-up Featured Row and a Quiet Shelf and toggles the docked queue seam', async () => {
+    const manyPicks = {
+      generatedAt: '2026-12-18T08:00:00Z',
+      albums: [
+        {
+          title: 'KiCk i',
+          artist: 'Arca',
+          year: 2020,
+          reason: 'Seed: Jamie xx',
+        },
+        { title: 'Vessel', artist: 'LORN', year: 2012, reason: 'Seed: Burial' },
+        {
+          title: 'MAGDALENE',
+          artist: 'FKA twigs',
+          year: 2019,
+          reason: 'Seed: Massive Attack',
+        },
+        {
+          title: 'Cosmogramma',
+          artist: 'Flying Lotus',
+          year: 2010,
+          reason: 'Seed: Skrillex',
+        },
+        {
+          title: 'Tago Mago',
+          artist: 'CAN',
+          year: 1971,
+          reason: 'Seed: Skepta',
+        },
+      ],
+    }
+    serve({ suggestions: manyPicks, jobs: [runningJob] })
+    renderPage()
+
+    const featured = await screen.findByTestId('picks-featured-row')
+    const shelf = screen.getByTestId('picks-quiet-shelf')
+    expect(featured).toHaveTextContent('KiCk i')
+    expect(featured).toHaveTextContent('MAGDALENE')
+    expect(shelf).toHaveTextContent('Cosmogramma')
+    expect(shelf).toHaveTextContent('Tago Mago')
+    expect(screen.getByTestId('picks-shelf-divider')).toBeInTheDocument()
+
+    // Docked queue seam collapses and expands cleanly
+    const bar = screen.getByTestId('download-queue-bar')
+    expect(bar).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('download-queue-drawer')).toBeInTheDocument()
+    fireEvent.click(bar)
+    await waitFor(() =>
+      expect(screen.queryByTestId('download-queue-drawer')).toBeNull(),
+    )
+    expect(bar).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(bar)
+    expect(
+      await screen.findByTestId('download-queue-drawer'),
+    ).toBeInTheDocument()
+  })
 })

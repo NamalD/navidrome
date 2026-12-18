@@ -20,21 +20,26 @@ import useRestoreFocusOnExit from './useRestoreFocusOnExit'
 
 const useStyles = makeStyles((theme) => {
   const isDark = theme.palette.type === 'dark'
+  const isStudioNoir = Boolean(theme.studioNoir)
   return {
     sidebar: {
       position: 'fixed',
       top: 48,
       right: 0,
-      bottom: 80,
+      bottom: isStudioNoir ? 76 : 80,
       minHeight: 0,
       minWidth: LYRICS_SIDEBAR_MIN_WIDTH,
       maxWidth: LYRICS_SIDEBAR_MAX_WIDTH,
       display: 'flex',
       flexDirection: 'column',
       color: theme.palette.text.primary,
-      backgroundColor: theme.palette.background.default,
+      backgroundColor: isStudioNoir
+        ? '#19191b'
+        : theme.palette.background.default,
       backgroundImage: 'none',
-      borderLeft: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
+      borderLeft: isStudioNoir
+        ? '1px solid rgba(240, 240, 244, 0.085)'
+        : `1px solid ${alpha(theme.palette.divider, 0.1)}`,
       boxShadow: 'none',
       zIndex: theme.zIndex.appBar - 1,
       transition: `transform ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${LYRICS_SIDEBAR_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
@@ -49,25 +54,30 @@ const useStyles = makeStyles((theme) => {
       },
     },
     unifiedSidebar: {
-      bottom: 102,
-      borderBottomLeftRadius: 16,
-      backgroundColor: alpha(
-        theme.palette.background.paper,
-        isDark ? 0.88 : 0.92,
-      ),
-      backdropFilter: 'blur(22px) saturate(160%)',
-      WebkitBackdropFilter: 'blur(22px) saturate(160%)',
-      borderLeft: `1px solid ${alpha(
-        isDark ? '#ffffff' : '#000000',
-        isDark ? 0.09 : 0.08,
-      )}`,
-      borderBottom: `1px solid ${alpha(
-        isDark ? '#ffffff' : '#000000',
-        isDark ? 0.09 : 0.08,
-      )}`,
-      boxShadow: isDark
-        ? '-10px 10px 32px rgba(0, 0, 0, 0.36)'
-        : '-8px 8px 28px rgba(0, 0, 0, 0.08)',
+      bottom: isStudioNoir ? 76 : 102,
+      borderBottomLeftRadius: isStudioNoir ? 0 : 16,
+      backgroundColor: isStudioNoir
+        ? '#19191b'
+        : alpha(theme.palette.background.paper, isDark ? 0.88 : 0.92),
+      backdropFilter: isStudioNoir ? 'none' : 'blur(22px) saturate(160%)',
+      WebkitBackdropFilter: isStudioNoir ? 'none' : 'blur(22px) saturate(160%)',
+      borderLeft: isStudioNoir
+        ? '1px solid rgba(240, 240, 244, 0.085)'
+        : `1px solid ${alpha(
+            isDark ? '#ffffff' : '#000000',
+            isDark ? 0.09 : 0.08,
+          )}`,
+      borderBottom: isStudioNoir
+        ? 'none'
+        : `1px solid ${alpha(
+            isDark ? '#ffffff' : '#000000',
+            isDark ? 0.09 : 0.08,
+          )}`,
+      boxShadow: isStudioNoir
+        ? 'none'
+        : isDark
+          ? '-10px 10px 32px rgba(0, 0, 0, 0.36)'
+          : '-8px 8px 28px rgba(0, 0, 0, 0.08)',
       overflow: 'hidden',
     },
     drawerHeader: {
@@ -75,32 +85,43 @@ const useStyles = makeStyles((theme) => {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
-      padding: theme.spacing(1.25, 1.5, 1),
-      borderBottom: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
+      padding: isStudioNoir
+        ? theme.spacing(0, 1.5, 0, 0)
+        : theme.spacing(1.25, 1.5, 1),
+      borderBottom: isStudioNoir
+        ? '1px solid rgba(240, 240, 244, 0.085)'
+        : `1px solid ${alpha(theme.palette.divider, 0.1)}`,
       flexShrink: 0,
     },
     tabGroup: {
       display: 'inline-flex',
       alignItems: 'center',
-      padding: 3,
-      borderRadius: 10,
-      backgroundColor: alpha(theme.palette.text.primary, isDark ? 0.08 : 0.06),
-      gap: 2,
+      flex: isStudioNoir ? 1 : undefined,
+      padding: isStudioNoir ? 0 : 3,
+      borderRadius: isStudioNoir ? 0 : 10,
+      backgroundColor: isStudioNoir
+        ? 'transparent'
+        : alpha(theme.palette.text.primary, isDark ? 0.08 : 0.06),
+      gap: isStudioNoir ? 0 : 2,
     },
     tabButton: {
       display: 'inline-flex',
       alignItems: 'center',
+      justifyContent: 'center',
+      flex: isStudioNoir ? 1 : undefined,
       gap: 6,
       border: 0,
+      borderBottom: isStudioNoir ? '2px solid transparent' : 'none',
       background: 'transparent',
-      color: theme.palette.text.secondary,
+      color: isStudioNoir ? '#6a6a73' : theme.palette.text.secondary,
       fontSize: '0.78rem',
-      fontWeight: 600,
+      fontWeight: isStudioNoir ? 500 : 600,
       lineHeight: 1.2,
-      padding: '6px 12px',
-      borderRadius: 8,
+      padding: isStudioNoir ? '13px 12px' : '6px 12px',
+      borderRadius: isStudioNoir ? 0 : 8,
       cursor: 'pointer',
-      transition: 'background-color 140ms ease, color 140ms ease',
+      transition:
+        'background-color 140ms ease, color 140ms ease, border-color 140ms ease',
       '&:hover:not(:disabled)': {
         color: theme.palette.text.primary,
       },
@@ -114,11 +135,16 @@ const useStyles = makeStyles((theme) => {
       },
     },
     tabButtonActive: {
-      backgroundColor: theme.palette.background.default,
+      backgroundColor: isStudioNoir
+        ? 'transparent'
+        : theme.palette.background.default,
       color: theme.palette.text.primary,
-      boxShadow: isDark
-        ? '0 2px 6px rgba(0, 0, 0, 0.35)'
-        : '0 1px 4px rgba(0, 0, 0, 0.1)',
+      borderBottomColor: isStudioNoir ? theme.palette.primary.main : undefined,
+      boxShadow: isStudioNoir
+        ? 'none'
+        : isDark
+          ? '0 2px 6px rgba(0, 0, 0, 0.35)'
+          : '0 1px 4px rgba(0, 0, 0, 0.1)',
     },
     tabCount: {
       fontSize: '0.68rem',

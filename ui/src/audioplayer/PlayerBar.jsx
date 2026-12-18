@@ -40,17 +40,18 @@ const REPEAT_MODES = ['order', 'orderLoop', 'singleLoop']
 const useStyles = makeStyles(
   (theme) => {
     const isDark = theme.palette.type === 'dark'
+    const isStudioNoir = Boolean(theme.studioNoir)
     return {
       dock: {
         position: 'fixed',
-        left: 16,
-        right: 16,
-        bottom: 12,
+        left: isStudioNoir ? 0 : 16,
+        right: isStudioNoir ? 0 : 16,
+        bottom: isStudioNoir ? 0 : 12,
         zIndex: theme.zIndex.appBar + 10,
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        gap: 8,
+        alignItems: isStudioNoir ? 'stretch' : 'center',
+        gap: isStudioNoir ? 0 : 8,
         pointerEvents: 'none',
       },
       djSpin: {
@@ -66,32 +67,42 @@ const useStyles = makeStyles(
       bar: {
         pointerEvents: 'auto',
         width: '100%',
-        maxWidth: 1400,
-        height: 78,
-        padding: '0 18px',
-        borderRadius: 18,
+        maxWidth: isStudioNoir ? 'none' : 1400,
+        height: isStudioNoir ? 76 : 78,
+        padding: isStudioNoir ? '0 20px' : '0 18px',
+        borderRadius: isStudioNoir ? 0 : 18,
         display: 'grid',
         gridTemplateColumns:
           'minmax(220px, 1fr) minmax(300px, 1.45fr) minmax(240px, 1fr)',
         alignItems: 'center',
         gap: 16,
-        backgroundColor: alpha(
-          theme.palette.background.paper,
-          isDark ? 0.84 : 0.88,
-        ),
-        backdropFilter: 'blur(24px) saturate(165%)',
-        WebkitBackdropFilter: 'blur(24px) saturate(165%)',
-        border: `1px solid ${alpha(
-          isDark ? '#ffffff' : '#000000',
-          isDark ? 0.1 : 0.08,
-        )}`,
-        boxShadow: isDark
-          ? '0 14px 40px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.28)'
-          : '0 12px 34px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06)',
+        backgroundColor: isStudioNoir
+          ? '#19191b'
+          : alpha(theme.palette.background.paper, isDark ? 0.84 : 0.88),
+        backdropFilter: isStudioNoir ? 'none' : 'blur(24px) saturate(165%)',
+        WebkitBackdropFilter: isStudioNoir
+          ? 'none'
+          : 'blur(24px) saturate(165%)',
+        border: isStudioNoir
+          ? 'none'
+          : `1px solid ${alpha(
+              isDark ? '#ffffff' : '#000000',
+              isDark ? 0.1 : 0.08,
+            )}`,
+        borderTop: isStudioNoir
+          ? '1px solid rgba(240, 240, 244, 0.085)'
+          : undefined,
+        boxShadow: isStudioNoir
+          ? 'none'
+          : isDark
+            ? '0 14px 40px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.28)'
+            : '0 12px 34px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06)',
         color: theme.palette.text.primary,
         transition:
           'border-color 450ms ease, box-shadow 450ms ease, background-color 450ms ease',
-        animation: '$barEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both',
+        animation: isStudioNoir
+          ? 'none'
+          : '$barEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both',
         '@media (prefers-reduced-motion: reduce)': {
           animation: 'none',
           transition: 'none',
@@ -115,21 +126,25 @@ const useStyles = makeStyles(
       },
       coverButton: {
         position: 'relative',
-        width: 52,
-        height: 52,
-        borderRadius: 10,
+        width: isStudioNoir ? 48 : 52,
+        height: isStudioNoir ? 48 : 52,
+        borderRadius: isStudioNoir ? 4 : 10,
         overflow: 'hidden',
         padding: 0,
-        border: 0,
+        border: isStudioNoir ? '1px solid rgba(240, 240, 244, 0.085)' : 0,
         flexShrink: 0,
         cursor: 'pointer',
-        backgroundColor: alpha(theme.palette.text.primary, 0.08),
-        boxShadow: isDark
-          ? '0 6px 16px rgba(0, 0, 0, 0.45)'
-          : '0 4px 12px rgba(0, 0, 0, 0.16)',
+        backgroundColor: isStudioNoir
+          ? '#131315'
+          : alpha(theme.palette.text.primary, 0.08),
+        boxShadow: isStudioNoir
+          ? 'none'
+          : isDark
+            ? '0 6px 16px rgba(0, 0, 0, 0.45)'
+            : '0 4px 12px rgba(0, 0, 0, 0.16)',
         transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         '&:hover': {
-          transform: 'scale(1.04)',
+          transform: isStudioNoir ? 'none' : 'scale(1.04)',
         },
         '&:focus-visible': {
           outline: `2px solid ${theme.palette.primary.main}`,
@@ -179,17 +194,24 @@ const useStyles = makeStyles(
         gap: 8,
       },
       playButton: {
-        width: 38,
-        height: 38,
+        width: isStudioNoir ? 36 : 38,
+        height: isStudioNoir ? 36 : 38,
         padding: 0,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         lineHeight: 0,
         borderRadius: '50%',
-        backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.main})`,
-        color: `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
-        boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, isDark ? 0.42 : 0.32)}`,
+        backgroundColor: isStudioNoir
+          ? '#212124'
+          : `var(--nd-player-accent, ${theme.palette.primary.main})`,
+        color: isStudioNoir
+          ? '#eaeaed'
+          : `var(--nd-player-accent-contrast, ${theme.palette.primary.contrastText})`,
+        border: isStudioNoir ? '1px solid rgba(240, 240, 244, 0.12)' : 'none',
+        boxShadow: isStudioNoir
+          ? 'none'
+          : `0 4px 14px ${alpha(theme.palette.primary.main, isDark ? 0.42 : 0.32)}`,
         transition:
           'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease, box-shadow 300ms ease',
         '&.MuiIconButton-sizeSmall': {
@@ -206,9 +228,11 @@ const useStyles = makeStyles(
           display: 'block',
         },
         '&:hover': {
-          backgroundColor: `var(--nd-player-accent, ${theme.palette.primary.dark})`,
-          filter: 'brightness(1.08)',
-          transform: 'scale(1.06)',
+          backgroundColor: isStudioNoir
+            ? '#2a2a2e'
+            : `var(--nd-player-accent, ${theme.palette.primary.dark})`,
+          filter: isStudioNoir ? 'none' : 'brightness(1.08)',
+          transform: isStudioNoir ? 'none' : 'scale(1.06)',
         },
         '&:active': {
           transform: 'scale(0.95)',
@@ -344,7 +368,9 @@ const PlayerBar = ({
   const classes = useStyles()
   const dispatch = useDispatch()
   const translate = useTranslate()
-  const isDark = useTheme().palette.type === 'dark'
+  const theme = useTheme()
+  const isDark = theme.palette.type === 'dark'
+  const isStudioNoir = Boolean(theme.studioNoir)
   const { menuState, openContextMenu, closeContextMenu } =
     usePositionContextMenu()
 
@@ -415,43 +441,49 @@ const PlayerBar = ({
         : null)
     : null
 
-  const ambientBarStyle = coverPalette
-    ? {
-        '--nd-player-accent': coverPalette.accent,
-        '--nd-player-accent-rgb': coverPalette.accentRgb,
-        '--nd-player-accent-contrast': coverPalette.accentContrastText,
-        backgroundImage: [
-          `radial-gradient(56% 180% at 50% 45%, rgba(${coverPalette.accentRgb}, ${isDark ? 0.34 : 0.22}), rgba(${coverPalette.glowRgb}, ${isDark ? 0.16 : 0.1}) 52%, transparent 82%)`,
-          `radial-gradient(42% 170% at 6% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.44 : 0.26}), transparent 76%)`,
-          `radial-gradient(34% 160% at 94% 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.26 : 0.14}), transparent 78%)`,
-          `linear-gradient(90deg, rgba(${coverPalette.glowRgb}, ${isDark ? 0.26 : 0.14}) 0%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.22 : 0.12}) 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.16 : 0.08}) 100%)`,
-        ].join(', '),
-        borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.42 : 0.32})`,
-        boxShadow: isDark
-          ? `0 14px 42px rgba(0, 0, 0, 0.5), 0 6px 28px rgba(${coverPalette.glowRgb}, 0.28), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.26)`
-          : `0 12px 34px rgba(0, 0, 0, 0.14), 0 4px 20px rgba(${coverPalette.glowRgb}, 0.2), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.22)`,
-      }
-    : undefined
+  const ambientBarStyle =
+    coverPalette && !isStudioNoir
+      ? {
+          '--nd-player-accent': coverPalette.accent,
+          '--nd-player-accent-rgb': coverPalette.accentRgb,
+          '--nd-player-accent-contrast': coverPalette.accentContrastText,
+          backgroundImage: [
+            `radial-gradient(56% 180% at 50% 45%, rgba(${coverPalette.accentRgb}, ${isDark ? 0.34 : 0.22}), rgba(${coverPalette.glowRgb}, ${isDark ? 0.16 : 0.1}) 52%, transparent 82%)`,
+            `radial-gradient(42% 170% at 6% 50%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.44 : 0.26}), transparent 76%)`,
+            `radial-gradient(34% 160% at 94% 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.26 : 0.14}), transparent 78%)`,
+            `linear-gradient(90deg, rgba(${coverPalette.glowRgb}, ${isDark ? 0.26 : 0.14}) 0%, rgba(${coverPalette.glowRgb}, ${isDark ? 0.22 : 0.12}) 50%, rgba(${coverPalette.secondaryRgb}, ${isDark ? 0.16 : 0.08}) 100%)`,
+          ].join(', '),
+          borderColor: `rgba(${coverPalette.accentRgb}, ${isDark ? 0.42 : 0.32})`,
+          boxShadow: isDark
+            ? `0 14px 42px rgba(0, 0, 0, 0.5), 0 6px 28px rgba(${coverPalette.glowRgb}, 0.28), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.26)`
+            : `0 12px 34px rgba(0, 0, 0, 0.14), 0 4px 20px rgba(${coverPalette.glowRgb}, 0.2), inset 0 1px 0 rgba(${coverPalette.accentRgb}, 0.22)`,
+        }
+      : undefined
 
-  const ambientCoverStyle = coverPalette
-    ? {
-        boxShadow: `0 8px 22px rgba(${coverPalette.glowRgb}, ${isDark ? 0.48 : 0.3})`,
-      }
-    : undefined
+  const ambientCoverStyle =
+    coverPalette && !isStudioNoir
+      ? {
+          boxShadow: `0 8px 22px rgba(${coverPalette.glowRgb}, ${isDark ? 0.48 : 0.3})`,
+        }
+      : undefined
 
-  const ambientPlayBtnStyle = coverPalette
-    ? {
-        boxShadow: `0 4px 16px rgba(${coverPalette.accentRgb}, ${isDark ? 0.45 : 0.34})`,
-      }
-    : undefined
+  const ambientPlayBtnStyle =
+    coverPalette && !isStudioNoir
+      ? {
+          boxShadow: `0 4px 16px rgba(${coverPalette.accentRgb}, ${isDark ? 0.45 : 0.34})`,
+        }
+      : undefined
 
   return (
     <div
       className={classes.dock}
       style={
-        coverPalette ? { '--nd-player-accent': coverPalette.accent } : undefined
+        coverPalette && !isStudioNoir
+          ? { '--nd-player-accent': coverPalette.accent }
+          : undefined
       }
       data-testid="floating-player-dock"
+      data-studio-noir={isStudioNoir ? 'true' : 'false'}
     >
       <GlobalHotKeys keyMap={keyMap} handlers={loveHotkeys} allowChanges />
       {(djStatus?.enabled || djStatus?.active) && !isRadio && (
@@ -460,6 +492,7 @@ const PlayerBar = ({
           currentItem={currentItem}
           currentTime={currentTime}
           isPlaying={isPlaying}
+          integrated={isStudioNoir}
         />
       )}
       <section

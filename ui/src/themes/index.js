@@ -20,6 +20,7 @@ import RosePineDawnTheme from './rosePineDawn'
 import RosePineMoonTheme from './rosePineMoon'
 import AmusicTheme from './amusic'
 import SquiddiesGlassTheme from './SquiddiesGlass'
+import StudioNoirTheme from './studioNoir'
 import NautilineTheme from './nautiline'
 import MoonbaseAlphaTheme from './moonbaseAlpha'
 import MoonbaseBravoTheme from './moonbaseBravo'
@@ -55,6 +56,7 @@ export default {
   RosePineTheme,
   SpotifyTheme,
   SquiddiesGlassTheme,
+  StudioNoirTheme,
   TokyoNightLightTheme,
   TokyoNightTheme,
 }

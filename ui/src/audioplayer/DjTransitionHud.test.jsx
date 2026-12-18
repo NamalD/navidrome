@@ -204,4 +204,36 @@ describe('<DjTransitionHud />', () => {
       'Warm-up → peak → cool-down · 0/12',
     )
   })
+
+  it('renders an integrated full-width top seam in Studio Noir mode', () => {
+    const noirTheme = createTheme({
+      palette: { type: 'dark' },
+      studioNoir: true,
+    })
+    render(
+      <ThemeProvider theme={noirTheme}>
+        <DjTransitionHud
+          djStatus={{
+            active: true,
+            currentBpm: 125,
+            nextItem: {
+              uuid: 'n-2',
+              name: 'Hold Tight',
+              song: { title: 'Hold Tight' },
+            },
+            transition: { type: 'blend', bars: 8, outStart: 120, outEnd: 136 },
+          }}
+          currentTime={128}
+          isPlaying
+        />
+      </ThemeProvider>,
+    )
+
+    const hud = screen.getByTestId('dj-transition-hud')
+    expect(hud).toHaveAttribute('data-layout', 'seam')
+    expect(hud).toHaveAttribute('data-mixing', 'true')
+    const styles = window.getComputedStyle(hud)
+    expect(styles.width).toBe('100%')
+    expect(['0', '0px']).toContain(styles.borderRadius)
+  })
 })
