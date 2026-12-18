@@ -44,16 +44,18 @@ DESIGN_DIRECTIONS: list[tuple[str, str]] = [
 
 SCREEN_BRIEFS: dict[str, dict[str, Any]] = {
     "dj-hud": {
-        "name": "Navidrome DJ Transition HUD",
-        "viewport": "1200x760",
+        "name": "Navidrome DJ Transition HUD (In Context)",
+        "viewport": "1360x540",
+        "default_layout": "stacked",
         "requirements": [
-            "Shows live playback of Deck A transitioning into Deck B inside a dark-mode desktop music player.",
-            "Displays outgoing track (Artist, Title, BPM, Camelot key) and incoming track (Artist, Title, BPM, Camelot key).",
-            "Shows transition type badge (e.g. '8-bar 3-band EQ blend' or 'Stem vocal bridge'), bar countdown ('4 bars left'), and visual mix-out progress.",
-            "Includes a compact 'Why?' button/toggle revealing structured score pills (Tempo match, Key 8A->8A, Style overlap, Lyric mood match).",
-            "Includes effortless thumbs-up / thumbs-down buttons for both the song choice and the transition.",
-            "Interactive with vanilla JS: clicking Play/Pause animates the blend countdown; clicking 'Why?' toggles the breakdown; clicking thumbs highlights state.",
-            "Strictly NO AI-written paragraphs or editorial liner notes.",
+            "MUST render in realistic Navidrome desktop context at TRUE PROPORTIONAL SCALE — NOT a giant full-screen widget.",
+            "Background chrome (quiet, low-contrast, recessed): slim left sidebar (Albums, Songs, Artists, Playlists, Download), top bar with `/` Omnibar, and a dim dark album/tracklist page (Jamie xx — In Colour) filling the viewport behind the dock.",
+            "Fixed at bottom (bottom: 12px): a realistic 78px-tall frosted-glass floating PlayerBar (left: 48px cover + title/artist, center: play/pause + scrubber with highlighted mix-out zone, right: spinning DJ disc icon + Lyrics/Queue + Volume).",
+            "THE FOCAL DESIGN — floating 8px directly ABOVE the 78px PlayerBar, centered horizontally: the compact DJ Transition HUD (TRUE SIZE: roughly 36px to 60px tall, compact ~12px–13px typography, fits cleanly as a sleek floating pill/strip without obscuring the tracklist above).",
+            "Inside the compact DJ Transition HUD: outgoing -> incoming mini-covers/titles, BPM/Camelot key lock, transition type + live bar countdown ('8-bar EQ blend · 4 bars left'), live mix progress indicator, compact 'Why?' button, and inline thumbs-up / thumbs-down buttons for song & transition.",
+            "Clicking 'Why?' opens a compact popover anchored UPWARD above the HUD showing structured score pills (Tempo, Key 8A->8A, Style overlap, Lyric mood) — closes on click outside.",
+            "Interactive vanilla JS: Play/Pause animates the live bar countdown & scrubber through the mix-out zone; 'Why?' toggles the upward popover; thumbs highlight cleanly.",
+            "Strictly NO oversized hero cards, NO giant fonts, and NO AI-written paragraphs or editorial liner notes.",
         ],
     },
     "stage": {
@@ -188,8 +190,9 @@ def build_evolve_prompt(
 
 
 def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]]) -> str:
-    """Build a self-contained interactive Left-vs-Right pairwise voting arena for Firefox."""
+    """Build a self-contained interactive pairwise voting arena for Firefox (Side-by-Side or Stacked)."""
     brief = SCREEN_BRIEFS[screen]
+    default_layout = brief.get("default_layout", "split")
     variants_json = json.dumps(
         [{"id": v["id"], "name": v["name"], "file": v["file"], "direction": v["direction"]} for v in variants],
         ensure_ascii=False,
@@ -214,21 +217,25 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
   }}
   header {{
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    padding: 12px 18px; background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--border);
   }}
-  .title-wrap h1 {{ font-size: 1rem; font-weight: 700; }}
-  .title-wrap span {{ font-size: 0.8rem; color: var(--muted); }}
+  .title-wrap h1 {{ font-size: 0.98rem; font-weight: 700; }}
+  .title-wrap span {{ font-size: 0.78rem; color: var(--muted); }}
   .controls {{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }}
   button {{
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-    padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 0.82rem; font-weight: 600;
+    padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600;
   }}
   button:hover {{ border-color: var(--accent); }}
   button.primary {{ background: var(--accent); color: #0a0d14; border-color: var(--accent); }}
   button.win {{ background: rgba(61,220,151,0.16); color: var(--green); border-color: rgba(61,220,151,0.45); }}
   main {{
-    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
-    padding: 12px; min-height: 0;
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    padding: 10px; min-height: 0;
+  }}
+  main.is-stacked {{
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
   }}
   .pane {{
     display: flex; flex-direction: column; background: var(--surface);
@@ -236,19 +243,19 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
   }}
   .pane-bar {{
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    padding: 7px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border);
   }}
-  .pane-meta strong {{ font-size: 0.88rem; display: block; }}
-  .pane-meta small {{ font-size: 0.76rem; color: var(--muted); }}
+  .pane-meta strong {{ font-size: 0.86rem; display: block; }}
+  .pane-meta small {{ font-size: 0.74rem; color: var(--muted); }}
   iframe {{ flex: 1; width: 100%; border: 0; background: #0b0d12; }}
   footer {{
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 10px 18px; background: var(--surface); border-top: 1px solid var(--border);
-    font-size: 0.82rem; color: var(--muted);
+    padding: 9px 18px; background: var(--surface); border-top: 1px solid var(--border);
+    font-size: 0.8rem; color: var(--muted);
   }}
   input#note {{
     flex: 1; max-width: 520px; background: var(--surface-2); color: var(--text);
-    border: 1px solid var(--border); border-radius: 8px; padding: 7px 11px; font-size: 0.82rem;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 0.8rem;
   }}
   #boardModal {{
     display: none; position: fixed; inset: 0; background: rgba(6,8,12,0.82);
@@ -276,13 +283,14 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
     <span id="status">Loading variants...</span>
   </div>
   <div class="controls">
+    <button id="layoutBtn" onclick="toggleLayout()" title="Shortcut: L">Layout</button>
     <button onclick="skipPair()" title="Shortcut: S">Skip (S)</button>
     <button onclick="openBoard()">Leaderboard &amp; Export</button>
     <button class="primary" onclick="downloadWinners()">Save Winners JSON</button>
   </div>
 </header>
 
-<main>
+<main id="arenaMain" class="{'is-stacked' if default_layout == 'stacked' else ''}">
   <section class="pane">
     <div class="pane-bar">
       <div class="pane-meta">
@@ -291,7 +299,7 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
       </div>
       <div style="display:flex;gap:6px;">
         <button onclick="openTab('left')">Pop out</button>
-        <button class="win" onclick="pick('left')">Pick Left (A / ←)</button>
+        <button class="win" id="pickLeftBtn" onclick="pick('left')">Pick A (← / A)</button>
       </div>
     </div>
     <iframe id="leftFrame"></iframe>
@@ -305,7 +313,7 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
       </div>
       <div style="display:flex;gap:6px;">
         <button onclick="openTab('right')">Pop out</button>
-        <button class="win" onclick="pick('right')">Pick Right (D / →)</button>
+        <button class="win" id="pickRightBtn" onclick="pick('right')">Pick B (→ / D)</button>
       </div>
     </div>
     <iframe id="rightFrame"></iframe>
@@ -313,8 +321,8 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
 </main>
 
 <footer>
-  <input id="note" type="text" placeholder="Optional quick note before picking (e.g. 'love the countdown bar, cleaner type')..." />
-  <span>Keys: <strong>A / ←</strong> pick left · <strong>D / →</strong> pick right · <strong>S</strong> skip</span>
+  <input id="note" type="text" placeholder="Optional quick note before picking (e.g. 'cleaner pill height, sharper countdown')..." />
+  <span>Keys: <strong>A / ← / ↑</strong> pick first · <strong>D / → / ↓</strong> pick second · <strong>S</strong> skip · <strong>L</strong> stacked/split</span>
 </footer>
 
 <div id="boardModal" onclick="if(event.target===this) closeBoard()">
@@ -338,7 +346,7 @@ def render_arena_html(screen: str, round_num: int, variants: list[dict[str, Any]
 
 <script>
 const VARIANTS = {variants_json};
-const STORE_KEY = "navidrome_ui_tourney_{screen}_r{round_num}";
+const STORE_KEY = "navidrome_ui_tourney_{screen}_r{round_num}_v2";
 
 let state = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {{
   ratings: Object.fromEntries(VARIANTS.map(v => [v.id, 1500])),
@@ -351,6 +359,18 @@ let state = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {{
 let currentPair = [VARIANTS[0], VARIANTS[1]];
 
 function save() {{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }}
+
+function syncLayoutLabels() {{
+  const stacked = document.getElementById("arenaMain").classList.contains("is-stacked");
+  document.getElementById("layoutBtn").textContent = stacked ? "Switch to Side-by-Side (L)" : "Switch to Full-Width Stacked (L)";
+  document.getElementById("pickLeftBtn").textContent = stacked ? "Pick Top (↑ / A)" : "Pick Left (← / A)";
+  document.getElementById("pickRightBtn").textContent = stacked ? "Pick Bottom (↓ / D)" : "Pick Right (→ / D)";
+}}
+
+function toggleLayout() {{
+  document.getElementById("arenaMain").classList.toggle("is-stacked");
+  syncLayoutLabels();
+}}
 
 function nextPair() {{
   if (VARIANTS.length < 2) return;
@@ -456,11 +476,13 @@ function resetVotes() {{
 
 window.addEventListener("keydown", (e) => {{
   if (document.activeElement && document.activeElement.id === "note") return;
-  if (e.key === "ArrowLeft" || e.key.toLowerCase() === "a") pick("left");
-  else if (e.key === "ArrowRight" || e.key.toLowerCase() === "d") pick("right");
+  if (e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key.toLowerCase() === "a") pick("left");
+  else if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key.toLowerCase() === "d") pick("right");
   else if (e.key.toLowerCase() === "s") skipPair();
+  else if (e.key.toLowerCase() === "l") toggleLayout();
 }});
 
+syncLayoutLabels();
 nextPair();
 </script>
 </body>
