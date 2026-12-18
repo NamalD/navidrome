@@ -25,7 +25,7 @@ from .client import FeatherlessClient
 
 DEFAULT_OUT_DIR = Path.home() / "hdd" / "djanalysis" / "featherless" / "ui-tournament"
 DEFAULT_CACHE_DIR = Path.home() / "hdd" / "djanalysis" / "cache"
-DEFAULT_UI_MODEL = "google/gemma-4-31B-it"
+DEFAULT_UI_MODEL = "moonshotai/Kimi-K3.1-Pro"
 
 DESIGN_DIRECTIONS: list[tuple[str, str]] = [
     ("Hardware Tactile (Braun / Teenage Engineering)", "Crisp physical knobs/LEDs, matte dark chassis, precision hairline dividers, high-contrast amber/coral status dots, zero visual fluff."),
@@ -40,6 +40,15 @@ DESIGN_DIRECTIONS: list[tuple[str, str]] = [
     ("Monochrome Ink & Signal", "Pure neutral grays and crisp white ink; color appears ONLY on active mix state or thumbs-up/down confirmation."),
     ("Modular Patchbay", "Subtle connected signal blocks (Deck A -> Blend -> Deck B) showing EQ/filter handover clearly as a clean horizontal flow."),
     ("Soft Tactile Pill Deck", "Friendly rounded dark hardware pills, recessed track wells, gentle inner shadows, effortless thumb/mouse targets."),
+]
+
+STUDIO_NOIR_DIRECTIONS: list[tuple[str, str]] = [
+    ("Asymmetric Notebook Split", "Left column (34%): calm square cover, crisp title/artist, minimal hairline scrubber & transport. Right column (66%): wide open synced lyrics stream with generous outer padding (48px+), active line in #eaeaed with a thin 2px #98a2eb left margin mark, inactive lines in #6a6a73."),
+    ("Centered Editorial Column", "Single focused 760px notebook column centered on #19191b with 56px top/bottom breathing room: compact horizontal cover + title header at top, clean open synced lyrics stream below with zero card borders, whisper-quiet hairline transport anchored at bottom."),
+    ("Reading-First Lyrics Focus", "Lyrics own the center canvas with generous 1.8 line-height and wide horizontal margins; small quiet album cover + track title pinned top-left, subtle Original / English toggle top-right, whisper-quiet scrubber bar at bottom that fades to low opacity until hovered."),
+    ("Gallery Matte Frame", "Left half: large museum-proportioned square cover sitting directly on matte #19191b with huge breathing room and zero shadow/glow. Right half: clean typographic track block, compact next-up line, quiet hairline progress bar, and a calm scrollable lyrics list below a single 1px divider."),
+    ("Bilingual Parallel Columns", "Top header strip with small cover, title, artist, and quiet DJ badge separated by one subtle 1px hairline. Center: side-by-side Original (muted #9b9ba4) and English (chalk #eaeaed) synced lyrics columns with generous column gap and zero boxes. Bottom: minimal hairline scrubber & transport."),
+    ("Ultra-Quiet Focus Mode", "Maximum negative space on #19191b: centered cover + crisp title, only the active lyric line (#eaeaed) plus 2 soft neighbor lines (#6a6a73) visible in calm focus, and a thin 2px hairline scrubber + muted transport icons that brighten only on hover."),
 ]
 
 SCREEN_BRIEFS: dict[str, dict[str, Any]] = {
@@ -67,6 +76,22 @@ SCREEN_BRIEFS: dict[str, dict[str, Any]] = {
             "Synced lyrics column with active line highlight, past/upcoming fade, and a clean Original / Translated toggle for non-English lyrics.",
             "Minimal floating scrubber, transport controls, and volume control that feel calm and uncluttered.",
             "Interactive with vanilla JS: clicking lyrics lines or Play/Pause advances the active lyric line; clicking Original/Translated swaps sample Spanish/English lines.",
+            "Strictly NO AI-written commentary or liner notes.",
+        ],
+    },
+    "stage-tir": {
+        "name": "Navidrome Now Playing Stage (Studio Noir / tir Principles)",
+        "viewport": "1280x760",
+        "directions": "studio-noir",
+        "requirements": [
+            "FOLLOW THE `tir` STUDIO NOIR NOTEBOOK DESIGN SYSTEM STRICTLY (zero AI slop, zero garish colors):",
+            "EXACT PALETTE ONLY: matte charcoal ground #19191b, quiet surface #212124 (ONLY on active buttons/inputs—never box up text or lyrics), hairline borders rgba(240, 240, 244, 0.085), chalk primary ink #eaeaed, body ink #c3c3c9, muted metadata #9b9ba4, faint inactive lyrics #6a6a73, muted periwinkle accent #98a2eb used SPARINGLY (active scrubber progress, thin 2px active-lyric margin mark, subtle DJ indicator).",
+            "STRICT BANS: ZERO gradients anywhere, ZERO radial ambient color glows, ZERO neon/saturated colors, ZERO drop shadows on content, ZERO bordered boxes around lyrics, metadata, or controls. Treat the whole page as one continuous calm matte-charcoal sheet.",
+            "GENEROUS WHITESPACE: use 4px/8px spatial scale with 40px–64px outer margins and wide gaps between groups so every element breathes effortlessly.",
+            "TYPOGRAPHY: clean system sans (-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui), tabular-nums monospace for timestamps & BPM/key, clear optical hierarchy.",
+            "ALBUM ARTWORK: tasteful, restrained geometric/editorial inline SVG cover art in muted charcoal, warm stone, and subtle periwinkle/ochre tones (NO neon rainbow cover art).",
+            "FUNCTIONAL ELEMENTS: track title, artist, album, subtle DJ mode indicator + quiet next-up track line, synced lyrics (real Spanish/English sample lines from ROSALÍA or C. Tangana) with active line highlight and a clean Original / Translated segmented toggle, plus whisper-quiet scrubber, transport, and volume controls.",
+            "INTERACTIVE VANILLA JS: Play/Pause advances active lyric line & scrubber smoothly; clicking any lyric line seeks to it; Original / Translated toggle switches lyrics cleanly.",
             "Strictly NO AI-written commentary or liner notes.",
         ],
     },
@@ -496,7 +521,9 @@ def run_generate(args: argparse.Namespace) -> int:
     out_root.mkdir(parents=True, exist_ok=True)
     tracks = sample_library_tracks(Path(args.cache_dir))
 
-    directions = DESIGN_DIRECTIONS[: args.count]
+    brief = SCREEN_BRIEFS[screen]
+    pool_dirs = STUDIO_NOIR_DIRECTIONS if brief.get("directions") == "studio-noir" else DESIGN_DIRECTIONS
+    directions = pool_dirs[: args.count]
     if args.dry_run:
         print(f"[dry-run] Screen={screen} Round={args.round} Variants={len(directions)} -> {out_root}")
         for idx, (dname, _) in enumerate(directions, 1):
