@@ -25,7 +25,7 @@ from .client import FeatherlessClient
 
 DEFAULT_OUT_DIR = Path.home() / "hdd" / "djanalysis" / "featherless" / "ui-tournament"
 DEFAULT_CACHE_DIR = Path.home() / "hdd" / "djanalysis" / "cache"
-DEFAULT_UI_MODEL = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+DEFAULT_UI_MODEL = "google/gemma-4-31B-it"
 
 DESIGN_DIRECTIONS: list[tuple[str, str]] = [
     ("Hardware Tactile (Braun / Teenage Engineering)", "Crisp physical knobs/LEDs, matte dark chassis, precision hairline dividers, high-contrast amber/coral status dots, zero visual fluff."),
@@ -490,14 +490,17 @@ def run_generate(args: argparse.Namespace) -> int:
         fpath = out_root / fname
         if fpath.exists() and not args.force:
             return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
-        try:
-            prompt = build_round1_prompt(screen, dname, dnotes, tracks)
-            raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.85, max_tokens=9000)
-            html = extract_html(raw)
-            fpath.write_text(html, encoding="utf-8")
-            return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
-        except Exception as e:
-            return None, f"{vid} ({dname}): {e}"
+        prompt = build_round1_prompt(screen, dname, dnotes, tracks)
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.8, max_tokens=9000)
+                html = extract_html(raw)
+                fpath.write_text(html, encoding="utf-8")
+                return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
+            except Exception as e:
+                last_err = e
+        return None, f"{vid} ({dname}): {last_err}"
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = [pool.submit(_gen, i, dn, nt) for i, (dn, nt) in enumerate(directions, 1)]
