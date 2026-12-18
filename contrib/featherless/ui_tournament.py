@@ -25,7 +25,7 @@ from .client import FeatherlessClient
 
 DEFAULT_OUT_DIR = Path.home() / "hdd" / "djanalysis" / "featherless" / "ui-tournament"
 DEFAULT_CACHE_DIR = Path.home() / "hdd" / "djanalysis" / "cache"
-DEFAULT_UI_MODEL = "moonshotai/Kimi-K3.1-Pro"
+DEFAULT_UI_MODEL = "google/gemma-4-31B-it"
 
 DESIGN_DIRECTIONS: list[tuple[str, str]] = [
     ("Hardware Tactile (Braun / Teenage Engineering)", "Crisp physical knobs/LEDs, matte dark chassis, precision hairline dividers, high-contrast amber/coral status dots, zero visual fluff."),
@@ -571,6 +571,20 @@ nextPair();
 """
 
 
+def lint_studio_noir(html: str) -> list[str]:
+    """Verify a Studio Noir prototype obeys tir's matte-charcoal anti-slop rules."""
+    low = html.lower()
+    issues: list[str] = []
+    if "#19191b" not in low:
+        issues.append("missing matte charcoal ground #19191b")
+    for banned in ("linear-gradient", "radial-gradient", "conic-gradient", "lineargradient", "radialgradient"):
+        if banned in low:
+            issues.append(f"contains forbidden gradient ({banned})")
+    if re.search(r"blur\(\s*(?:[3-9]\d|\d{3,})px", low):
+        issues.append("contains heavy ambient blur glow")
+    return issues
+
+
 def run_generate(args: argparse.Namespace) -> int:
     screen = args.screen
     out_root = Path(args.out_dir) / screen / f"round_{args.round}"
@@ -601,12 +615,23 @@ def run_generate(args: argparse.Namespace) -> int:
         fpath = out_root / fname
         if fpath.exists() and not args.force:
             return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
+        is_noir = str(brief.get("directions", "")).startswith("studio-noir")
         prompt = build_round1_prompt(screen, dname, dnotes, tracks)
         last_err: Exception | None = None
-        for attempt in range(2):
+        for attempt in range(3):
             try:
-                raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.8, max_tokens=9000)
+                raw = client.chat_text(args.model, HTML_SYSTEM, prompt, temperature=0.72, max_tokens=9000)
                 html = extract_html(raw)
+                if is_noir:
+                    issues = lint_studio_noir(html)
+                    if issues and attempt < 2:
+                        prompt = (
+                            build_round1_prompt(screen, dname, dnotes, tracks)
+                            + "\n\nCRITICAL FIX REQUIRED — your previous draft failed Studio Noir lint: "
+                            + "; ".join(issues)
+                            + ". Use ONLY solid flat colors (#19191b ground, #212124 quiet surface, #eaeaed/#c3c3c9/#9b9ba4 inks, #98a2eb accent), ZERO CSS or SVG gradients, and ZERO blur glows."
+                        )
+                        continue
                 fpath.write_text(html, encoding="utf-8")
                 return {"id": vid, "name": f"Variant {idx:02d}", "direction": dname, "file": fname}, None
             except Exception as e:

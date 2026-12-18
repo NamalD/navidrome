@@ -14,7 +14,7 @@ from .client import FeatherlessClient, extract_json, load_api_key
 from .discover_picks import album_key, build_listening_slices, load_owned_and_heard, to_navidrome_suggestions
 from .enrich import enrich_song, load_song_record, rebuild_sqlite_index, search_vibe
 from .status import build_status_snapshot, write_status_file
-from .ui_tournament import extract_html, render_arena_html, run_generate
+from .ui_tournament import extract_html, lint_studio_noir, render_arena_html, run_generate
 
 
 class _FakeFeatherlessHandler(http.server.BaseHTTPRequestHandler):
@@ -158,6 +158,8 @@ class FeatherlessPipelineTests(unittest.TestCase):
         )
         self.assertIn("r1_v01.html", arena)
         self.assertIn("Navidrome DJ Transition HUD", arena)
+        self.assertEqual(lint_studio_noir("<style>body{background:#19191b}</style>"), [])
+        self.assertTrue(len(lint_studio_noir("<style>body{background:linear-gradient(red,blue)}</style>")) >= 2)
 
     def test_discover_slices_and_suggestion_format(self) -> None:
         with tempfile.TemporaryDirectory() as td:
