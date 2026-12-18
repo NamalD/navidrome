@@ -51,6 +51,37 @@ STUDIO_NOIR_DIRECTIONS: list[tuple[str, str]] = [
     ("Ultra-Quiet Focus Mode", "Maximum negative space on #19191b: centered cover + crisp title, only the active lyric line (#eaeaed) plus 2 soft neighbor lines (#6a6a73) visible in calm focus, and a thin 2px hairline scrubber + muted transport icons that brighten only on hover."),
 ]
 
+STUDIO_NOIR_CORE_RULES: list[str] = [
+    "FOLLOW THE `tir` STUDIO NOIR NOTEBOOK DESIGN SYSTEM STRICTLY (zero AI slop, zero garish colors):",
+    "EXACT PALETTE ONLY: matte charcoal ground #19191b, recessed surface #131315 (subtle inputs/scrubber well), quiet surface #212124 (ONLY on active buttons/pills—never wrap text, lyrics, or lists in boxes), hairline borders rgba(240, 240, 244, 0.085) (booktabs horizontal rules only where earned), chalk primary ink #eaeaed, body ink #c3c3c9, muted metadata #9b9ba4, subtle labels #8e8e98, faint inactive ink #6a6a73.",
+    "SEMANTIC ACCENTS (SPARINGLY ONLY): muted periwinkle #98a2eb for active playback/scrubber/active DJ signal, calm jade #6dc79e for thumbs-up/matched key, warm ochre #e3ba69 for low-confidence/warning, muted coral #e58795 for thumbs-down. NEVER flood backgrounds with color.",
+    "STRICT BANS: ZERO gradients anywhere, ZERO radial ambient glows, ZERO neon/saturated colors, ZERO drop shadows on page content, ZERO bordered boxes around track rows, lyrics, or metadata.",
+    "GENEROUS WHITESPACE & TYPOGRAPHY: strict 4px/8px spatial scale, generous breathing room, crisp system sans (-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui), tabular-nums monospace for BPM, Camelot keys, durations, and countdowns.",
+    "ALBUM ARTWORK: tasteful, restrained geometric/editorial inline SVG artwork in muted charcoal, warm stone, off-white, and subtle editorial pigments (NO neon rainbows).",
+    "Strictly NO AI-written commentary, descriptions, or liner notes anywhere.",
+]
+
+STUDIO_NOIR_APP_DIRECTIONS: list[tuple[str, str]] = [
+    ("Editorial Notebook (Left Rail + Open Tracklist + Right Queue)", "Quiet 200px left nav rail separated by a single 1px hairline; open matte #19191b album hero + booktabs hairline tracklist in center with generous margins; slim 300px right Queue | Lyrics drawer; calm hairline-bordered bottom player bar + compact DJ strip."),
+    ("Top-Bar Minimal (No Sidebar, Wide Listening Canvas)", "Replace the left sidebar with a single whisper-quiet 48px top bar (Library · Albums · Playlists · Download + `/` Omnibar) so the entire width breathes; album header + crisp track table centered in a clean 980px measure; slim floating bottom player + DJ pill."),
+    ("Split Library + Inspector", "Left 220px quiet nav + playlist list; center album grid / tracklist with generous row padding and zero box borders; right 320px collapsible Now Playing / Queue / Lyrics notebook column separated by one 1px hairline; ultra-minimal bottom transport strip."),
+    ("Ultra-Quiet Reference Reader", "Maximum blank-paper restraint: monochrome chalk/muted typography throughout, color appears ONLY on the playing track indicator and active DJ blend progress; crisp tabular BPM/Key/Duration columns, whisper-quiet transport chrome that brightens on hover."),
+]
+
+STUDIO_NOIR_DJ_DIRECTIONS: list[tuple[str, str]] = [
+    ("Whisper-Quiet Hairline Pill", "Ultra-slim ~38px floating pill 8px above the bottom PlayerBar on #212124 with 1px hairline border: tiny dual covers, outgoing -> incoming titles, tabular '8-bar EQ · 4 left', subtle 2px periwinkle blend line along bottom edge, quiet Why? button, crisp inline thumbs."),
+    ("Two-Row Precision Strip", "Compact ~52px floating strip above the PlayerBar: top micro-row shows outgoing -> incoming tracks + BPM/key lock + thumbs; bottom hairline row shows live bar countdown + clean 3-band EQ / stem handover status + Why? popover trigger."),
+    ("Integrated PlayerBar Top Seam", "DJ Transition HUD seamlessly docked as a quiet 34px top header strip joined by a single 1px hairline to the 76px PlayerBar (one calm unified dock instead of two competing floating pills), with upward Why? breakdown popover."),
+    ("Right-Aligned Companion Dock", "Compact ~44px Studio Noir status bar aligned cleanly above the right/center of the PlayerBar leaving the left album tracklist wide open; tabular countdown, subtle jade key-lock dot, clean Why? toggle, effortless thumbs."),
+]
+
+STUDIO_NOIR_PICKS_DIRECTIONS: list[tuple[str, str]] = [
+    ("Quiet Record-Store Grid", "Generous matte #19191b canvas with 4-column album art grid (zero card borders—square artwork sits directly on #19191b with crisp title, muted artist/year, 1 quiet 'Because you play' line, and a hairline Find button that appears clearly on hover)."),
+    ("Booktabs Editorial List", "Calm horizontal booktabs rows (56px cover, bold title, artist, year, seed artists, short tags, right-aligned crisp Find button) with generous row height and 1px hairlines—reads like a curated music catalogue."),
+    ("Featured Row + Quiet Shelf", "Top row highlights 3 consensus picks with slightly larger matte covers and wide whitespace; below a single 1px hairline sits a clean 5-column shelf of remaining picks, filter segmented control at top, zero card chrome."),
+    ("Two-Column Split with Queue Rail", "Left 72%: spacious 3-column album grid with filter chips and Find buttons. Right 28% separated by one hairline: live Downloads queue showing active track progress in tabular monospace."),
+]
+
 SCREEN_BRIEFS: dict[str, dict[str, Any]] = {
     "dj-hud": {
         "name": "Navidrome DJ Transition HUD (In Context)",
@@ -80,19 +111,44 @@ SCREEN_BRIEFS: dict[str, dict[str, Any]] = {
         ],
     },
     "stage-tir": {
-        "name": "Navidrome Now Playing Stage (Studio Noir / tir Principles)",
+        "name": "Navidrome Now Playing Stage (Studio Noir / tir)",
         "viewport": "1280x760",
-        "directions": "studio-noir",
-        "requirements": [
-            "FOLLOW THE `tir` STUDIO NOIR NOTEBOOK DESIGN SYSTEM STRICTLY (zero AI slop, zero garish colors):",
-            "EXACT PALETTE ONLY: matte charcoal ground #19191b, quiet surface #212124 (ONLY on active buttons/inputs—never box up text or lyrics), hairline borders rgba(240, 240, 244, 0.085), chalk primary ink #eaeaed, body ink #c3c3c9, muted metadata #9b9ba4, faint inactive lyrics #6a6a73, muted periwinkle accent #98a2eb used SPARINGLY (active scrubber progress, thin 2px active-lyric margin mark, subtle DJ indicator).",
-            "STRICT BANS: ZERO gradients anywhere, ZERO radial ambient color glows, ZERO neon/saturated colors, ZERO drop shadows on content, ZERO bordered boxes around lyrics, metadata, or controls. Treat the whole page as one continuous calm matte-charcoal sheet.",
-            "GENEROUS WHITESPACE: use 4px/8px spatial scale with 40px–64px outer margins and wide gaps between groups so every element breathes effortlessly.",
-            "TYPOGRAPHY: clean system sans (-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui), tabular-nums monospace for timestamps & BPM/key, clear optical hierarchy.",
-            "ALBUM ARTWORK: tasteful, restrained geometric/editorial inline SVG cover art in muted charcoal, warm stone, and subtle periwinkle/ochre tones (NO neon rainbow cover art).",
+        "directions": "studio-noir-stage",
+        "requirements": STUDIO_NOIR_CORE_RULES + [
             "FUNCTIONAL ELEMENTS: track title, artist, album, subtle DJ mode indicator + quiet next-up track line, synced lyrics (real Spanish/English sample lines from ROSALÍA or C. Tangana) with active line highlight and a clean Original / Translated segmented toggle, plus whisper-quiet scrubber, transport, and volume controls.",
             "INTERACTIVE VANILLA JS: Play/Pause advances active lyric line & scrubber smoothly; clicking any lyric line seeks to it; Original / Translated toggle switches lyrics cleanly.",
-            "Strictly NO AI-written commentary or liner notes.",
+        ],
+    },
+    "dj-hud-tir": {
+        "name": "Navidrome DJ Transition HUD (Studio Noir / tir)",
+        "viewport": "1360x560",
+        "default_layout": "stacked",
+        "directions": "studio-noir-dj",
+        "requirements": STUDIO_NOIR_CORE_RULES + [
+            "MUST render inside a realistic Studio Noir Navidrome desktop app at TRUE PROPORTIONAL SCALE (NOT a giant widget): quiet 200px left nav rail, top `/` Omnibar, open matte #19191b album/tracklist backdrop with booktabs hairlines, and a calm 76px bottom PlayerBar.",
+            "THE FOCAL DESIGN — compact Studio Noir DJ Transition HUD (~34px–54px tall, ~12px–13px type) floating 8px directly above or cleanly seamed to the bottom PlayerBar.",
+            "Inside the compact HUD: tiny dual covers, outgoing -> incoming track names, tabular BPM + Camelot key lock (e.g. 128 BPM · 8A→8A), transition label + live bar countdown ('8-bar EQ blend · 4 bars left'), hairline mix progress indicator, quiet 'Why?' trigger, and crisp inline thumbs up/down for song & transition.",
+            "Clicking 'Why?' opens a clean matte #27272b hairline popover UPWARD above the HUD with tabular score breakdown (Tempo, Key, Sound, Lyric mood).",
+            "Interactive vanilla JS: Play/Pause animates the bar countdown & scrubber; 'Why?' toggles the upward popover; thumbs highlight cleanly in jade/coral.",
+        ],
+    },
+    "app-tir": {
+        "name": "Navidrome Full App Redesign (Studio Noir / tir)",
+        "viewport": "1360x820",
+        "directions": "studio-noir-app",
+        "requirements": STUDIO_NOIR_CORE_RULES + [
+            "COMPLETE NAVIDROME DESKTOP APP REDESIGN on one calm matte-charcoal #19191b sheet: navigation (Albums, Songs, Artists, Playlists, Download), `/` Omnibar search input, main Album Detail view (Jamie xx — In Colour with restrained cover art, clean metadata, Play / Start DJ Mix actions, and booktabs hairline track table with tabular BPM/Key/Duration), right-side toggleable Queue | Lyrics notebook panel, and bottom PlayerBar + compact DJ Transition strip.",
+            "INTERACTIVE VANILLA JS: clicking a track highlights it as playing and updates the bottom PlayerBar; clicking Queue / Lyrics switches the right panel; clicking DJ Mode toggles the compact DJ Transition HUD strip; typing in the `/` Omnibar filters tracks live.",
+        ],
+    },
+    "picks-tir": {
+        "name": "Navidrome Picks for You / Download Wall (Studio Noir / tir)",
+        "viewport": "1280x760",
+        "directions": "studio-noir-picks",
+        "requirements": STUDIO_NOIR_CORE_RULES + [
+            "Clean Studio Noir album discovery page inside Navidrome's Download view (using real verified picks like Arca — KiCk i, LORN — Vessel, FKA twigs — MAGDALENE, Low — I Could Live in Hope, Flying Lotus — Cosmogramma, CAN — Tago Mago).",
+            "Each album shows restrained geometric SVG cover art, Album Title, Artist, Year, quiet 'Because you play: ...' metadata, subtle genre tags, and a crisp hairline 'Find' button that toggles to a calm 'Queued' state on click.",
+            "Includes quiet segmented filter controls at top (All, Consensus 2+, Electronic, Deep Cuts) and a live search input.",
         ],
     },
     "picks": {
@@ -522,7 +578,13 @@ def run_generate(args: argparse.Namespace) -> int:
     tracks = sample_library_tracks(Path(args.cache_dir))
 
     brief = SCREEN_BRIEFS[screen]
-    pool_dirs = STUDIO_NOIR_DIRECTIONS if brief.get("directions") == "studio-noir" else DESIGN_DIRECTIONS
+    dir_map = {
+        "studio-noir-stage": STUDIO_NOIR_DIRECTIONS,
+        "studio-noir-dj": STUDIO_NOIR_DJ_DIRECTIONS,
+        "studio-noir-app": STUDIO_NOIR_APP_DIRECTIONS,
+        "studio-noir-picks": STUDIO_NOIR_PICKS_DIRECTIONS,
+    }
+    pool_dirs = dir_map.get(brief.get("directions", ""), DESIGN_DIRECTIONS)
     directions = pool_dirs[: args.count]
     if args.dry_run:
         print(f"[dry-run] Screen={screen} Round={args.round} Variants={len(directions)} -> {out_root}")
