@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import discover_picks, enrich, ui_tournament
 from .mercury import ProgressBar, notify
+from .status import build_status_snapshot, write_status_file
 
 
 def write_tournament_hub(out_dir: Path, round_num: int = 1) -> Path:
@@ -101,12 +102,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     out_dir = Path(args.out_dir)
+    status_path = out_dir / "status.json"
+    cache_dir = enrich.DEFAULT_CACHE_DIR
+
+    def _write_step(step_num: int, eta_text: str = "—") -> None:
+        try:
+            snap = build_status_snapshot(
+                cache_dir=cache_dir,
+                out_dir=out_dir,
+                active_step=step_num,
+                eta_text=eta_text,
+                ui_target=args.ui_count * 3,
+            )
+            write_status_file(status_path, snap)
+        except Exception:
+            pass
 
     # STEP 1: Library Enrichment
     if not args.skip_step1:
         print("\n========== STEP 1/3: Library Enrichment ==========", flush=True)
-        rc1 = enrich.main(["run", "--out-dir", str(out_dir), "--workers", str(args.enrich_workers)])
-        db_path = out_dir / "library_enrichment.sqlite"
+        _write_step(1)
+        rc1 = enrich.main([
+            "run",
+            "--out-dir", str(out_dir),
+            "--status-file", str(status_path),
+            "--workers", str(args.enrich_workers),
+        ])
         if rc1 == 0:
             notify("Step 1 done: Navidrome library enrichment complete", open_path=out_dir)
         else:
@@ -116,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     # STEP 2: UI Design Tournament (all 3 screens)
     if not args.skip_step2:
         print("\n========== STEP 2/3: Navidrome UI Tournament (all 3 screens) ==========", flush=True)
+        _write_step(2, "~5m")
         bar2 = ProgressBar("Navidrome UI Tournament (3 screens)", total=3)
         rc2 = 0
         for idx, scr in enumerate(("dj-hud", "stage", "picks"), 1):
@@ -130,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
             if r != 0:
                 rc2 = r
             bar2.update(idx, status=f"Finished {scr}")
+            _write_step(2, f"~{max(0, 3 - idx) * 2}m")
         hub = write_tournament_hub(out_dir, round_num=1)
         if rc2 == 0:
             bar2.finish("All 3 UI Tournament arenas ready")
@@ -141,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     # STEP 3: Picks for You Discovery Stockpile
     if not args.skip_step3:
         print("\n========== STEP 3/3: Deep Picks for You Stockpile ==========", flush=True)
+        _write_step(3, "~4m")
         bar3 = ProgressBar("Navidrome Picks for You discovery + MusicBrainz verify")
         picks_file = out_dir / "picks_stockpile.json"
         rc3 = discover_picks.main(["run", "--out-file", str(picks_file)])
@@ -152,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             notify("Step 3 failed: Picks for You discovery", failed=True)
             return rc3
 
+    _write_step(4, "0m")
     print("\n========== ALL 3 STEPS COMPLETE ==========", flush=True)
     return 0
 

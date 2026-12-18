@@ -13,6 +13,7 @@ from pathlib import Path
 from .client import FeatherlessClient, extract_json, load_api_key
 from .discover_picks import album_key, build_listening_slices, load_owned_and_heard, to_navidrome_suggestions
 from .enrich import enrich_song, load_song_record, rebuild_sqlite_index, search_vibe
+from .status import build_status_snapshot, write_status_file
 from .ui_tournament import extract_html, render_arena_html, run_generate
 
 
@@ -182,6 +183,37 @@ class FeatherlessPipelineTests(unittest.TestCase):
             )
             self.assertEqual(upload["albums"][0]["reason"], "Similar to Tim Hecker")
             self.assertEqual(upload["albums"][0]["source"], "featherless")
+
+    def test_status_snapshot_and_atomic_write(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_dir = root / "cache"
+            out_dir = root / "out"
+            enrich_dir = out_dir / "enrichment"
+            cache_dir.mkdir()
+            enrich_dir.mkdir(parents=True)
+            (cache_dir / "s1.json").write_text("{}", encoding="utf-8")
+            (cache_dir / "s2.json").write_text("{}", encoding="utf-8")
+            (enrich_dir / "s1.json").write_text(
+                json.dumps({
+                    "id": "s1",
+                    "artist": "ROSALÍA",
+                    "title": "SAOKO",
+                    "culture": {"scenes": ["nuevo flamenco", "art pop"]},
+                    "lyric_consensus": {"valence": 0.5, "arousal": 0.8},
+                    "translation": {"lines": [{"orig": "a", "en": "b"}]},
+                }),
+                encoding="utf-8",
+            )
+            snap = build_status_snapshot(cache_dir=cache_dir, out_dir=out_dir, active_step=1, eta_text="~10m", err_count=0)
+            self.assertEqual(snap["enriched_count"], 1)
+            self.assertEqual(snap["total_songs"], 2)
+            self.assertEqual(snap["s1_pct"], 50.0)
+            self.assertEqual(snap["translations"], 1)
+            status_file = out_dir / "status.json"
+            write_status_file(status_file, snap)
+            loaded = json.loads(status_file.read_text(encoding="utf-8"))
+            self.assertEqual(loaded["s1_pct"], 50.0)
 
 
 if __name__ == "__main__":

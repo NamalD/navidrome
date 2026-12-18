@@ -13,6 +13,12 @@ chmod 600 ~/.config/featherless.env
 
 All outputs are written under `~/hdd/djanalysis/featherless/`.
 
+`enrich.py` and `run_all.py` write `~/hdd/djanalysis/featherless/status.json` directly after each song and step, so a `tir` dashboard can watch it live with zero bridge script:
+
+```sh
+tir serve <dashboard.gleam> --data ~/hdd/djanalysis/featherless/status.json --open
+```
+
 ## 1. One-Pass Library Enrichment (`enrich.py`)
 
 Reads `~/hdd/djanalysis/cache/*.json` and `~/hdd/djanalysis/lyrics/*.json` and builds:

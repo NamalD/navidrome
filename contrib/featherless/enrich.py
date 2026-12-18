@@ -25,6 +25,7 @@ from typing import Any
 
 from .client import FeatherlessClient
 from .mercury import ProgressBar
+from .status import build_status_snapshot, write_status_file
 
 DEFAULT_CACHE_DIR = Path.home() / "hdd" / "djanalysis" / "cache"
 DEFAULT_LYRICS_DIR = Path.home() / "hdd" / "djanalysis" / "lyrics"
@@ -524,7 +525,23 @@ def run_enrichment(args: argparse.Namespace) -> int:
     done = 0
     failed = 0
     started = time.time()
+    status_path = Path(args.status_file) if getattr(args, "status_file", "") else (out_dir / "status.json")
     bar = ProgressBar("Navidrome library enrichment (Featherless)", total=len(pending))
+
+    def _emit_status(eta_label: str = "—") -> None:
+        try:
+            snap = build_status_snapshot(
+                cache_dir=cache_dir,
+                out_dir=out_dir,
+                active_step=1,
+                eta_text=eta_label,
+                err_count=failed,
+            )
+            write_status_file(status_path, snap)
+        except Exception:
+            pass
+
+    _emit_status()
 
     def _work(song: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None, str | None]:
         try:
@@ -547,6 +564,7 @@ def run_enrichment(args: argparse.Namespace) -> int:
             futures = [pool.submit(_work, s) for s in pending]
             for fut in concurrent.futures.as_completed(futures):
                 song, rec, err = fut.result()
+                eta_label = "—"
                 if err:
                     failed += 1
                     print(f"[ERR] {song['artist']} - {song['title']}: {err}", file=sys.stderr, flush=True)
@@ -557,16 +575,19 @@ def run_enrichment(args: argparse.Namespace) -> int:
                     elapsed = time.time() - started
                     rate = done / max(elapsed, 0.1)
                     eta_min = (len(pending) - done - failed) / max(rate, 0.001) / 60.0
+                    eta_label = f"~{eta_min / 60.0:.1f}h" if eta_min >= 60 else f"~{eta_min:.0f}m"
                     print(
                         f"[{done + failed}/{len(pending)}] {song['artist']} - {song['title']}{lc_mark}{tr_mark} "
                         f"(ETA {eta_min:.1f}m)",
                         flush=True,
                     )
                 bar.update(done + failed, status=f"{song['artist']} - {song['title']}")
+                _emit_status(eta_label)
                 if (done + failed) % 25 == 0:
                     rebuild_sqlite_index(enrichment_dir, db_path)
 
         indexed = rebuild_sqlite_index(enrichment_dir, db_path)
+        _emit_status("0m")
         if failed == 0:
             bar.finish(f"Enriched {done} songs ({indexed} indexed)")
         else:
@@ -586,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     p_run.add_argument("--lyrics-dir", default=str(DEFAULT_LYRICS_DIR))
     p_run.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    p_run.add_argument("--status-file", default="", help="Optional status.json path (default: <out-dir>/status.json)")
     p_run.add_argument("--key-file", default="")
     p_run.add_argument("--atlas-model", default=DEFAULT_ATLAS_MODEL)
     p_run.add_argument("--consensus-models", default=",".join(DEFAULT_CONSENSUS_MODELS))
